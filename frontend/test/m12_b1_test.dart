@@ -135,7 +135,7 @@ Future<_FakeRepo> _pump(WidgetTester t, Widget page, {Locale locale = const Loca
 void main() {
   setUpAll(() async => LocalCache.initAt(Directory.systemTemp.createTempSync('m12b1').path));
 
-  test('livestock is off until switched on — for owners too — and its tab sits before Settings', () async {
+  test('livestock is off until switched on — for owners too — and its tab sits before More', () async {
     Future<List<int>> tabs(OrgAccess a) async {
       final c = ProviderContainer(overrides: [orgAccessProvider.overrideWith(() => _Access(a))]);
       addTearDown(c.dispose);
@@ -146,9 +146,9 @@ void main() {
     const off = OrgAccess(isOwner: true, modulesOff: {'livestock'});
     expect(off.can('livestock.view'), isFalse);
     expect(off.can('activities.view'), isTrue);
-    expect(await tabs(off), [0, 1, 2, 3, 4]);
-    expect(await tabs(const OrgAccess(isOwner: true, codes: {})), [0, 1, 2, 3, 5, 4]);
-    expect(await tabs(const OrgAccess(codes: {'livestock.view'})), [0, 5, 4]);
+    expect(await tabs(off), [0, 1, 2, 3]);
+    expect(await tabs(const OrgAccess(isOwner: true, codes: {})), [0, 1, 2, 4, 3]);
+    expect(await tabs(const OrgAccess(codes: {'livestock.view'})), [0, 4, 3]);
     final fromJson = OrgAccess.fromJson({
       'is_owner': true,
       'permissions': <String>[],
@@ -160,7 +160,7 @@ void main() {
   test('unknown access (loading, offline with no copy) does not show an optional tab', () async {
     final c = ProviderContainer(overrides: [orgAccessProvider.overrideWith(() => _Access(const OrgAccess()))]);
     addTearDown(c.dispose);
-    expect(c.read(visibleTabsProvider), [0, 1, 2, 3, 4]);
+    expect(c.read(visibleTabsProvider), [0, 1, 2, 3]);
   });
 
   testWidgets('Animals tab lists animals on the farm and switches to those that left', (t) async {

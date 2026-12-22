@@ -34,7 +34,7 @@ class LotTracePage extends ConsumerWidget {
               tooltip: l.recall,
               icon: const Icon(Icons.campaign_outlined),
               onPressed: () => context.push(
-                '/settings/harvest/recall?lot=$lotId${code == null ? '' : '&code=${Uri.encodeComponent(code!)}'}',
+                '/more/sales/recall?lot=$lotId${code == null ? '' : '&code=${Uri.encodeComponent(code!)}'}',
               ),
             ),
           if (ref.watch(canProvider('harvest.edit')) && t.value?['lot'] is Map)
@@ -131,7 +131,7 @@ class LotTracePage extends ConsumerWidget {
                             l.trip_excursion(fmtQty(e['peak'] as num?), '${e['minutes']}'),
                         ].join('\n'),
                       ),
-                      onTap: () => context.push('/settings/stock/trip/${tr['id']}'),
+                      onTap: () => context.push('/more/buying/trip/${tr['id']}'),
                     ),
                 ],
                 head(l.traceSources),

@@ -215,15 +215,15 @@ void main() {
     final worker = make(const OrgAccess(codes: {'activities.view', 'attendance.create'}));
     addTearDown(worker.dispose);
     await worker.read(orgAccessProvider.future);
-    expect(worker.read(visibleTabsProvider), [0, 2, 3, 4], reason: 'no structure.view → no Farm tab');
-    final viewer = make(const OrgAccess(codes: {'structure.view'}));
+    expect(worker.read(visibleTabsProvider), [0, 2, 3], reason: 'no stock.view → no Store tab; Work is in More');
+    final viewer = make(const OrgAccess(codes: {'stock.view'}));
     addTearDown(viewer.dispose);
     await viewer.read(orgAccessProvider.future);
-    expect(viewer.read(visibleTabsProvider), [0, 1, 4]);
+    expect(viewer.read(visibleTabsProvider), [0, 1, 3]);
     final unknown = make(null);
     addTearDown(unknown.dispose);
     await unknown.read(orgAccessProvider.future);
-    expect(unknown.read(visibleTabsProvider), [0, 1, 2, 3, 4]);
+    expect(unknown.read(visibleTabsProvider), [0, 1, 2, 3]);
   });
 
   test('area unit: typed value ↔ m²', () {

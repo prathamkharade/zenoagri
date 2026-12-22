@@ -51,7 +51,7 @@ Future<void> _flow(WidgetTester t) async {
   expect(stV, 201);
 
   await signIn(t, owner['username'] as String, e2eNewPassword);
-  await pumpUntil(t, find.text('Settings'));
+  await pumpUntil(t, find.text('More'));
   await settle(t);
 
   Future<void> tapKey(Key k) async {
@@ -71,7 +71,7 @@ Future<void> _flow(WidgetTester t) async {
 
   // ===== gate: the old visit is on site and flagged; check a buyer in, then out
   step('gate UI: on site now shows the overstay');
-  await t.tap(find.text('Settings').last);
+  await t.tap(find.text('More').last);
   await settle(t);
   await revealMore(t, 'more-gate');
   await tapKey(const Key('more-gate'));

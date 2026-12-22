@@ -58,7 +58,7 @@ class _TeamPageState extends ConsumerState<TeamPage> with TickerProviderStateMix
       ),
       'roles' when ref.watch(canProvider('roles.create')) => AdaptiveFab(
         key: const Key('team-add-role'),
-        onPressed: () => context.push('/settings/team/role'),
+        onPressed: () => context.push('/more/team/role'),
         icon: Icons.add,
         label: l.addRole,
       ),
@@ -453,7 +453,7 @@ class _RolesList extends ConsumerWidget {
                       ].join(' · '),
                     ),
                     trailing: const Icon(Icons.chevron_right),
-                    onTap: () => context.push('/settings/team/role?id=${r.id}'),
+                    onTap: () => context.push('/more/team/role?id=${r.id}'),
                   ),
                 ),
             ],

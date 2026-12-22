@@ -485,7 +485,7 @@ class _Insights extends InsightsRepository {
   ];
   @override
   Future<List<Map<String, dynamic>>> search(String q) async => [
-    {'entity': 'field', 'id': 'f1', 'title': 'North orchard terrace block 12', 'subtitle': 'Home farm', 'path': '/farm/x'},
+    {'entity': 'field', 'id': 'f1', 'title': 'North orchard terrace block 12', 'subtitle': 'Home farm', 'path': '/more/farm/x'},
   ];
 }
 

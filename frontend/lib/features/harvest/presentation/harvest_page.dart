@@ -89,14 +89,14 @@ class _HarvestPageState extends ConsumerState<HarvestPage> with TickerProviderSt
             key: const Key('harvest-scan'),
             tooltip: l.scanLabel,
             icon: const Icon(Icons.qr_code_scanner),
-            onPressed: () => context.push('/settings/harvest/scan'),
+            onPressed: () => context.push('/more/sales/scan'),
           ),
           if (canSales)
             IconButton(
               key: const Key('harvest-recall'),
               tooltip: l.recall,
               icon: const Icon(Icons.campaign_outlined),
-              onPressed: () => context.push('/settings/harvest/recall'),
+              onPressed: () => context.push('/more/sales/recall'),
             ),
         ],
         bottom: TabBar(
@@ -130,7 +130,7 @@ class _HarvestPageState extends ConsumerState<HarvestPage> with TickerProviderSt
                 trailing: const Icon(Icons.chevron_right),
                 onTap: r.pending
                     ? null
-                    : () => context.go('/settings/harvest/lot/${r.id}?code=${Uri.encodeComponent(r.code)}'),
+                    : () => context.go('/more/sales/lot/${r.id}?code=${Uri.encodeComponent(r.code)}'),
               ),
             ),
           ),

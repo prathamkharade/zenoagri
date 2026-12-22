@@ -66,7 +66,7 @@ class TodayPage extends ConsumerWidget {
                   for (final r in d.overdue)
                     TaskTile(
                       row: r,
-                      onTap: r.pending ? null : () => context.push('/work/task/${r.id}'),
+                      onTap: r.pending ? null : () => context.push('/more/work/task/${r.id}'),
                       onDone: canDone ? () => _done(context, ctrl, r) : null,
                     ),
                   if (d.overdueTotal > d.overdue.length)
@@ -81,7 +81,7 @@ class TodayPage extends ConsumerWidget {
                   for (final r in d.dueToday)
                     TaskTile(
                       row: r,
-                      onTap: r.pending ? null : () => context.push('/work/task/${r.id}'),
+                      onTap: r.pending ? null : () => context.push('/more/work/task/${r.id}'),
                       onDone: canDone ? () => _done(context, ctrl, r) : null,
                     ),
                 ],

@@ -41,40 +41,32 @@ class SettingsPage extends ConsumerWidget {
     final consents = ref.watch(_consentsProvider);
     final auth = ref.watch(authControllerProvider);
     final user = auth is AuthSignedIn ? auth.user : null;
+    final member = user != null && !user.isPlatformAdmin;
+    bool can(String code) => ref.watch(canProvider(code));
 
     return Scaffold(
-      appBar: AppBar(title: Text(l.settings)),
+      appBar: AppBar(title: Text(l.more)),
       body: ContentWidth(
         child: ListView(padding: const EdgeInsets.symmetric(vertical: Tokens.sm), children: [
           if (user != null) ListTile(leading: const CircleAvatar(child: Icon(Icons.person)), title: Text(user.displayName), subtitle: Text(user.username ?? user.email ?? '')),
           if (user != null && user.isPlatformAdmin)
             ListTile(leading: const Icon(Icons.admin_panel_settings_outlined), title: Text(l.adminPanel), onTap: () => context.go('/admin')),
-          if (user != null && !user.isPlatformAdmin && (ref.watch(canProvider('reports.view')) || ref.watch(canProvider('alerts.view'))))
-            ListTile(key: const Key('more-insights'), leading: const Icon(Icons.insights_outlined), title: Text(l.insights), onTap: () => context.go('/settings/insights')),
-          if (user != null && !user.isPlatformAdmin && ref.watch(canProvider('reports.view')))
-            ListTile(key: const Key('more-ask'), leading: const Icon(Icons.smart_toy_outlined), title: Text(l.askFarm), onTap: () => context.go('/settings/ask')),
-          if (user != null && !user.isPlatformAdmin && ref.watch(canProvider('stock.view')))
-            ListTile(key: const Key('more-stock'), leading: const Icon(Icons.inventory_2_outlined), title: Text(l.stock), onTap: () => context.go('/settings/stock')),
-          if (user != null && !user.isPlatformAdmin && ref.watch(canProvider('harvest.view')))
-            ListTile(key: const Key('more-harvest'), leading: const Icon(Icons.agriculture_outlined), title: Text(l.harvestSales), onTap: () => context.go('/settings/harvest')),
-          if (user != null && !user.isPlatformAdmin && (ref.watch(canProvider('assets.view')) || ref.watch(canProvider('water.view')) || ref.watch(canProvider('weather.view'))))
-            ListTile(key: const Key('more-assets'), leading: const Icon(Icons.agriculture), title: Text(l.machinesWater), onTap: () => context.go('/settings/assets')),
-          if (user != null && !user.isPlatformAdmin && ['cover', 'knowledge', 'documents', 'risks', 'waste'].any((m) => ref.watch(canProvider('$m.view'))))
-            ListTile(key: const Key('more-records'), leading: const Icon(Icons.folder_shared_outlined), title: Text(l.records), onTap: () => context.go('/settings/records')),
-          if (user != null && !user.isPlatformAdmin && ref.watch(canProvider('visitors.view')))
-            ListTile(key: const Key('more-gate'), leading: const Icon(Icons.door_front_door_outlined), title: Text(l.vis_title), onTap: () => context.go('/settings/gate')),
-          if (user != null && !user.isPlatformAdmin && ref.watch(canProvider('alerts.view')))
-            ListTile(key: const Key('more-alert-settings'), leading: const Icon(Icons.rule_outlined), title: Text(l.alertsCosts), onTap: () => context.go('/settings/alerts')),
-          if (user != null && !user.isPlatformAdmin)
-            ListTile(key: const Key('more-notifications'), leading: const Icon(Icons.notifications_outlined), title: Text(AppLocalizations.of(context).notifications), onTap: () => context.go('/settings/notifications')),
-          if (user != null && !user.isPlatformAdmin)
-            ListTile(key: const Key('more-files'), leading: const Icon(Icons.perm_media_outlined), title: Text(AppLocalizations.of(context).files), onTap: () => context.go('/settings/files')),
-          if (user != null && !user.isPlatformAdmin && (ref.watch(canProvider('members.view')) || ref.watch(canProvider('roles.view'))))
-            ListTile(key: const Key('more-team'), leading: const Icon(Icons.manage_accounts_outlined), title: Text(l.team), onTap: () => context.go('/settings/team')),
-          if (user != null && !user.isPlatformAdmin && ref.watch(canProvider('settings.edit')))
-            ListTile(key: const Key('more-farm-settings'), leading: const Icon(Icons.tune), title: Text(l.farmSettings), onTap: () => showOrgSettings(context, ref)),
-          if (user != null && !user.isPlatformAdmin && ref.watch(canProvider('approvals.view')))
-            ListTile(key: const Key('more-approvals'), leading: const Icon(Icons.verified_outlined), title: Text(l.approvals), onTap: () => context.go('/settings/approvals')),
+          if (member) ...[
+            for (final e in moreEntries)
+              if (e.visible(can))
+                if (e.path == null)
+                  _Header(e.label(l))
+                else
+                  ListTile(
+                    key: Key(e.key),
+                    leading: Icon(e.icon),
+                    title: Text(e.label(l)),
+                    trailing: const Icon(Icons.chevron_right),
+                    onTap: () => context.go(e.path!),
+                  ),
+            if (can('settings.edit'))
+              ListTile(key: const Key('more-farm-settings'), leading: const Icon(Icons.tune), title: Text(l.farmSettings), onTap: () => showOrgSettings(context, ref)),
+          ],
           _Header(l.appearance),
           Padding(
             padding: const EdgeInsets.symmetric(horizontal: Tokens.md),
@@ -190,6 +182,48 @@ class SettingsPage extends ConsumerWidget {
     }
   }
 }
+
+/// One row of the More tab (M14): each opens its own screen. A row with no [path] is a heading, shown when any
+/// row under it is. Order and paths are the navigation contract (tests check every old Settings item is here).
+class MoreEntry {
+  const MoreEntry(this.key, this.icon, this.label, this.path, this.codes);
+  final String key;
+  final IconData icon;
+  final String Function(AppLocalizations) label;
+  final String? path;
+
+  /// Any one of these codes shows the row; empty = everyone in a farm. A heading lists the codes of its rows.
+  final List<String> codes;
+
+  bool visible(bool Function(String) can) => codes.isEmpty || codes.any(can);
+}
+
+const _buyingCodes = ['purchases.view', 'trips.view', 'parties.view', 'market.view'];
+final moreEntries = <MoreEntry>[
+  MoreEntry('more-farm', Icons.agriculture_outlined, (l) => l.farm, '/more/farm', const ['structure.view']),
+  MoreEntry('more-work', Icons.task_alt_outlined, (l) => l.work, '/more/work', const ['activities.view']),
+  MoreEntry('more-harvest', Icons.shopping_basket_outlined, (l) => l.harvestSales, '/more/sales', const ['harvest.view', 'sales.view']),
+  MoreEntry('more-insights', Icons.insights_outlined, (l) => l.insights, '/more/insights', const ['reports.view', 'alerts.view']),
+  MoreEntry('more-ask', Icons.smart_toy_outlined, (l) => l.askFarm, '/more/ask', const ['reports.view']),
+  MoreEntry('more-weather', Icons.cloud_outlined, (l) => l.weather, '/more/weather', const ['weather.view']),
+  MoreEntry('more-assets', Icons.precision_manufacturing_outlined, (l) => l.nav_machinesMeters, '/more/machines',
+      const ['assets.view', 'water.view', 'energy.view', 'sensors.view', 'tests.view']),
+  MoreEntry('more-records', Icons.folder_shared_outlined, (l) => l.records, '/more/records',
+      const ['cover.view', 'knowledge.view', 'documents.view', 'risks.view', 'waste.view']),
+  MoreEntry('more-gate', Icons.door_front_door_outlined, (l) => l.vis_title, '/more/visitors', const ['visitors.view']),
+  MoreEntry('more-files', Icons.perm_media_outlined, (l) => l.files, '/more/files', const []),
+  MoreEntry('more-h-buying', Icons.local_shipping_outlined, (l) => l.nav_buying, null, _buyingCodes),
+  MoreEntry('more-requests', Icons.playlist_add_check, (l) => l.nav_purchaseRequests, '/more/buying/requests', const ['purchases.view']),
+  MoreEntry('more-rfqs', Icons.request_quote_outlined, (l) => l.nav_rfqsQuotes, '/more/buying/rfqs', const ['purchases.view']),
+  MoreEntry('more-trips', Icons.local_shipping_outlined, (l) => l.trips, '/more/buying/trips', const ['trips.view']),
+  MoreEntry('more-parties', Icons.handshake_outlined, (l) => l.nav_vendorsParties, '/more/buying/parties', const ['parties.view']),
+  MoreEntry('more-prices', Icons.trending_up, (l) => l.mp_tab, '/more/buying/prices', const ['market.view']),
+  MoreEntry('more-h-settings', Icons.settings_outlined, (l) => l.settings, null, const []),
+  MoreEntry('more-team', Icons.manage_accounts_outlined, (l) => l.team, '/more/team', const ['members.view', 'roles.view']),
+  MoreEntry('more-approvals', Icons.verified_outlined, (l) => l.approvals, '/more/approvals', const ['approvals.view']),
+  MoreEntry('more-alert-settings', Icons.rule_outlined, (l) => l.alertsCosts, '/more/alerts', const ['alerts.view']),
+  MoreEntry('more-notifications', Icons.notifications_outlined, (l) => l.notifications, '/more/notifications', const []),
+];
 
 class _Header extends StatelessWidget {
   const _Header(this.text);

@@ -42,23 +42,8 @@ Future<void> _flow(WidgetTester t) async {
   final (_, field) = await a.call('POST', '/v1/fields', {'block_id': block['id'], 'name': 'East'});
   final (_, p2) = await a.call('POST', '/v1/plots', {'field_id': field['id'], 'name': 'P2'});
   await signIn(t, owner['username'] as String, e2eNewPassword);
-  await pumpUntil(t, find.text('Settings'));
+  await pumpUntil(t, find.text('More'));
   await settle(t);
-
-  Future<void> openMore(String key, Object ready) async {
-    await t.tap(find.text('Settings').last);
-    await settle(t);
-    await pumpUntil(t, find.byType(ListView));
-    for (var i = 0; i < 20 && find.byKey(Key(key)).evaluate().isEmpty; i++) {
-      await t.drag(find.byType(ListView).first, const Offset(0, -200));
-      await settle(t);
-    }
-    await t.ensureVisible(find.byKey(Key(key)));
-    await settle(t);
-    await t.tap(find.byKey(Key(key)));
-    await pumpUntil(t, ready is Finder ? ready : find.byKey(ready as Key));
-    await settle(t);
-  }
 
   Future<void> stockTab(String name) async {
     final f = find.descendant(of: find.byType(TabBar), matching: find.text(name));
@@ -98,7 +83,7 @@ Future<void> _flow(WidgetTester t) async {
     ],
   });
   expect(stTl, 201, reason: '$tripLot');
-  await openMore('more-stock', const Key('stock-add-item'));
+  await openStore(t, ready: const Key('stock-add-item'));
   await stockTab('Trips');
   await tapKey(const Key('stock-new-trip'));
   await pumpUntil(t, find.byKey(const Key('trip-vehicle-no')));

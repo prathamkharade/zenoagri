@@ -72,7 +72,7 @@ void main() {
     final router = GoRouter(
       routes: [
         GoRoute(path: '/', builder: (_, _) => const LotScanPage(camera: false)),
-        GoRoute(path: '/settings/harvest/lot/:id', builder: (_, s) => Text('lot ${s.pathParameters['id']}')),
+        GoRoute(path: '/more/sales/lot/:id', builder: (_, s) => Text('lot ${s.pathParameters['id']}')),
       ],
     );
     await t.pumpWidget(

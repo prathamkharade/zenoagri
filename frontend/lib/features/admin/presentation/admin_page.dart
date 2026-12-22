@@ -53,7 +53,7 @@ class AdminPage extends ConsumerWidget {
             IconButton(
               tooltip: 'Settings',
               icon: const Icon(Icons.settings_outlined),
-              onPressed: () => context.go('/settings'),
+              onPressed: () => context.go('/more'),
             ),
           ],
           bottom: TabBar(isScrollable: true, tabs: [for (final t in tabs) t.$1]),

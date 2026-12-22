@@ -106,7 +106,7 @@ final pushTransportProvider = Provider<PushTransport>((_) => FirebasePushTranspo
 
 /// Where a tapped notification leads (null = stay).
 String? routeForPush(Map<String, dynamic> data) => switch (data['type']) {
-  'alert' => '/settings/insights',
+  'alert' => '/more/insights',
   'cover' || 'digest' => '/',
   _ => null,
 };

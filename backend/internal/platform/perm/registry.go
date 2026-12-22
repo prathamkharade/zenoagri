@@ -164,7 +164,7 @@ func Templates() []Template {
 				append(pick([]string{"catalog", "structure", "plants", "crops", "knowledge", "weather"}, []string{View}),
 					pick([]string{"livestock"}, []string{View, Create})...)...)},
 		{Name: "Accountant", SeeMoney: true, Visibility: "all",
-			Permissions: append(pick(moneyMods, nil), pick([]string{"people", "stock", "trips", "catalog", "reports", "documents", "alerts", "livestock"}, []string{View, Export})...)},
+			Permissions: append(pick(moneyMods, nil), pick([]string{"people", "trips", "catalog", "reports", "documents", "alerts", "livestock"}, []string{View, Export})...)},
 		{Name: "Storekeeper", Visibility: "all",
 			Permissions: append(pick([]string{"stock", "parties", "catalog", "trips"}, rw), append(pick([]string{"purchases", "harvest", "assets"}, []string{View, Create}), "market.view")...)},
 		{Name: "Viewer", Visibility: "all", Permissions: pick(except(allMods, "members", "roles", "settings", "approvals"), []string{View})},

@@ -73,7 +73,7 @@ class _FarmsPageState extends ConsumerState<FarmsPage> {
         'area_unit': unit.code,
         if (place.text.trim().isNotEmpty) 'place_text': place.text.trim(),
       });
-      if (mounted) unawaited(context.push('/farm/${f.id}'));
+      if (mounted) unawaited(context.push('/more/farm/${f.id}'));
     } catch (e) {
       if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(ApiException.from(e).message)));
     }
@@ -117,7 +117,7 @@ class _FarmsPageState extends ConsumerState<FarmsPage> {
               title: Text(f.name),
               subtitle: f.areaM2 == null ? null : Text(_area(f.areaM2!)),
               trailing: const Icon(Icons.chevron_right),
-              onTap: () => context.push('/farm/${f.id}'),
+              onTap: () => context.push('/more/farm/${f.id}'),
             ),
           ),
         ),

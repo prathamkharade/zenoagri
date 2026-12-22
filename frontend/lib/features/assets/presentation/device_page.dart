@@ -183,7 +183,7 @@ class DevicePage extends ConsumerWidget {
                               onPressed: () => bounds(x, m),
                             )
                           : const Icon(Icons.chevron_right),
-                      onTap: () => context.push('/settings/assets/meter/${m['id']}'),
+                      onTap: () => context.push('/more/machines/meter/${m['id']}'),
                     ),
                   ),
                 if (actuator) DeviceControls(deviceId),

@@ -72,19 +72,18 @@ final canProvider = Provider.family<bool, String>((ref, code) => ref.watch(orgAc
 /// false only when the role is known to lack see_money: hide amount fields and totals.
 final seeMoneyProvider = Provider<bool>((ref) => ref.watch(orgAccessProvider).value?.seeMoney ?? true);
 
-/// Codes that open each shell tab (any one is enough). Today and Settings are always shown.
+/// Codes that open each shell tab (any one is enough). Today and More are always shown.
 const tabViewCodes = <int, List<String>>{
-  1: ['structure.view'],
-  2: ['activities.view'],
-  3: ['people.view', 'attendance.create', 'expenses.view'],
-  5: ['livestock.view'],
+  1: ['stock.view', 'purchases.view'],
+  2: ['people.view', 'attendance.create', 'expenses.view', 'payments.view'],
+  4: ['livestock.view'],
 };
 
-/// Shell branches in display order: Animals (branch 5, added in M12) sits before Settings.
-const tabOrder = [0, 1, 2, 3, 5, 4];
+/// Shell branches in display order: Animals (branch 4) sits before More.
+const tabOrder = [0, 1, 2, 4, 3];
 
 /// Tabs of optional modules: shown only once the codes are known (server or cached copy) and the module is on.
-const _optionalTabs = {5};
+const _optionalTabs = {4};
 
 /// Branch indexes of the shell tabs the member may open, in order.
 final visibleTabsProvider = Provider<List<int>>((ref) {

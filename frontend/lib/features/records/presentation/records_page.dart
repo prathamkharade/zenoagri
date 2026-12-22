@@ -236,7 +236,7 @@ class _RecordsPageState extends ConsumerState<RecordsPage> with TickerProviderSt
                     ),
                     trailing: r.pending ? const Icon(Icons.cloud_upload_outlined) : const Icon(Icons.chevron_right),
                     // M13-B5: the incident page holds its weather days, claims and damage
-                    onTap: r.pending ? null : () => context.push('/settings/records/incident/${r.id}'),
+                    onTap: r.pending ? null : () => context.push('/more/records/incident/${r.id}'),
                   ),
                 ),
               ),
@@ -251,7 +251,7 @@ class _RecordsPageState extends ConsumerState<RecordsPage> with TickerProviderSt
                     subtitle: Text(_subtitle(t, r), maxLines: 2, overflow: TextOverflow.ellipsis),
                     trailing: const Icon(Icons.chevron_right),
                     onTap: () => t == 'inspections'
-                        ? context.push('/settings/records/inspection/${r.id}').then((_) => _refreshEntity(t))
+                        ? context.push('/more/records/inspection/${r.id}').then((_) => _refreshEntity(t))
                         : _edit(t, r),
                   ),
                 ),

@@ -22,20 +22,20 @@ type source struct {
 }
 
 var sources = []source{
-	{"farm", "structure.view", "farms", "t.name", "''", "'/farm/' || t.id", perm.ScopeCols{Farm: "t.id"}, false},
-	{"field", "structure.view", "fields", "t.name", "(SELECT name FROM farms WHERE id=t.farm_id)", "'/farm/' || t.farm_id", perm.ScopeCols{Farm: "t.farm_id", Block: "t.block_id", Field: "t.id"}, false},
-	{"plot", "structure.view", "plots", "t.name", "(SELECT name FROM fields WHERE id=t.field_id)", "'/farm/plot/' || t.id", perm.ScopeCols{Farm: "t.farm_id", Block: "t.block_id", Field: "t.field_id"}, false},
-	{"crop_batch", "crops.view", "crop_batches", "t.name", "t.year::text", "'/work'", perm.ScopeCols{Farm: "t.farm_id"}, false},
-	{"activity", "activities.view", "activities", "t.title", "t.status", "'/work'", perm.ScopeCols{Farm: "t.farm_id", Block: "t.block_id", Field: "t.field_id"}, true},
-	{"lot", "harvest.view", "lots", "t.code", "t.date::text", "'/settings/harvest/lot/' || t.id", perm.ScopeCols{Farm: "t.farm_id"}, false},
-	{"item", "stock.view", "items", "t.name", "t.unit", "'/settings/stock'", perm.ScopeCols{}, false},
+	{"farm", "structure.view", "farms", "t.name", "''", "'/more/farm/' || t.id", perm.ScopeCols{Farm: "t.id"}, false},
+	{"field", "structure.view", "fields", "t.name", "(SELECT name FROM farms WHERE id=t.farm_id)", "'/more/farm/' || t.farm_id", perm.ScopeCols{Farm: "t.farm_id", Block: "t.block_id", Field: "t.id"}, false},
+	{"plot", "structure.view", "plots", "t.name", "(SELECT name FROM fields WHERE id=t.field_id)", "'/more/farm/plot/' || t.id", perm.ScopeCols{Farm: "t.farm_id", Block: "t.block_id", Field: "t.field_id"}, false},
+	{"crop_batch", "crops.view", "crop_batches", "t.name", "t.year::text", "'/more/work'", perm.ScopeCols{Farm: "t.farm_id"}, false},
+	{"activity", "activities.view", "activities", "t.title", "t.status", "'/more/work'", perm.ScopeCols{Farm: "t.farm_id", Block: "t.block_id", Field: "t.field_id"}, true},
+	{"lot", "harvest.view", "lots", "t.code", "t.date::text", "'/more/sales/lot/' || t.id", perm.ScopeCols{Farm: "t.farm_id"}, false},
+	{"item", "stock.view", "items", "t.name", "t.unit", "'/store'", perm.ScopeCols{}, false},
 	{"party", "parties.view", "parties", "t.name", "t.kind", "''", perm.ScopeCols{}, false},
 	{"person", "people.view", "people", "t.name", "t.type", "'/money/worker/' || t.id", perm.ScopeCols{}, false},
-	{"document", "documents.view", "documents", "t.title", "array_to_string(t.tags, ', ')", "'/settings/records'", perm.ScopeCols{}, false},
-	{"knowledge", "knowledge.view", "knowledge", "t.title", "t.kind", "'/settings/records'", perm.ScopeCols{}, false},
+	{"document", "documents.view", "documents", "t.title", "array_to_string(t.tags, ', ')", "'/more/records'", perm.ScopeCols{}, false},
+	{"knowledge", "knowledge.view", "knowledge", "t.title", "t.kind", "'/more/records'", perm.ScopeCols{}, false},
 	{"animal", "livestock.view", "animals", "t.tag || coalesce(nullif(' ' || t.name, ' '), '')", "t.status", "'/livestock/animal/' || t.id", perm.ScopeCols{Farm: "t.farm_id"}, false},
 	{"animal_group", "livestock.view", "animal_groups", "t.name", "t.kind", "'/livestock/group/' || t.id", perm.ScopeCols{Farm: "t.farm_id"}, false},
-	{"asset", "assets.view", "assets", "t.name", "t.code", "'/settings/assets'", perm.ScopeCols{Farm: "t.farm_id"}, false},
+	{"asset", "assets.view", "assets", "t.name", "t.code", "'/more/machines'", perm.ScopeCols{Farm: "t.farm_id"}, false},
 }
 
 func likeEscape(s string) string {

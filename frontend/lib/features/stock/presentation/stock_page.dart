@@ -34,7 +34,11 @@ String _qty(num? n) => n == null ? '0' : (n == n.roundToDouble() ? n.toInt().toS
 /// purchases (new / edit draft, submit, receive, cancel) and parties. Approval rules from the
 /// app bar for roles with settings.edit.
 class StockPage extends ConsumerStatefulWidget {
-  const StockPage({super.key});
+  const StockPage({super.key, this.initialTab});
+
+  /// Tab to open first (`items`, `requests`, `rfqs`, `purchases`, `trips`, `parties`, `prices`): More's
+  /// Buying & transport rows open their own tab.
+  final String? initialTab;
 
   @override
   ConsumerState<StockPage> createState() => _StockPageState();
@@ -64,7 +68,9 @@ class _StockPageState extends ConsumerState<StockPage> with TickerProviderStateM
     ];
     if (_tc == null || tabs.length != _tabs.length) {
       _tc?.dispose();
-      _tc = TabController(length: tabs.length, vsync: this)..addListener(() => setState(() {}));
+      final start = _tc == null ? tabs.indexWhere((t) => t.name == widget.initialTab) : -1;
+      _tc = TabController(length: tabs.length, initialIndex: start < 0 ? 0 : start, vsync: this)
+        ..addListener(() => setState(() {}));
       _tabs = tabs;
     }
     final current = tabs[_tc!.index.clamp(0, tabs.length - 1)];
@@ -133,7 +139,7 @@ class _StockPageState extends ConsumerState<StockPage> with TickerProviderStateM
               key: const Key('stock-rules'),
               tooltip: l.approvalRules,
               icon: const Icon(Icons.rule),
-              onPressed: () => context.go('/settings/stock/rules'),
+              onPressed: () => context.go('/store/rules'),
             ),
         ],
         bottom: TabBar(
@@ -174,7 +180,7 @@ class _StockPageState extends ConsumerState<StockPage> with TickerProviderStateM
                     trailing: r.low
                         ? Chip(avatar: const Icon(Icons.warning_amber_rounded, size: 18), label: Text(l.lowStock))
                         : const Icon(Icons.chevron_right),
-                    onTap: () => context.go('/settings/stock/item/${r.id}?name=${Uri.encodeComponent(r.name)}'),
+                    onTap: () => context.go('/store/item/${r.id}?name=${Uri.encodeComponent(r.name)}'),
                   ),
                 ),
               ),
@@ -263,39 +269,39 @@ class _StockPageState extends ConsumerState<StockPage> with TickerProviderStateM
   }
 
   Future<void> _newPurchase() async {
-    final saved = await context.push<bool>('/settings/stock/purchase');
+    final saved = await context.push<bool>('/store/purchase');
     if (saved == true && mounted) await ref.read(stockListProvider('/v1/purchases').notifier).refresh();
   }
 
   Future<void> _editPurchase(String id) async {
-    final saved = await context.push<bool>('/settings/stock/purchase?id=$id');
+    final saved = await context.push<bool>('/store/purchase?id=$id');
     if (saved == true && mounted) await ref.read(stockListProvider('/v1/purchases').notifier).refresh();
   }
 
   Future<void> _openPurchase(String id) async {
-    await context.push<void>('/settings/stock/po/$id');
+    await context.push<void>('/store/po/$id');
     if (mounted) await ref.read(stockListProvider('/v1/purchases').notifier).refresh();
   }
 
   Future<void> _newTrip() async {
-    final id = await context.push<String>('/settings/stock/trip-form');
+    final id = await context.push<String>('/more/buying/trip-form');
     if (!mounted) return;
     ref.invalidate(stockListProvider('/v1/trips'));
     if (id != null) await _openTrip(id);
   }
 
   Future<void> _openTrip(String id) async {
-    await context.push<void>('/settings/stock/trip/$id');
+    await context.push<void>('/more/buying/trip/$id');
     if (mounted) ref.invalidate(stockListProvider('/v1/trips'));
   }
 
   Future<void> _request(String? id) async {
-    final saved = await context.push<bool>('/settings/stock/request${id == null ? '' : '?id=$id'}');
+    final saved = await context.push<bool>('/more/buying/request${id == null ? '' : '?id=$id'}');
     if (saved == true && mounted) await ref.read(stockListProvider('/v1/purchase-requests').notifier).refresh();
   }
 
   Future<void> _newRFQ(String? requestId) async {
-    final id = await context.push<String>('/settings/stock/rfq-form${requestId == null ? '' : '?request=$requestId'}');
+    final id = await context.push<String>('/more/buying/rfq-form${requestId == null ? '' : '?request=$requestId'}');
     if (!mounted) return;
     ref.invalidate(stockListProvider('/v1/purchase-requests'));
     ref.invalidate(stockListProvider('/v1/rfqs'));
@@ -303,7 +309,7 @@ class _StockPageState extends ConsumerState<StockPage> with TickerProviderStateM
   }
 
   Future<void> _openRFQ(String id) async {
-    await context.push<void>('/settings/stock/rfq/$id');
+    await context.push<void>('/more/buying/rfq/$id');
     if (!mounted) return;
     ref.invalidate(stockListProvider('/v1/rfqs'));
     ref.invalidate(stockListProvider('/v1/purchases'));
@@ -422,7 +428,7 @@ class _RequestTile extends ConsumerWidget {
                     ? TextButton(key: Key('request-rfq-${r.id}'), onPressed: onRFQ, child: Text(l.pc_makeRFQ))
                     : TextButton(
                         key: Key('request-open-rfq-${r.id}'),
-                        onPressed: () => context.push('/settings/stock/rfq/${r.json['rfq_id']}'),
+                        onPressed: () => context.push('/more/buying/rfq/${r.json['rfq_id']}'),
                         child: Text(l.pc_rfqs),
                       ),
               ),

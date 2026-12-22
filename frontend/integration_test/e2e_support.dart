@@ -329,3 +329,49 @@ Future<void> runE2E(WidgetTester t, Future<void> Function(WidgetTester) flow) as
     throw TestFailure('E2E failed after step "$_reached": ${e is TestFailure ? e.message : e}');
   }
 }
+
+/// M14: a bottom-bar / rail tab by its label (the label can also be a word on the page, e.g. "More").
+Finder navTab(String label) => find.descendant(
+    of: find.byWidgetPredicate((w) => w is NavigationBar || w is NavigationRail), matching: find.text(label));
+
+/// M14: pop the open pages of the current tab.
+Future<void> popAll(WidgetTester t) async {
+  while (find.byTooltip('Back').evaluate().isNotEmpty) {
+    await t.tap(find.byTooltip('Back').last);
+    await settle(t);
+  }
+}
+
+/// M14: open an entry of the More tab (Farm, Work, Harvest & sales, ...) from wherever the test is.
+Future<void> goMore(WidgetTester t, String key) async {
+  await popAll(t);
+  await noSnackBar(t); // a snackbar sits over the bottom bar
+  FocusManager.instance.primaryFocus?.unfocus(); // and so does the keyboard left by the last form
+  await settle(t);
+  await t.tap(navTab('More'));
+  await settle(t);
+  await popAll(t);
+  await revealMore(t, key);
+  await t.tap(find.byKey(Key(key)));
+  await settle(t);
+}
+
+/// M14: open the Store tab (stock items, purchases; was More › Stock) at its list.
+Future<void> openStore(WidgetTester t, {Object? ready}) async {
+  await popAll(t);
+  await noSnackBar(t);
+  FocusManager.instance.primaryFocus?.unfocus();
+  await settle(t);
+  await t.tap(navTab('Store'));
+  await settle(t);
+  await popAll(t);
+  await pumpUntil(t, ready == null ? find.byType(TabBar) : (ready is Finder ? ready : find.byKey(ready as Key)));
+  await settle(t);
+  // The Store tab keeps its page (More › Stock used to open a fresh one): pull to refresh, as a user would, so
+  // writes made through the API since the last visit show.
+  final list = find.descendant(of: find.byType(RefreshIndicator), matching: find.byType(Scrollable));
+  if (list.evaluate().isNotEmpty) {
+    await t.fling(list.first, const Offset(0, 400), 1000);
+    await settle(t);
+  }
+}

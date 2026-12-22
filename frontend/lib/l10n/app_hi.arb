@@ -1798,5 +1798,10 @@
   "vis_chkBriefing": "सुरक्षा जानकारी दी गई",
   "vis_inAt": "आए {time}",
   "vis_outAt": "गए {time}",
-  "th_visitor_close_hour": "आगंतुक इतने बजे तक चले जाएँ (घंटा)"
+  "th_visitor_close_hour": "आगंतुक इतने बजे तक चले जाएँ (घंटा)",
+  "nav_buying": "खरीद और ढुलाई",
+  "nav_machinesMeters": "मशीनें और मीटर",
+  "nav_purchaseRequests": "खरीद की माँग",
+  "nav_rfqsQuotes": "कोटेशन",
+  "nav_vendorsParties": "विक्रेता और पार्टियाँ"
 }

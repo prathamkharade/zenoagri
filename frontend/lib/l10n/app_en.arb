@@ -1996,5 +1996,10 @@
   "@vis_inAt": {"placeholders": {"time": {"type": "String"}}},
   "vis_outAt": "Out {time}",
   "@vis_outAt": {"placeholders": {"time": {"type": "String"}}},
-  "th_visitor_close_hour": "Visitors should leave by (hour)"
+  "th_visitor_close_hour": "Visitors should leave by (hour)",
+  "nav_buying": "Buying & transport",
+  "nav_machinesMeters": "Machines & meters",
+  "nav_purchaseRequests": "Purchase requests",
+  "nav_rfqsQuotes": "RFQs & quotes",
+  "nav_vendorsParties": "Vendors & parties"
 }

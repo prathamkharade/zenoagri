@@ -161,7 +161,7 @@ class FeedTab extends ConsumerWidget {
                     if (r.pending) l.waitingToSync,
                   ].join(' · '),
                 ),
-                onTap: r.pending ? null : () => context.push('/work/task/${r.id}'),
+                onTap: r.pending ? null : () => context.push('/more/work/task/${r.id}'),
               ),
             ),
           ],

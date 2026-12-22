@@ -101,7 +101,7 @@ Future<void> _flow(WidgetTester t) async {
   expect(stN, 201, reason: '$nb');
   expect(nb['cost'], 100);
   await signIn(t, owner['username'] as String, e2eNewPassword);
-  await pumpUntil(t, find.text('Settings'));
+  await pumpUntil(t, find.text('More'));
   await settle(t);
 
   Future<void> tapKey(Key k) async {
@@ -143,7 +143,7 @@ Future<void> _flow(WidgetTester t) async {
   // ===== M13-B5 nursery: 500 sown → 430 germinated → 30 culled → 400 transplanted into the crop batch, all typed
   // on the phone; the batch page shows 86 % germination, 93.02 % survival and the cost per seedling (₹100 / 400).
   step('nursery UI: germinated, culled, transplanted into the crop batch');
-  await t.tap(find.text('Work').last);
+  await goMore(t, 'more-work');
   await settle(t);
   await tabNamed('Nursery');
   await tapKey(Key('nursery-${nb['code']}'));
@@ -182,7 +182,7 @@ Future<void> _flow(WidgetTester t) async {
     'est_loss': 5000,
   });
   expect(stS, 201);
-  await t.tap(find.text('Settings').last);
+  await t.tap(find.text('More').last);
   await settle(t);
   await revealMore(t, 'more-records');
   await tapKey(const Key('more-records'));
@@ -202,7 +202,7 @@ Future<void> _flow(WidgetTester t) async {
   final (_, dmg) = await a.call('GET', '/v1/incident-impacts?incident_id=${inc['id']}');
   expect((dmg['items'] as List).length, 2);
 
-  await t.tap(find.text('Work').last);
+  await goMore(t, 'more-work');
   await settle(t);
   // the Work branch kept its stack: back from the nursery page to the tabs
   while (find.byKey(const Key('nursery-detail')).evaluate().isNotEmpty) {

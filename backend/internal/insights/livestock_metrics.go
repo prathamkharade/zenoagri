@@ -201,7 +201,7 @@ func GroupHerdMetrics(ctx context.Context, q db.Querier, org, group uuid.UUID, f
 		fcr.Value = val(v)
 	}
 	if notKg > 0 {
-		fcr.Missing = append(fcr.Missing, Missing{Code: "feed_not_kg", Entity: "item", Label: "Some feed is not counted in kg (bags, litres): it is left out", FixPath: "/stock"})
+		fcr.Missing = append(fcr.Missing, Missing{Code: "feed_not_kg", Entity: "item", Label: "Some feed is not counted in kg (bags, litres): it is left out", FixPath: "/store"})
 		if fcr.Value != nil {
 			fcr.Completeness = 0.5
 		}

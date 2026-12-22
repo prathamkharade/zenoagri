@@ -449,8 +449,8 @@ List<Widget> _tripsSection(BuildContext context, WidgetRef ref, Map<String, dyna
               icon: const Icon(Icons.local_shipping_outlined),
               label: Text(l.trip_plan),
               onPressed: () async {
-                final id = await context.push<String>('/settings/stock/trip-form?sale=${s['id']}');
-                if (id != null && context.mounted) await context.push<void>('/settings/stock/trip/$id');
+                final id = await context.push<String>('/more/buying/trip-form?sale=${s['id']}');
+                if (id != null && context.mounted) await context.push<void>('/more/buying/trip/$id');
                 reload();
               },
             )
@@ -468,7 +468,7 @@ List<Widget> _tripsSection(BuildContext context, WidgetRef ref, Map<String, dyna
           ].join(' · '),
         ),
         trailing: const Icon(Icons.chevron_right),
-        onTap: () => context.push<void>('/settings/stock/trip/${t['id']}'),
+        onTap: () => context.push<void>('/more/buying/trip/${t['id']}'),
       ),
   ];
 }

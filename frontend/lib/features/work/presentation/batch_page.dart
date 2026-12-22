@@ -126,7 +126,7 @@ class BatchDamage extends ConsumerWidget {
         ),
         for (final x in rows)
           InkWell(
-            onTap: () => context.push('/settings/records/incident/${x['incident_id']}'),
+            onTap: () => context.push('/more/records/incident/${x['incident_id']}'),
             child: ImpactTile(impact: x, showIncident: true),
           ),
       ],
@@ -388,7 +388,7 @@ class _BatchFormState extends ConsumerState<BatchForm> {
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(saved.queued ? l.savedOffline : l.saved)));
       if (widget.row == null) {
-        context.pushReplacement('/work/batch/${saved.id}');
+        context.pushReplacement('/more/work/batch/${saved.id}');
       } else {
         Navigator.pop(context, true);
       }

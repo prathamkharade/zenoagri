@@ -72,18 +72,25 @@ Every list has search, filters and sorts as listed per table in DATA_MODEL.md, p
 (plants by code, people, fields, items, lots, documents, tasks).
 
 ## Screens & navigation
-Farmer tabs (`destinations`): **Today** · **Farm** · **Work** · **Money** · **More**. A "+ Record" button on
-every tab opens one quick sheet: activity, harvest, observation, expense, give/receive money, attendance, reading.
-- Today: due and overdue tasks for me or my team, open alerts (with reason and fix link), weather, a short
-  "since yesterday" summary, and the "Ask your farm" question list (curated questions, each opening a ready report).
-- Farm: all-farms cards → farm schematic map (blocks/fields/plots/features, zoom to drill down, breadcrumb) →
-  plot seat-map grid (colour by status/health/yield/flag, tap or drag to select, bulk actions) → plant page
-  (timeline, yield by season, YoY). The editor works in the same screens behind an "Edit layout" switch.
-- Work: tasks (list/board/calendar), activity log, crop batches, harvest lots, schedules.
-- Money: worker balances (one-tap Give / Received / Pay wages), expenses, purchases, sales, receivables and
-  payables, budgets vs actual, costs per crop/field/unit.
-- More: Stock, Assets, Water & energy, Weather, Tests, Documents, Knowledge, Waste & ecology, Compliance, Risks,
-  Reports, Members & roles, Approvals inbox, Settings. Items the user's role hides are not shown.
+Bottom bar / rail (M14, `destinations` in `app/router.dart`): **Today** · **Store** · **Money** · (**Animals**) · **More**.
+A tab shows only when the role can view one of its parts (`tabViewCodes`); Today and More always show.
+- Today `/`: due and overdue tasks, "+ Record" sheet, open alerts, weather (B2 widens the sheet and adds cards).
+- Store `/store`: stock items (balances, issue, adjust, transfer, low stock), purchases (`/store/item/:id`,
+  `/store/purchase`, `/store/po/:id`, `/store/rules`). Shows while B3 trims it the other buying tabs too.
+- Money `/money`: workers, attendance, expenses, payments, budgets, dues; books and loans (`/money/books`, `/money/loans`).
+- Animals `/livestock` (only when livestock is on).
+- More `/more`: one row per entry, each opening its own screen (`moreEntries` in `settings_page.dart`) —
+  Farm `/more/farm` (farms → map → plot grid → plant) · Work `/more/work` (tasks, schedules, observations, batches,
+  nursery) · Harvest & sales `/more/sales` (lots, sales, scan, recall) · Insights `/more/insights` · Ask your farm
+  `/more/ask` · Weather `/more/weather` · Machines & meters `/more/machines` · Records & cover `/more/records` ·
+  Visitor register `/more/visitors` · Files `/more/files`; heading **Buying & transport**: Purchase requests,
+  RFQs & quotes, Trips, Vendors & parties, Market prices (`/more/buying/{requests,rfqs,trips,parties,prices}`, forms
+  and detail pages `/more/buying/{request,rfq-form,rfq/:id,trip-form,trip/:id}`); heading **Settings**: Team, Approvals,
+  Alerts & costs, Notifications, Farm settings, theme, language, privacy consents, download my data, privacy policy,
+  terms, licences, sign out (here / everywhere), delete account. Admin panel row at the top for platform staff.
+- Old paths (`/farm/...`, `/work/...`, `/settings/...`, `/stock`, `/settings/people`, `.../edit`) redirect via
+  `app/legacy_routes.dart`; `test/m14_b1_test.dart` checks every old path, every server `FixPath`/search path and
+  every old Settings item.
 - Admin shell (platform roles only, `/admin`): Farms (enrol, plan, limits, suspend, reset owner password),
   Catalogue (search, edit, approve queue, merge duplicates), Lookup lists, Countries & units, Plans, Admin
   users, Audit log.
@@ -1048,6 +1055,20 @@ that did not move stay the same (tests); no data, API or permission changes exce
   one overdue EMI). Full regression ×2 (owner stopped at 2 of the planned 3): Go all + vet + govulncheck, Flutter
   4992 + analyze clean, Android e2e all (flow + m13_b4–b8) green twice (27 min each).
   Open TODOs: none. **M13 complete.**
+- **M14-B1 done (2026-12-22)**: navigation shell. Bar Today · Store · Money · (Animals) · More (`destinations`,
+  `tabViewCodes`: Store = stock.view|purchases.view, Money adds payments.view); More = `moreEntries` rows in the
+  target order with Buying & transport and Settings headings (buying rows and Weather open the existing Stock /
+  Machines pages at their tab via `initialTab` until B3); routes moved to `/store/...`, `/more/{farm,work,sales,
+  machines,weather,visitors,buying,...}`; `app/legacy_routes.dart` redirects every old path (query kept), incl. the
+  dead `/stock`, `/settings/people` and `/farm/{plot,field}/<id>/edit`. Server `FixPath` and search paths moved to the
+  new routes. Checks: `test/m14_b1_test.dart` (every old path, every Go `FixPath`/search path, every old Settings
+  item; Store reload widget test), Go all + vet + govulncheck, Flutter 4997 + analyze clean, Android e2e flow
+  (17 min) + m13_b4–b8 + calc green.
+  Default Accountant role template no longer has stock.view/export (new orgs; existing orgs' seeded roles
+  unchanged); it still sees Store through purchases.view (money module).
+  Store keeps its page between visits, so opening the tab reloads its lists (`AppShell._go` invalidates
+  `stockListProvider`; widget test in `m14_b1_test.dart`).
+  Next: M14-B2 (Today hub + one Record sheet). Open TODOs: none.
 - Before launch (owner): buy the India VPS, follow DEPLOYMENT.md, set
   `DEMO_ENABLED/DEMO_PASSWORD`, make the Play upload key, fill the Play forms from STORE.md.
 - M11 follow-up (2026-12-08): Lighthouse run (results in FRONTEND.md#web-performance): app perf 0 → mobile 58 /

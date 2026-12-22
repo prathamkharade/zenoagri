@@ -29,7 +29,10 @@ void _snack(BuildContext context, Object e) =>
 /// reading, offline), the farm's weather (last 7 days + forecast, add today's rain offline) and sensors
 /// (health, latest values, add a device and show its token once).
 class AssetsPage extends ConsumerStatefulWidget {
-  const AssetsPage({super.key});
+  const AssetsPage({super.key, this.initialTab});
+
+  /// Tab to open first (e.g. `weather` for More › Weather).
+  final String? initialTab;
 
   @override
   ConsumerState<AssetsPage> createState() => _AssetsPageState();
@@ -60,7 +63,9 @@ class _AssetsPageState extends ConsumerState<AssetsPage> with TickerProviderStat
     ];
     if (tabs.join() != _tabs.join()) {
       _tc?.dispose();
-      _tc = TabController(length: tabs.length, vsync: this)..addListener(() => setState(() {}));
+      final start = _tabs.isEmpty ? tabs.indexOf(widget.initialTab ?? '') : -1;
+      _tc = TabController(length: tabs.length, initialIndex: start < 0 ? 0 : start, vsync: this)
+        ..addListener(() => setState(() {}));
       _tabs = tabs;
     }
     final current = tabs.isEmpty ? '' : tabs[_tc!.index];
@@ -122,14 +127,14 @@ class _AssetsPageState extends ConsumerState<AssetsPage> with TickerProviderStat
               key: const Key('ingest-keys'),
               tooltip: l.ingestKeys,
               icon: const Icon(Icons.key_outlined),
-              onPressed: () => context.push('/settings/assets/keys'),
+              onPressed: () => context.push('/more/machines/keys'),
             ),
           if (current == 'sensors')
             IconButton(
               key: const Key('vendor-connections'),
               tooltip: l.vendorConnections,
               icon: const Icon(Icons.cloud_sync_outlined),
-              onPressed: () => context.push('/settings/assets/vendors'),
+              onPressed: () => context.push('/more/machines/vendors'),
             ),
         ],
         bottom: TabBar(
@@ -204,7 +209,7 @@ class _AssetsPageState extends ConsumerState<AssetsPage> with TickerProviderStat
                       icon: const Icon(Icons.add),
                       onPressed: () => _addReading(r),
                     ),
-                    onTap: r.pending ? null : () => context.push('/settings/assets/meter/${r.id}'),
+                    onTap: r.pending ? null : () => context.push('/more/machines/meter/${r.id}'),
                   ),
                 ),
               ),
@@ -472,7 +477,7 @@ class _AssetsPageState extends ConsumerState<AssetsPage> with TickerProviderStat
     );
     if (!mounted || choice == null) return;
     if (choice == 'open') {
-      await context.push('/settings/assets/asset/${a.id}');
+      await context.push('/more/machines/asset/${a.id}');
       if (mounted) await ref.read(assetListProvider('/v1/assets').notifier).refresh();
       return;
     }
@@ -837,7 +842,7 @@ class _SensorTile extends StatelessWidget {
                   trailing: const Icon(Icons.open_in_new),
                   onTap: () {
                     Navigator.of(context).pop();
-                    context.push('/settings/assets/device/${r.id}');
+                    context.push('/more/machines/device/${r.id}');
                   },
                 ),
                 for (final m in ((r.json['meters'] as List?) ?? const []).cast<Map<String, dynamic>>())

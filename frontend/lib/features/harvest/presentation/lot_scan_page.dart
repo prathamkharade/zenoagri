@@ -59,7 +59,7 @@ class _LotScanPageState extends ConsumerState<LotScanPage> {
       if (lot == null) {
         setState(() => _miss = AppLocalizations.of(context).noLotWithCode(code.trim()));
       } else {
-        context.pushReplacement('/settings/harvest/lot/${lot['id']}?code=${Uri.encodeComponent('${lot['code']}')}');
+        context.pushReplacement('/more/sales/lot/${lot['id']}?code=${Uri.encodeComponent('${lot['code']}')}');
       }
     } catch (e) {
       if (mounted) setState(() => _miss = ApiException.from(e).message);

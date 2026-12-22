@@ -51,7 +51,7 @@ func GroupFeedMetrics(ctx context.Context, q db.Querier, org, group uuid.UUID, f
 			}
 			feed.Missing = append(feed.Missing, Missing{Code: "feed_cost_missing", Entity: "item",
 				Label:   fmt.Sprintf("%d of %d feed lines have no cost (not done yet, or no price for %s: set the item's price)", unpriced, lines, name),
-				FixPath: "/stock"})
+				FixPath: "/store"})
 		}
 	}
 

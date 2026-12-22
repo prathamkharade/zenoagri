@@ -134,7 +134,7 @@ void main() {
   });
 
   test('taps open the right screen', () {
-    expect(routeForPush({'type': 'alert', 'alert_id': 'x'}), '/settings/insights');
+    expect(routeForPush({'type': 'alert', 'alert_id': 'x'}), '/more/insights');
     expect(routeForPush({'type': 'cover'}), '/');
     expect(routeForPush({'type': 'digest'}), '/');
     expect(routeForPush({'type': 'weird'}), isNull);

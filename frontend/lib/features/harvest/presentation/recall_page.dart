@@ -165,7 +165,7 @@ class _Result extends StatelessWidget {
                 if (x['cold_excursion'] == true) l.trip_excursionFlag,
               ].join(' · '),
             ),
-            onTap: () => context.push('/settings/harvest/lot/${x['id']}?code=${Uri.encodeComponent('${x['code']}')}'),
+            onTap: () => context.push('/more/sales/lot/${x['id']}?code=${Uri.encodeComponent('${x['code']}')}'),
           ),
         Padding(
           padding: const EdgeInsets.only(top: Tokens.md),

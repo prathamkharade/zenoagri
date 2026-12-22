@@ -133,7 +133,7 @@ func TestInsightsFlow(t *testing.T) {
 	require.Equal(t, "field", mm["entity"])
 	require.Equal(t, f1["id"], mm["id"])
 	require.Equal(t, "Area of Field F1 not entered", mm["label"])
-	require.Equal(t, "/farm/field/"+f1["id"].(string)+"/edit", mm["fix_path"])
+	require.Equal(t, "/more/farm", mm["fix_path"])
 	require.Equal(t, "no_water_records", metric(t, out, "water_per_kg")["missing"].([]any)[0].(map[string]any)["code"])
 
 	// ---- field F1: area from plots, partial (P1 0.5 acre of 2 plots) → "based on 1 of 2 plots"

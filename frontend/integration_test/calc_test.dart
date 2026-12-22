@@ -174,12 +174,12 @@ Future<void> _flow(WidgetTester t) async {
   expect((weeks['items'] as List).fold<num>(0, (s, w) => s + ((w as Map)['cost'] as num)), 680, reason: '$weeks');
 
   await signIn(t, owner['username'] as String, e2eNewPassword);
-  await pumpUntil(t, find.text('Settings'));
+  await pumpUntil(t, find.text('More'));
   await settle(t);
 
   // ===== Insights card: the numbers the farmer sees
   step('insights UI: cost/kg 6.80, revenue/kg 21, profit 1420');
-  await t.tap(find.text('Settings').last);
+  await t.tap(find.text('More').last);
   await settle(t);
   await revealMore(t, 'more-insights');
   await t.tap(find.byKey(const Key('more-insights')));

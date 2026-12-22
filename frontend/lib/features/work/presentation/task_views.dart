@@ -53,7 +53,7 @@ class TaskBoard extends ConsumerWidget {
                           for (final r in state.items.where((r) => r.status == status))
                             TaskTile(
                               row: r,
-                              onTap: r.pending ? null : () => context.push('/work/task/${r.id}'),
+                              onTap: r.pending ? null : () => context.push('/more/work/task/${r.id}'),
                               trailing: !canEdit || r.pending
                                   ? null
                                   : PopupMenuButton<String>(
@@ -217,7 +217,7 @@ class _TaskCalendarState extends ConsumerState<TaskCalendar> {
         const SizedBox(height: Tokens.sm),
         Text(ml.formatFullDate(_day), style: Theme.of(context).textTheme.titleSmall),
         if (picked.isEmpty) Padding(padding: const EdgeInsets.all(Tokens.sm), child: Text(l.nothingDue)),
-        for (final r in picked) TaskTile(row: r, onTap: r.pending ? null : () => context.push('/work/task/${r.id}')),
+        for (final r in picked) TaskTile(row: r, onTap: r.pending ? null : () => context.push('/more/work/task/${r.id}')),
         const SizedBox(height: 80),
       ],
     );

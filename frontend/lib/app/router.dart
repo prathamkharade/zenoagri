@@ -62,17 +62,21 @@ import '../features/work/presentation/task_page.dart' deferred as task_page;
 import '../features/work/presentation/today_page.dart';
 import '../features/work/presentation/work_page.dart' deferred as work;
 import '../shared/widgets/app_shell.dart';
+import 'legacy_routes.dart';
 
-/// Bottom-nav / rail destinations. Add a tab = add an entry here + a branch below.
+/// Bottom-nav / rail destinations (M14): Today · Store · Money · More, Animals before More when livestock is on.
+/// Add a tab = add an entry here + a branch below. Farm, Work, Harvest & sales and buying live in More.
 const destinations = [
   (icon: Icons.today_outlined, selected: Icons.today, label: 'Today'),
-  (icon: Icons.agriculture_outlined, selected: Icons.agriculture, label: 'Farm'),
-  (icon: Icons.task_alt_outlined, selected: Icons.task_alt, label: 'Work'),
+  (icon: Icons.inventory_2_outlined, selected: Icons.inventory_2, label: 'Store'),
   (icon: Icons.account_balance_wallet_outlined, selected: Icons.account_balance_wallet, label: 'Money'),
-  (icon: Icons.settings_outlined, selected: Icons.settings, label: 'Settings'),
-  // Branch 5 (M12, optional module): shown before Settings, see tabOrder in core/access/org_access.dart.
+  (icon: Icons.menu, selected: Icons.menu_open, label: 'More'),
+  // Branch 4 (M12, optional module): shown before More, see tabOrder in core/access/org_access.dart.
   (icon: Icons.pets_outlined, selected: Icons.pets, label: 'Animals'),
 ];
+
+/// Branch index of the Store tab (the shell reloads its lists when it is opened).
+const storeBranch = 1;
 
 const _publicPaths = {'/sign-in'};
 const _changePassword = '/change-password';
@@ -88,6 +92,8 @@ final routerProvider = Provider<GoRouter>((ref) {
     refreshListenable: refresh,
     redirect: (context, state) {
       final auth = ref.read(authControllerProvider);
+      final legacy = legacyRedirect(state.uri);
+      if (legacy != null) return legacy;
       final path = state.matchedLocation;
       final isPublic = _publicPaths.contains(path);
       if (auth is AuthUnknown) {
@@ -128,64 +134,34 @@ final routerProvider = Provider<GoRouter>((ref) {
           StatefulShellBranch(
             routes: [
               GoRoute(
-                path: '/farm',
-                builder: (_, _) => DeferredPage(farms.loadLibrary, () => farms.FarmsPage()),
+                path: '/store',
+                builder: (_, _) => DeferredPage(stock.loadLibrary, () => stock.StockPage()),
                 routes: [
                   GoRoute(
-                    path: 'plot/:plotId',
+                    path: 'item/:id',
                     builder: (_, s) => DeferredPage(
-                      plot_grid.loadLibrary,
-                      () => plot_grid.PlotGridPage(
-                        plotId: s.pathParameters['plotId']!,
-                        title: s.uri.queryParameters['title'],
-                      ),
+                      item.loadLibrary,
+                      () => item.ItemPage(itemId: s.pathParameters['id']!, name: s.uri.queryParameters['name']),
                     ),
                   ),
                   GoRoute(
-                    path: 'plant/:plantId',
+                    path: 'purchase',
                     builder: (_, s) => DeferredPage(
-                      plant_page.loadLibrary,
-                      () => plant_page.PlantPage(plantId: s.pathParameters['plantId']!, code: s.uri.queryParameters['code']),
+                      purchase_form.loadLibrary,
+                      () => purchase_form.PurchaseFormPage(purchaseId: s.uri.queryParameters['id']),
                     ),
                   ),
                   GoRoute(
-                    path: ':id',
-                    builder: (_, s) =>
-                        DeferredPage(farm_map.loadLibrary, () => farm_map.FarmMapPage(farmId: s.pathParameters['id']!)),
-                  ),
-                ],
-              ),
-            ],
-          ),
-          StatefulShellBranch(
-            routes: [
-              GoRoute(
-                path: '/work',
-                builder: (_, _) => DeferredPage(work.loadLibrary, () => work.WorkPage()),
-                routes: [
-                  GoRoute(
-                    path: 'task/:id',
-                    builder: (_, s) =>
-                        DeferredPage(task_page.loadLibrary, () => task_page.TaskPage(taskId: s.pathParameters['id']!)),
-                  ),
-                  GoRoute(
-                    path: 'observation/:id',
+                    path: 'po/:id',
                     builder: (_, s) => DeferredPage(
-                      observation_page.loadLibrary,
-                      () => observation_page.ObservationPage(observationId: s.pathParameters['id']!),
+                      purchase_page.loadLibrary,
+                      () => purchase_page.PurchasePage(purchaseId: s.pathParameters['id']!),
                     ),
                   ),
                   GoRoute(
-                    path: 'batch/:id',
-                    builder: (_, s) =>
-                        DeferredPage(batch_page.loadLibrary, () => batch_page.BatchPage(batchId: s.pathParameters['id']!)),
-                  ),
-                  GoRoute(
-                    path: 'nursery/:id',
-                    builder: (_, s) => DeferredPage(
-                      nursery_page.loadLibrary,
-                      () => nursery_page.NurseryPage(batchId: s.pathParameters['id']!),
-                    ),
+                    path: 'rules',
+                    builder: (_, _) =>
+                        DeferredPage(approval_rules.loadLibrary, () => approval_rules.ApprovalRulesPage()),
                   ),
                 ],
               ),
@@ -247,42 +223,170 @@ final routerProvider = Provider<GoRouter>((ref) {
           StatefulShellBranch(
             routes: [
               GoRoute(
-                path: '/settings',
+                path: '/more',
                 builder: (_, _) => DeferredPage(settings.loadLibrary, () => settings.SettingsPage()),
                 routes: [
-                  GoRoute(path: 'files', builder: (_, _) => DeferredPage(media.loadLibrary, () => media.MediaPage())),
                   GoRoute(
-                    path: 'notifications',
-                    builder: (_, _) => DeferredPage(notifications.loadLibrary, () => notifications.NotificationsPage()),
-                  ),
-                  GoRoute(
-                    path: 'alerts',
-                    builder: (_, _) => DeferredPage(alert_settings.loadLibrary, () => alert_settings.AlertSettingsPage()),
-                  ),
-                  GoRoute(
-                    path: 'stock',
-                    builder: (_, _) => DeferredPage(stock.loadLibrary, () => stock.StockPage()),
+                    path: 'farm',
+                    builder: (_, _) => DeferredPage(farms.loadLibrary, () => farms.FarmsPage()),
                     routes: [
                       GoRoute(
-                        path: 'item/:id',
+                        path: 'plot/:plotId',
                         builder: (_, s) => DeferredPage(
-                          item.loadLibrary,
-                          () => item.ItemPage(itemId: s.pathParameters['id']!, name: s.uri.queryParameters['name']),
+                          plot_grid.loadLibrary,
+                          () => plot_grid.PlotGridPage(
+                            plotId: s.pathParameters['plotId']!,
+                            title: s.uri.queryParameters['title'],
+                          ),
                         ),
                       ),
                       GoRoute(
-                        path: 'purchase',
+                        path: 'plant/:plantId',
                         builder: (_, s) => DeferredPage(
-                          purchase_form.loadLibrary,
-                          () => purchase_form.PurchaseFormPage(purchaseId: s.uri.queryParameters['id']),
+                          plant_page.loadLibrary,
+                          () => plant_page.PlantPage(
+                            plantId: s.pathParameters['plantId']!,
+                            code: s.uri.queryParameters['code'],
+                          ),
                         ),
                       ),
                       GoRoute(
-                        path: 'po/:id',
+                        path: ':id',
                         builder: (_, s) => DeferredPage(
-                          purchase_page.loadLibrary,
-                          () => purchase_page.PurchasePage(purchaseId: s.pathParameters['id']!),
+                          farm_map.loadLibrary,
+                          () => farm_map.FarmMapPage(farmId: s.pathParameters['id']!),
                         ),
+                      ),
+                    ],
+                  ),
+                  GoRoute(
+                    path: 'work',
+                    builder: (_, _) => DeferredPage(work.loadLibrary, () => work.WorkPage()),
+                    routes: [
+                      GoRoute(
+                        path: 'task/:id',
+                        builder: (_, s) => DeferredPage(
+                          task_page.loadLibrary,
+                          () => task_page.TaskPage(taskId: s.pathParameters['id']!),
+                        ),
+                      ),
+                      GoRoute(
+                        path: 'observation/:id',
+                        builder: (_, s) => DeferredPage(
+                          observation_page.loadLibrary,
+                          () => observation_page.ObservationPage(observationId: s.pathParameters['id']!),
+                        ),
+                      ),
+                      GoRoute(
+                        path: 'batch/:id',
+                        builder: (_, s) => DeferredPage(
+                          batch_page.loadLibrary,
+                          () => batch_page.BatchPage(batchId: s.pathParameters['id']!),
+                        ),
+                      ),
+                      GoRoute(
+                        path: 'nursery/:id',
+                        builder: (_, s) => DeferredPage(
+                          nursery_page.loadLibrary,
+                          () => nursery_page.NurseryPage(batchId: s.pathParameters['id']!),
+                        ),
+                      ),
+                    ],
+                  ),
+                  GoRoute(
+                    path: 'sales',
+                    builder: (_, _) => DeferredPage(harvest.loadLibrary, () => harvest.HarvestPage()),
+                    routes: [
+                      GoRoute(
+                        path: 'lot/:id',
+                        builder: (_, s) => DeferredPage(
+                          lot_trace.loadLibrary,
+                          () => lot_trace.LotTracePage(
+                            lotId: s.pathParameters['id']!,
+                            code: s.uri.queryParameters['code'],
+                          ),
+                        ),
+                      ),
+                      GoRoute(
+                        path: 'scan',
+                        builder: (_, _) => DeferredPage(lot_scan.loadLibrary, () => lot_scan.LotScanPage()),
+                      ),
+                      GoRoute(
+                        path: 'recall',
+                        builder: (_, s) => DeferredPage(
+                          recall.loadLibrary,
+                          () => recall.RecallPage(
+                            lotId: s.uri.queryParameters['lot'],
+                            code: s.uri.queryParameters['code'],
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                  GoRoute(
+                    path: 'machines',
+                    builder: (_, _) => DeferredPage(assets.loadLibrary, () => assets.AssetsPage()),
+                    routes: [
+                      GoRoute(
+                        path: 'asset/:id',
+                        builder: (_, s) => DeferredPage(
+                          asset_page.loadLibrary,
+                          () => asset_page.AssetPage(assetId: s.pathParameters['id']!),
+                        ),
+                      ),
+                      GoRoute(
+                        path: 'meter/:id',
+                        builder: (_, s) => DeferredPage(
+                          meter_page.loadLibrary,
+                          () => meter_page.MeterPage(meterId: s.pathParameters['id']!),
+                        ),
+                      ),
+                      GoRoute(
+                        path: 'device/:id',
+                        builder: (_, s) => DeferredPage(
+                          device_page.loadLibrary,
+                          () => device_page.DevicePage(deviceId: s.pathParameters['id']!),
+                        ),
+                      ),
+                      GoRoute(
+                        path: 'keys',
+                        builder: (_, _) => DeferredPage(ingest_keys.loadLibrary, () => ingest_keys.IngestKeysPage()),
+                      ),
+                      GoRoute(
+                        path: 'vendors',
+                        builder: (_, _) => DeferredPage(vendors.loadLibrary, () => vendors.VendorConnectionsPage()),
+                      ),
+                    ],
+                  ),
+                  GoRoute(
+                    path: 'weather',
+                    builder: (_, _) => DeferredPage(assets.loadLibrary, () => assets.AssetsPage(initialTab: 'weather')),
+                  ),
+                  GoRoute(
+                    path: 'buying',
+                    redirect: (_, s) => s.fullPath == '/more/buying' ? '/more' : null,
+                    routes: [
+                      GoRoute(
+                        path: 'requests',
+                        builder: (_, _) =>
+                            DeferredPage(stock.loadLibrary, () => stock.StockPage(initialTab: 'requests')),
+                      ),
+                      GoRoute(
+                        path: 'rfqs',
+                        builder: (_, _) => DeferredPage(stock.loadLibrary, () => stock.StockPage(initialTab: 'rfqs')),
+                      ),
+                      GoRoute(
+                        path: 'trips',
+                        builder: (_, _) => DeferredPage(stock.loadLibrary, () => stock.StockPage(initialTab: 'trips')),
+                      ),
+                      GoRoute(
+                        path: 'parties',
+                        builder: (_, _) =>
+                            DeferredPage(stock.loadLibrary, () => stock.StockPage(initialTab: 'parties')),
+                      ),
+                      GoRoute(
+                        path: 'prices',
+                        builder: (_, _) => DeferredPage(stock.loadLibrary, () => stock.StockPage(initialTab: 'prices')),
                       ),
                       GoRoute(
                         path: 'request',
@@ -303,10 +407,8 @@ final routerProvider = Provider<GoRouter>((ref) {
                       ),
                       GoRoute(
                         path: 'rfq/:id',
-                        builder: (_, s) => DeferredPage(
-                          rfq_page.loadLibrary,
-                          () => rfq_page.RFQPage(rfqId: s.pathParameters['id']!),
-                        ),
+                        builder: (_, s) =>
+                            DeferredPage(rfq_page.loadLibrary, () => rfq_page.RFQPage(rfqId: s.pathParameters['id']!)),
                       ),
                       GoRoute(
                         path: 'trip-form',
@@ -325,48 +427,19 @@ final routerProvider = Provider<GoRouter>((ref) {
                           () => trip_page.TripPage(tripId: s.pathParameters['id']!),
                         ),
                       ),
-                      GoRoute(
-                        path: 'rules',
-                        builder: (_, _) =>
-                            DeferredPage(approval_rules.loadLibrary, () => approval_rules.ApprovalRulesPage()),
-                      ),
                     ],
                   ),
+                  GoRoute(path: 'files', builder: (_, _) => DeferredPage(media.loadLibrary, () => media.MediaPage())),
                   GoRoute(
-                    path: 'assets',
-                    builder: (_, _) => DeferredPage(assets.loadLibrary, () => assets.AssetsPage()),
-                    routes: [
-                      GoRoute(
-                        path: 'asset/:id',
-                        builder: (_, s) =>
-                            DeferredPage(asset_page.loadLibrary, () => asset_page.AssetPage(assetId: s.pathParameters['id']!)),
-                      ),
-                      GoRoute(
-                        path: 'meter/:id',
-                        builder: (_, s) =>
-                            DeferredPage(meter_page.loadLibrary, () => meter_page.MeterPage(meterId: s.pathParameters['id']!)),
-                      ),
-                      GoRoute(
-                        path: 'device/:id',
-                        builder: (_, s) => DeferredPage(
-                          device_page.loadLibrary,
-                          () => device_page.DevicePage(deviceId: s.pathParameters['id']!),
-                        ),
-                      ),
-                      GoRoute(
-                        path: 'keys',
-                        builder: (_, _) => DeferredPage(ingest_keys.loadLibrary, () => ingest_keys.IngestKeysPage()),
-                      ),
-                      GoRoute(
-                        path: 'vendors',
-                        builder: (_, _) => DeferredPage(vendors.loadLibrary, () => vendors.VendorConnectionsPage()),
-                      ),
-                    ],
+                    path: 'notifications',
+                    builder: (_, _) => DeferredPage(notifications.loadLibrary, () => notifications.NotificationsPage()),
                   ),
                   GoRoute(
-                    path: 'gate',
-                    builder: (_, _) => DeferredPage(gate.loadLibrary, () => gate.GatePage()),
+                    path: 'alerts',
+                    builder: (_, _) =>
+                        DeferredPage(alert_settings.loadLibrary, () => alert_settings.AlertSettingsPage()),
                   ),
+                  GoRoute(path: 'visitors', builder: (_, _) => DeferredPage(gate.loadLibrary, () => gate.GatePage())),
                   GoRoute(
                     path: 'records',
                     builder: (_, _) => DeferredPage(records.loadLibrary, () => records.RecordsPage()),
@@ -391,34 +464,7 @@ final routerProvider = Provider<GoRouter>((ref) {
                     path: 'insights',
                     builder: (_, _) => DeferredPage(insights.loadLibrary, () => insights.InsightsPage()),
                   ),
-                  GoRoute(
-                    path: 'ask',
-                    builder: (_, _) => DeferredPage(ask.loadLibrary, () => ask.AskPage()),
-                  ),
-                  GoRoute(
-                    path: 'harvest',
-                    builder: (_, _) => DeferredPage(harvest.loadLibrary, () => harvest.HarvestPage()),
-                    routes: [
-                      GoRoute(
-                        path: 'lot/:id',
-                        builder: (_, s) => DeferredPage(
-                          lot_trace.loadLibrary,
-                          () => lot_trace.LotTracePage(lotId: s.pathParameters['id']!, code: s.uri.queryParameters['code']),
-                        ),
-                      ),
-                      GoRoute(
-                        path: 'scan',
-                        builder: (_, _) => DeferredPage(lot_scan.loadLibrary, () => lot_scan.LotScanPage()),
-                      ),
-                      GoRoute(
-                        path: 'recall',
-                        builder: (_, s) => DeferredPage(
-                          recall.loadLibrary,
-                          () => recall.RecallPage(lotId: s.uri.queryParameters['lot'], code: s.uri.queryParameters['code']),
-                        ),
-                      ),
-                    ],
-                  ),
+                  GoRoute(path: 'ask', builder: (_, _) => DeferredPage(ask.loadLibrary, () => ask.AskPage())),
                   GoRoute(
                     path: 'team',
                     builder: (_, _) => DeferredPage(team.loadLibrary, () => team.TeamPage()),
@@ -437,8 +483,7 @@ final routerProvider = Provider<GoRouter>((ref) {
                 ],
               ),
             ],
-          ),
-          // Branch 5: Animals (M12 livestock, optional module).
+          ), // Branch 4: Animals (M12 livestock, optional module).
           StatefulShellBranch(
             routes: [
               GoRoute(
@@ -447,13 +492,17 @@ final routerProvider = Provider<GoRouter>((ref) {
                 routes: [
                   GoRoute(
                     path: 'animal/:id',
-                    builder: (_, s) =>
-                        DeferredPage(animal_page.loadLibrary, () => animal_page.AnimalPage(animalId: s.pathParameters['id']!)),
+                    builder: (_, s) => DeferredPage(
+                      animal_page.loadLibrary,
+                      () => animal_page.AnimalPage(animalId: s.pathParameters['id']!),
+                    ),
                   ),
                   GoRoute(
                     path: 'group/:id',
-                    builder: (_, s) =>
-                        DeferredPage(group_page.loadLibrary, () => group_page.GroupPage(groupId: s.pathParameters['id']!)),
+                    builder: (_, s) => DeferredPage(
+                      group_page.loadLibrary,
+                      () => group_page.GroupPage(groupId: s.pathParameters['id']!),
+                    ),
                   ),
                   GoRoute(
                     path: 'group/:id/session',

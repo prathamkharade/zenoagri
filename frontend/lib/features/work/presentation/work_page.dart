@@ -55,7 +55,7 @@ class _WorkPageState extends ConsumerState<WorkPage> with TickerProviderStateMix
   Future<void> _newNursery() async {
     final id = await newNurseryBatch(context, ref);
     ref.invalidate(entityListProvider('/v1/nursery-batches'));
-    if (id != null && mounted) await context.push('/work/nursery/$id');
+    if (id != null && mounted) await context.push('/more/work/nursery/$id');
     if (mounted) ref.invalidate(entityListProvider('/v1/nursery-batches'));
   }
 
@@ -142,7 +142,7 @@ class _WorkPageState extends ConsumerState<WorkPage> with TickerProviderStateMix
                     empty: EmptyState(icon: Icons.task_alt_outlined, title: l.noTasks),
                     item: (c, r) => TaskTile(
                       row: r,
-                      onTap: r.pending ? null : () => c.push('/work/task/${r.id}'),
+                      onTap: r.pending ? null : () => c.push('/more/work/task/${r.id}'),
                       onDone: !canDone ? null : () => _done(c, r),
                     ),
                   ),
@@ -161,7 +161,7 @@ class _WorkPageState extends ConsumerState<WorkPage> with TickerProviderStateMix
                 subtitle: Text(
                   [r.json['date'] ?? '', if (r.json['severity'] != null) '${l.severity}: ${r.json['severity']}', if (r.pending) l.waitingToSync].join(' · '),
                 ),
-                onTap: r.pending ? null : () => c.push('/work/observation/${r.id}'),
+                onTap: r.pending ? null : () => c.push('/more/work/observation/${r.id}'),
               ),
             ),
           ),
@@ -174,7 +174,7 @@ class _WorkPageState extends ConsumerState<WorkPage> with TickerProviderStateMix
                 leading: const Icon(Icons.grass_outlined),
                 title: Text(r.title.isEmpty ? '—' : r.title),
                 subtitle: Text('${r.json['start_date'] ?? ''} · ${batchStatusLabel(l, r.status)}'),
-                onTap: () => c.push('/work/batch/${r.id}'),
+                onTap: () => c.push('/more/work/batch/${r.id}'),
               ),
             ),
           ),
@@ -217,7 +217,7 @@ class _WorkPageState extends ConsumerState<WorkPage> with TickerProviderStateMix
                   overflow: TextOverflow.ellipsis,
                 ),
                 onTap: () async {
-                  await c.push('/work/nursery/${r.id}');
+                  await c.push('/more/work/nursery/${r.id}');
                   ref.invalidate(entityListProvider('/v1/nursery-batches'));
                 },
               ),

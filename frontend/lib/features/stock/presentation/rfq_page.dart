@@ -65,7 +65,7 @@ class RFQPage extends ConsumerWidget {
               tooltip: l.pc_editRFQ,
               icon: const Icon(Icons.edit_outlined),
               onPressed: () async {
-                final id = await context.push<String>('/settings/stock/rfq-form?id=$rfqId');
+                final id = await context.push<String>('/more/buying/rfq-form?id=$rfqId');
                 if (id != null) _reload(ref);
               },
             ),
@@ -151,7 +151,7 @@ class RFQPage extends ConsumerWidget {
                       title: Text('${p['po_no'] ?? p['party_name']}'),
                       subtitle: Text('${p['party_name']} · ${purchaseStatusLabel(l, '${p['status']}')}'),
                       trailing: const Icon(Icons.chevron_right),
-                      onTap: () => context.push('/settings/stock/po/${p['id']}'),
+                      onTap: () => context.push('/store/po/${p['id']}'),
                     ),
                 ],
               ),
@@ -300,7 +300,7 @@ class _QuoteCard extends ConsumerWidget {
                         final id = await showAwardDialog(context, ref, rfq, q);
                         if (id == null) return;
                         onChanged();
-                        if (context.mounted) await context.push('/settings/stock/po/$id');
+                        if (context.mounted) await context.push('/store/po/$id');
                       },
                       child: Text(l.pc_award),
                     ),

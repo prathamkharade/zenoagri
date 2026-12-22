@@ -186,7 +186,7 @@ class _PlotGridViewState extends ConsumerState<PlotGridView> {
       ),
     );
     if (pick == 'open' && mounted) {
-      await context.push('/farm/plant/${g.ids[i]}?code=${Uri.encodeComponent(g.code(i))}');
+      await context.push('/more/farm/plant/${g.ids[i]}?code=${Uri.encodeComponent(g.code(i))}');
       return;
     }
     if (pick == 'row') _ctl.select(g.inRow(g.row[i]));

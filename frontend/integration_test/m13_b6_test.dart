@@ -126,7 +126,7 @@ Future<void> _flow(WidgetTester t) async {
     ],
   });
   await signIn(t, owner['username'] as String, e2eNewPassword);
-  await pumpUntil(t, find.text('Settings'));
+  await pumpUntil(t, find.text('More'));
   await settle(t);
 
   Future<void> tapKey(Key k) async {
@@ -147,7 +147,7 @@ Future<void> _flow(WidgetTester t) async {
   }
 
   Future<void> openMore(String key) async {
-    await t.tap(find.text('Settings').last);
+    await t.tap(find.text('More').last);
     await settle(t);
     await revealMore(t, key);
     await tapKey(Key(key));
@@ -197,7 +197,7 @@ Future<void> _flow(WidgetTester t) async {
 
   // ===== market prices: pasted CSV → the sale form hints ₹25 a kg for the tomato lot and the gap to the typed price
   step('market prices UI: import a CSV; the sale form shows the hint');
-  await openMore('more-stock');
+  await openStore(t);
   await tabNamed('Market prices');
   await tapKey(const Key('price-import'));
   await pumpUntil(t, find.byKey(const Key('price-csv')));

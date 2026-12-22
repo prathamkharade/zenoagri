@@ -181,7 +181,7 @@ class _FarmMapPageState extends ConsumerState<FarmMapPage> {
       case 'fields':
         setState(() => _field = hit.node.id);
       case 'plots':
-        context.push('/farm/plot/${hit.node.id}?title=${Uri.encodeComponent(plotTitle(hit.node))}');
+        context.push('/more/farm/plot/${hit.node.id}?title=${Uri.encodeComponent(plotTitle(hit.node))}');
       default:
         ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(hit.node.name)));
     }

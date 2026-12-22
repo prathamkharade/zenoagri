@@ -7,6 +7,7 @@ import '../../app/theme/app_theme.dart';
 import '../../core/access/org_access.dart';
 import '../../core/offline/connectivity.dart';
 import '../../core/offline/outbox.dart';
+import '../../features/stock/application/stock_controllers.dart';
 import '../../l10n/gen/app_localizations.dart';
 
 /// Adaptive navigation: bottom bar (phones) → rail (tablets) → extended rail
@@ -16,7 +17,12 @@ class AppShell extends ConsumerWidget {
 
   final StatefulNavigationShell shell;
 
-  void _go(int branch) => shell.goBranch(branch, initialLocation: branch == shell.currentIndex);
+  void _go(WidgetRef ref, int branch) {
+    // Store keeps its page between visits (M14): reload its lists on opening so balances and purchases changed
+    // elsewhere (another phone, a sync, a sale) show without a pull to refresh.
+    if (branch == storeBranch) ref.invalidate(stockListProvider);
+    shell.goBranch(branch, initialLocation: branch == shell.currentIndex);
+  }
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
@@ -55,7 +61,7 @@ class AppShell extends ConsumerWidget {
         body: body,
         bottomNavigationBar: NavigationBar(
           selectedIndex: selected < 0 ? 0 : selected,
-          onDestinationSelected: (i) => _go(tabs[i]),
+          onDestinationSelected: (i) => _go(ref, tabs[i]),
           destinations: [
             for (final d in shown)
               NavigationDestination(icon: Icon(d.icon), selectedIcon: Icon(d.selected), label: _tabLabel(context, d.label)),
@@ -69,7 +75,7 @@ class AppShell extends ConsumerWidget {
           NavigationRail(
             extended: width >= Tokens.expanded,
             selectedIndex: selected < 0 ? 0 : selected,
-            onDestinationSelected: (i) => _go(tabs[i]),
+            onDestinationSelected: (i) => _go(ref, tabs[i]),
             labelType: width >= Tokens.expanded ? NavigationRailLabelType.none : NavigationRailLabelType.all,
             destinations: [
               for (final d in shown)
@@ -168,10 +174,9 @@ String _tabLabel(BuildContext context, String key) {
   final l = AppLocalizations.of(context);
   return switch (key) {
     'Today' => l.today,
-    'Farm' => l.farm,
-    'Work' => l.work,
+    'Store' => l.store,
     'Money' => l.money,
-    'Settings' => l.settings,
+    'More' => l.more,
     'Animals' => l.animals,
     _ => key,
   };

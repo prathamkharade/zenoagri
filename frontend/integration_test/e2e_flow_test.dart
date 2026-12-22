@@ -61,7 +61,7 @@ Future<void> _flow(WidgetTester t) async {
     await typeInto(t, find.widgetWithText(TextField, 'New password'), e2eNewPassword);
     await typeInto(t, find.widgetWithText(TextField, 'Repeat new password'), e2eNewPassword);
     await t.tap(find.text('Save password'));
-    await pumpUntil(t, find.text('Settings'));
+    await pumpUntil(t, find.text('More'));
     await settle(t); // Android animates the old page out: let the transition finish before checking it is gone
     expect(find.text('Set your own password'), findsNothing);
     expect(find.text('Admin panel'), findsNothing, reason: 'farmers never reach the admin panel');
@@ -119,7 +119,7 @@ Future<void> _flow(WidgetTester t) async {
 
     step('admin approves in catalogue UI');
     // M1: admin approves it in the Catalogue review queue (UI)
-    await t.tap(find.text('Settings').last);
+    await t.tap(find.text('More').last);
     await signOutFromSettings(t);
     await signIn(t, e2eAdminUser, e2eAdminPassword, totp: true);
     await openAdminPanel(t);
@@ -190,7 +190,7 @@ Future<void> _flow(WidgetTester t) async {
 
     step('farm UI: add farm');
     // M2: add a farm in the Farm tab (UI); it opens its schematic map
-    await t.tap(find.text('Farm').last);
+    await goMore(t, 'more-farm');
     await pumpUntil(t, find.byKey(const Key('farm-add')));
     await t.tap(find.byKey(const Key('farm-add')));
     await pumpUntil(t, find.byKey(const Key('farm-name')));
@@ -260,16 +260,13 @@ Future<void> _flow(WidgetTester t) async {
     expect(done['done_at'], isNotNull);
 
     step('Work tab lists open tasks');
-    await t.tap(find.text('Work').last);
+    await goMore(t, 'more-work');
     await pumpUntil(t, find.text('Water P1 $run'));
     expect(find.text('Late spray $run'), findsNothing, reason: 'done tasks leave the open list');
 
     // ===== M4: stock, purchases with approval, inputs at FIFO, PHI
     step('stock UI: add item');
-    await t.tap(find.text('Settings').last);
-    await revealMore(t, 'more-stock');
-    await settle(t);
-    await t.tap(find.byKey(const Key('more-stock')));
+    await openStore(t);
     await pumpUntil(t, find.byKey(const Key('stock-add-item')));
     await settle(t);
     await t.tap(find.byKey(const Key('stock-add-item')));
@@ -325,10 +322,7 @@ Future<void> _flow(WidgetTester t) async {
     expect(st, 409, reason: 'cannot receive before approval');
 
     step('approvals UI: owner approves');
-    await t.tap(find.byTooltip('Back'));
-    await revealMore(t, 'more-approvals');
-    await settle(t);
-    await t.tap(find.byKey(const Key('more-approvals')));
+    await goMore(t, 'more-approvals'); // M14: Stock is the Store tab, Approvals a More row
     await pumpUntil(t, find.textContaining('Requested by Sanjay'));
     await t.tap(find.byKey(Key('approve-${purchase['approval_id']}')));
     await pumpUntil(t, find.text('Nothing waiting for you'));
@@ -336,10 +330,7 @@ Future<void> _flow(WidgetTester t) async {
     expect(approved['status'], 'approved');
 
     step('stock UI: receive purchase');
-    await t.tap(find.byTooltip('Back'));
-    await revealMore(t, 'more-stock');
-    await settle(t);
-    await t.tap(find.byKey(const Key('more-stock')));
+    await openStore(t);
     await pumpUntil(t, find.text('Purchases'));
     await settle(t);
     await t.ensureVisible(find.text('Purchases')); // five tabs since M13-B3: it may be scrolled off
@@ -388,10 +379,7 @@ Future<void> _flow(WidgetTester t) async {
     expect((harvest['error'] as Map)['message'], contains('E2E-phi $run'));
 
     step('stock UI shows the issue');
-    await t.tap(find.byTooltip('Back'));
-    await revealMore(t, 'more-stock');
-    await settle(t);
-    await t.tap(find.byKey(const Key('more-stock')));
+    await openStore(t);
     await pumpUntil(t, find.text('90 l in stock'));
 
     step('record a spray in the UI');
@@ -553,13 +541,7 @@ Future<void> _flow(WidgetTester t) async {
     expect(stS, 200);
 
     step('harvest UI: record a lot');
-    await t.tap(find.text('Settings').last);
-    await settle(t);
-    // The Settings branch keeps its last sub-page (Stock): go back to the list.
-    if (find.byTooltip('Back').evaluate().isNotEmpty) await t.tap(find.byTooltip('Back').last);
-    await revealMore(t, 'more-harvest');
-    await settle(t);
-    await t.tap(find.byKey(const Key('more-harvest')));
+    await goMore(t, 'more-harvest');
     await pumpUntil(t, find.byKey(const Key('harvest-record')));
     await settle(t);
     await noSnackBar(t);
@@ -647,7 +629,7 @@ Future<void> _flow(WidgetTester t) async {
 
     // ===== M7: machine (UI) → hours reading (UI) opens a service task → breakdown (UI) → weather (UI)
     Future<void> openMachines() async {
-      await t.tap(find.text('Settings').last);
+      await t.tap(find.text('More').last);
       await settle(t);
       while (find.byTooltip('Back').evaluate().isNotEmpty) {
         await t.tap(find.byTooltip('Back').last);
@@ -798,7 +780,7 @@ Future<void> _flow(WidgetTester t) async {
     expect(stI, 201);
 
     step('insights UI: cost/kg and the missing-area reason');
-    await t.tap(find.text('Settings').last);
+    await t.tap(find.text('More').last);
     await settle(t);
     while (find.byTooltip('Back').evaluate().isNotEmpty) {
       await t.tap(find.byTooltip('Back').last);
@@ -879,7 +861,7 @@ Future<void> _flow(WidgetTester t) async {
     expect(stCt, 201, reason: '$coverTask');
 
     step('records UI: mark Ravi away');
-    await t.tap(find.text('Settings').last);
+    await t.tap(find.text('More').last);
     await settle(t);
     while (find.byTooltip('Back').evaluate().isNotEmpty) {
       await t.tap(find.byTooltip('Back').last);
@@ -952,7 +934,7 @@ Future<void> _flow(WidgetTester t) async {
 
     /// [ready] is the Key (or a Finder) that shows the page is open.
     Future<void> openMore(String key, Object ready) async {
-      await t.tap(find.text('Settings').last);
+      await t.tap(find.text('More').last);
       await settle(t);
       while (find.byTooltip('Back').evaluate().isNotEmpty) {
         await t.tap(find.byTooltip('Back').last);
@@ -1181,6 +1163,8 @@ Future<void> _flow(WidgetTester t) async {
 
     // ===== M10c-B9: the screens built in M10c-B2…B8, each opened on the phone, with one write checked via the API
     Future<void> goTab(String tab) async {
+      // M14: Farm and Work are entries of More
+      if (tab == 'Farm' || tab == 'Work') return goMore(t, tab == 'Farm' ? 'more-farm' : 'more-work');
       while (find.byTooltip('Back').evaluate().isNotEmpty) {
         await t.tap(find.byTooltip('Back').last);
         await settle(t);
@@ -1285,7 +1269,7 @@ Future<void> _flow(WidgetTester t) async {
     await pumpUntil(t, find.byKey(const Key('board-todo')));
     await settle(t);
     // open the task page by its route (row → page navigation is covered by widget tests; the list is long here)
-    unawaited(GoRouter.of(t.element(find.byKey(const Key('task-view')))).push('/work/task/${coverTask['id']}'));
+    unawaited(GoRouter.of(t.element(find.byKey(const Key('task-view')))).push('/more/work/task/${coverTask['id']}'));
     await pumpUntil(t, find.byKey(const Key('task-title')));
     await settle(t);
     await typeInto(t, find.byKey(const Key('task-title')), 'Cover renamed $run');
@@ -1381,7 +1365,7 @@ Future<void> _flow(WidgetTester t) async {
     await settle(t);
 
     Future<void> goAnimals() async {
-      await goTab('Settings'); // leaves any open page; then the Animals tab (its label is also an inner tab)
+      await goTab('More'); // leaves any open page; then the Animals tab (its label is also an inner tab)
       await t.tap(find.byIcon(Icons.pets_outlined));
       await pumpUntil(t, find.byKey(const Key('tab-groups')));
       await settle(t);
@@ -2079,7 +2063,7 @@ Future<void> _flow(WidgetTester t) async {
       await t.tap(find.byKey(k));
       await settle(t);
     }
-    await openMore('more-stock', const Key('stock-add-item'));
+    await openStore(t, ready: const Key('stock-add-item'));
     await stockTab('Requests');
     await tapKey(Key('request-rfq-${pr['id']}'));
     await pumpUntil(t, find.byKey(const Key('rfq-save')));
@@ -2159,7 +2143,9 @@ Future<void> _flow(WidgetTester t) async {
     String roleId(String name) =>
         (orgRoles['items'] as List).cast<Map<String, dynamic>>().firstWhere((r) => r['name'] == name)['id'] as String;
     Future<(String, String)> member(String name, String login, String role) async {
-      final (st, m) = await a.call('POST', '/v1/org/members',
+      // a fresh owner session: the test's API client does not refresh, and the run can outlast the 15-min token
+      final owner = await Api.login(ownerA, e2eNewPassword);
+      final (st, m) = await owner.call('POST', '/v1/org/members',
           {'name': name, 'login': login, 'role_id': roleId(role), 'age_confirmed': true});
       expect(st, 201, reason: '$m');
       final temp = await Api.login('$codeA.$login', m['temporary_password'] as String);
@@ -2173,14 +2159,14 @@ Future<void> _flow(WidgetTester t) async {
       await pumpUntil(t, nav);
       await settle(t);
       final shown = [
-        for (final l in ['Today', 'Farm', 'Work', 'Money', 'Animals', 'Settings'])
+        for (final l in ['Today', 'Store', 'Money', 'Animals', 'More'])
           if (find.descendant(of: nav, matching: find.text(l)).evaluate().isNotEmpty) l,
       ];
       debugPrint('E2E TABS: $shown');
       return shown;
     }
     Future<void> switchUser(String username) async {
-      await goTab('Settings');
+      await goTab('More');
       await signOutFromSettings(t);
       await signIn(t, username, e2eNewPassword);
       await pumpUntil(t, nav);
@@ -2203,8 +2189,8 @@ Future<void> _flow(WidgetTester t) async {
     });
     expect(stOther, 201, reason: '$otherTask');
     await switchUser(fwUser);
-    expect(await tabs(), ['Today', 'Farm', 'Work', 'Money', 'Animals', 'Settings'],
-        reason: 'Money = attendance; livestock is on again (previous step), no admin');
+    expect(await tabs(), ['Today', 'Money', 'Animals', 'More'],
+        reason: 'Money = attendance; Farm and Work are in More; livestock is on again (previous step); no stock');
     await goTab('Work');
     await pumpUntil(t, find.text('Kiran weeds $run'));
     expect(find.text('Not Kiran $run'), findsNothing, reason: 'visibility=assigned: only their own tasks');
@@ -2218,7 +2204,7 @@ Future<void> _flow(WidgetTester t) async {
     step('roles UI: a viewer sees farm and tasks but cannot add anything');
     final (viewerUser, _) = await member('Meena', 'meena$run', 'Viewer');
     await switchUser(viewerUser);
-    expect(await tabs(), ['Today', 'Farm', 'Work', 'Money', 'Animals', 'Settings']);
+    expect(await tabs(), ['Today', 'Store', 'Money', 'Animals', 'More']);
     expect(find.byKey(const Key('record')), findsNothing, reason: 'Today: no + Record');
     await goTab('Work');
     await pumpUntil(t, find.text('Not Kiran $run'));
@@ -2231,7 +2217,8 @@ Future<void> _flow(WidgetTester t) async {
     step('roles UI: an accountant sees money, not farm or work; the server refuses a task');
     final (acctUser, _) = await member('Sunita', 'sunita$run', 'Accountant');
     await switchUser(acctUser);
-    expect(await tabs(), ['Today', 'Money', 'Animals', 'Settings'], reason: 'no structure/activities view');
+    expect(await tabs(), ['Today', 'Store', 'Money', 'Animals', 'More'], reason: 'no stock.view, but purchases.view still opens Store');
+    expect(find.byKey(const Key('more-farm')), findsNothing);
     expect(find.byKey(const Key('record')), findsNothing);
     final acct = await Api.login(acctUser, e2eNewPassword);
     expect((await acct.call('POST', '/v1/activities', {'field_id': field['id'], 'type': typeId('weeding'), 'title': 'x'})).$1,

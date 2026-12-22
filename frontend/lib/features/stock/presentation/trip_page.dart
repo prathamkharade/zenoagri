@@ -251,7 +251,7 @@ class _TripPageState extends ConsumerState<TripPage> {
               tooltip: l.edit,
               icon: const Icon(Icons.edit_outlined),
               onPressed: () async {
-                final id = await context.push<String>('/settings/stock/trip-form?id=${widget.tripId}');
+                final id = await context.push<String>('/more/buying/trip-form?id=${widget.tripId}');
                 if (id != null) await _load();
               },
             ),

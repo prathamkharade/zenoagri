@@ -51,7 +51,7 @@ func BatchMetrics(ctx context.Context, q db.Querier, org, batch uuid.UUID) ([]Me
 	}
 	if total == 0 {
 		area.Missing = append(area.Missing, Missing{Code: "no_area", Entity: "crop_batch", ID: batch.String(),
-			Label: "No fields or plots linked to this batch", FixPath: "/work/batch/" + batch.String()})
+			Label: "No fields or plots linked to this batch", FixPath: "/more/work/batch/" + batch.String()})
 	} else {
 		area.Completeness = float64(withArea) / float64(total)
 		if withArea > 0 {
@@ -179,7 +179,7 @@ func BatchMetrics(ctx context.Context, q db.Querier, org, batch uuid.UUID) ([]Me
 	}
 	if labourUnpriced > 0 {
 		cost.Missing = append(cost.Missing, Missing{Code: "labour_cost_missing", Entity: "crop_batch", ID: batch.String(),
-			Label: fmt.Sprintf("%d of %d labour lines have no wage rate or agreed pay", labourUnpriced, labourN), FixPath: "/settings/people"})
+			Label: fmt.Sprintf("%d of %d labour lines have no wage rate or agreed pay", labourUnpriced, labourN), FixPath: "/money"})
 	}
 	if machineUnpriced > 0 {
 		cost.Missing = append(cost.Missing, Missing{Code: "machine_rate_missing", Entity: "crop_batch", ID: batch.String(),
@@ -187,7 +187,7 @@ func BatchMetrics(ctx context.Context, q db.Querier, org, batch uuid.UUID) ([]Me
 	}
 	if resUnpriced > 0 {
 		cost.Missing = append(cost.Missing, Missing{Code: "energy_rate_missing", Entity: "crop_batch", ID: batch.String(),
-			Label: fmt.Sprintf("%d energy/fuel lines without a cost; set the rates in Alerts & costs", resUnpriced), FixPath: "/settings/alerts"})
+			Label: fmt.Sprintf("%d energy/fuel lines without a cost; set the rates in Alerts & costs", resUnpriced), FixPath: "/more/alerts"})
 	}
 	if overhead.Completeness < 1 {
 		cost.Completeness = math.Min(cost.Completeness, 0.99)
@@ -368,7 +368,7 @@ func harvestKg(ctx context.Context, q db.Querier, cond, qtyExpr string, args ...
 			kg += qty * base
 		} else {
 			m.Missing = append(m.Missing, Missing{Code: "unit_not_weight", Entity: "lot", ID: id,
-				Label: "Lot " + code + " is not in a weight unit", FixPath: "/settings/harvest/lot/" + id})
+				Label: "Lot " + code + " is not in a weight unit", FixPath: "/more/sales/lot/" + id})
 		}
 	}
 	if err := rows.Err(); err != nil {
@@ -387,9 +387,9 @@ func harvestKg(ctx context.Context, q db.Querier, cond, qtyExpr string, args ...
 
 func areaMissing(isPlot bool, id, name string) Missing {
 	if isPlot {
-		return Missing{Code: "area_missing", Entity: "plot", ID: id, Label: "Area of Plot " + name + " not entered", FixPath: "/farm/plot/" + id + "/edit"}
+		return Missing{Code: "area_missing", Entity: "plot", ID: id, Label: "Area of Plot " + name + " not entered", FixPath: "/more/farm/plot/" + id}
 	}
-	return Missing{Code: "area_missing", Entity: "field", ID: id, Label: "Area of Field " + name + " not entered", FixPath: "/farm/field/" + id + "/edit"}
+	return Missing{Code: "area_missing", Entity: "field", ID: id, Label: "Area of Field " + name + " not entered", FixPath: "/more/farm"}
 }
 
 // store upserts metrics as facts for one period (year '2026', season '2026-kharif', month '2026-03').
@@ -439,7 +439,7 @@ func weatherLoss(ctx context.Context, q db.Querier, org, batch uuid.UUID) (Metri
 			sum += *est
 		} else {
 			loss.Missing = append(loss.Missing, Missing{Code: "weather_loss_unpriced", Entity: "incident", ID: inc,
-				Label: fmt.Sprintf("%s on %s: loss not estimated", event, date), FixPath: "/settings/records/incident/" + inc})
+				Label: fmt.Sprintf("%s on %s: loss not estimated", event, date), FixPath: "/more/records/incident/" + inc})
 		}
 		if w != nil {
 			anyKg = true
