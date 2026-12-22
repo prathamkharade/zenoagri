@@ -397,7 +397,7 @@ func (m *Module) getItem(c fiber.Ctx) error {
 }
 
 // transfer moves qty of an item from mv.StoreID (nil = not in a named store) to another store:
-// the out leg takes the FIFO cost, the in leg carries the same cost. The source store must hold it.
+// the out leg takes the FIFO cost (of the oldest units, which keep their place in the queue), the in leg carries the same cost. The source store must hold it.
 func transfer(ctx context.Context, tx pgx.Tx, org, by uuid.UUID, mv Move, to uuid.UUID) error {
 	if _, err := tx.Exec(ctx, `SELECT 1 FROM items WHERE id=$1 AND org_id=$2 FOR UPDATE`, mv.ItemID, org); err != nil {
 		return err
@@ -667,15 +667,17 @@ func nilIfEmpty(s string) any {
 
 // fifoCost is the average unit cost of taking qty out next: in-layers (oldest first) minus
 // everything already taken out. Units beyond the known layers cost the last layer's price
-// (else the item's default price); nil when nothing is known.
+// (else the item's default price); nil when nothing is known. Layers are item-wide (every store), so a transfer
+// between stores (both legs, sharing transfer_id) changes neither the layers nor their order: moved units keep
+// their place in the queue instead of joining it as the newest layer.
 func fifoCost(ctx context.Context, tx db.Querier, org, item uuid.UUID, qty float64) (*float64, error) {
 	var out float64
 	var defPrice *float64
 	if err := tx.QueryRow(ctx, `SELECT coalesce(-sum(qty) FILTER (WHERE qty < 0), 0), (SELECT default_price FROM items WHERE id=$2)
-		FROM stock_moves WHERE org_id=$1 AND item_id=$2`, org, item).Scan(&out, &defPrice); err != nil {
+		FROM stock_moves WHERE org_id=$1 AND item_id=$2 AND transfer_id IS NULL`, org, item).Scan(&out, &defPrice); err != nil {
 		return nil, err
 	}
-	rows, err := tx.Query(ctx, `SELECT qty, unit_cost FROM stock_moves WHERE org_id=$1 AND item_id=$2 AND qty > 0 ORDER BY date, id`, org, item)
+	rows, err := tx.Query(ctx, `SELECT qty, unit_cost FROM stock_moves WHERE org_id=$1 AND item_id=$2 AND qty > 0 AND transfer_id IS NULL ORDER BY date, id`, org, item)
 	if err != nil {
 		return nil, err
 	}

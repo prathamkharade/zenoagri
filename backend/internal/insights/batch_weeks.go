@@ -7,14 +7,16 @@ import (
 	"github.com/gofiber/fiber/v3"
 	"github.com/jackc/pgx/v5"
 
+	"app/internal/platform/costs"
 	"app/internal/platform/httpx"
 	"app/internal/platform/perm"
 )
 
 // batchWeeks (M10c-B10, per-batch chart): GET /v1/insights/batches/:id/weeks → one row per week (Monday, in
 // the org's time zone) with harvested kg (root lots in a weight unit, as yield_kg) and the direct cost booked
-// that week: inputs, labour, machine and energy/fuel/water lines of done activities on the batch + posted
-// expenses on the batch. No overhead share (that is a season figure). Cost is left out without see_money.
+// that week: inputs, labour, machine and energy/fuel/water lines of done activities on the batch (an unpriced
+// energy/fuel/water line at the org's rates, as the batch cost does) + posted expenses on the batch + nursery
+// plants transplanted into it. No overhead share (that is a season figure). Cost is left out without see_money.
 func (m *Module) batchWeeks(c fiber.Ctx) error {
 	id, err := idParam(c)
 	if err != nil {
@@ -32,6 +34,10 @@ func (m *Module) batchWeeks(c fiber.Ctx) error {
 	} else if err != nil {
 		return err
 	}
+	set, err := costs.Load(c, m.d.DB, org)
+	if err != nil {
+		return err
+	}
 	var j json.RawMessage
 	err = m.d.DB.QueryRow(c, `WITH tz AS (SELECT co.timezone FROM orgs o JOIN countries co ON co.code=o.country_code WHERE o.id=$2),
 		done AS (SELECT a.id, date_trunc('week', (a.done_at AT TIME ZONE (SELECT timezone FROM tz)))::date AS wk
@@ -43,7 +49,11 @@ func (m *Module) batchWeeks(c fiber.Ctx) error {
 			SELECT d.wk, x.cost AS v FROM done d JOIN activity_inputs x ON x.activity_id=d.id AND x.deleted_at IS NULL
 			UNION ALL SELECT d.wk, x.cost FROM done d JOIN activity_labour x ON x.activity_id=d.id AND x.deleted_at IS NULL
 			UNION ALL SELECT d.wk, x.cost FROM done d JOIN activity_machine x ON x.activity_id=d.id AND x.deleted_at IS NULL
-			UNION ALL SELECT d.wk, x.cost FROM done d JOIN activity_resources x ON x.activity_id=d.id AND x.deleted_at IS NULL
+			UNION ALL SELECT d.wk, coalesce(x.cost, nullif(round((x.qty * u.to_base * CASE x.kind WHEN 'energy' THEN $4::float8
+				WHEN 'fuel' THEN $5::float8 WHEN 'water' THEN $6::float8 / 1000 ELSE 0 END)::numeric, 2), 0))
+				FROM done d JOIN activity_resources x ON x.activity_id=d.id AND x.deleted_at IS NULL JOIN units u ON u.code=x.unit
+			UNION ALL SELECT date_trunc('week', n.date)::date, n.qty * n.unit_cost FROM nursery_logs n
+				WHERE n.crop_batch_id=$1 AND n.org_id=$2 AND n.kind='transplanted' AND n.deleted_at IS NULL
 			UNION ALL SELECT date_trunc('week', e.date)::date, e.amount FROM expenses e
 				WHERE e.target_type='crop_batch' AND e.target_id=$1 AND e.org_id=$2 AND e.status='posted' AND e.deleted_at IS NULL
 			) z WHERE v IS NOT NULL GROUP BY wk)
@@ -51,7 +61,7 @@ func (m *Module) batchWeeks(c fiber.Ctx) error {
 			'harvest_kg', round(coalesce(h.kg, 0)::numeric, 3)) || CASE WHEN $3 THEN jsonb_build_object('cost', round(coalesce(cst.cost, 0)::numeric, 2))
 			ELSE '{}' END ORDER BY w.wk), '[]'))
 		FROM (SELECT wk FROM h UNION SELECT wk FROM cst) w LEFT JOIN h USING (wk) LEFT JOIN cst USING (wk)`,
-		id, org, perm.FromCtx(c).SeeMoney).Scan(&j)
+		id, org, perm.FromCtx(c).SeeMoney, set.EnergyRate, set.FuelRate, set.WaterRate).Scan(&j)
 	if err != nil {
 		return err
 	}

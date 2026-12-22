@@ -50,7 +50,9 @@ Plot P3 not entered", fix_path:"/farm/plot/…/edit"}]`. Partial values show "ba
 Core formulas (per batch/field/plot/plant, season or year; units normalised via `units.to_base`):
 - Cost of production = Σ input cost (FIFO) + labour cost + machine cost (fuel + hourly rate or depreciation) +
   water/energy cost + directly allocated expenses + share of overheads (by area, configurable; off by default).
-- Cost per kg = cost ÷ harvested kg · Revenue per kg/plant/acre from sale lines through lots.
+- Cost per kg = cost ÷ harvested kg · Revenue per kg/plant/acre from sale lines through lots, net of the sale's
+  discount (shared over its lines by amount) and of return credits, so a sale's lines add up to its total. Only
+  done activities count (inputs, labour, machine, water/energy/fuel), so the weekly chart adds up to the batch cost.
 - Water per kg, kWh per kg, fuel per acre, labour hours per tonne, N/P/K kg per acre (catalogue nutrient % × qty).
 - Survival % = alive ÷ planted; plant yield = Σ lot_sources at plant level.
 - YoY: the same entity, same season, years N…N-4, side by side; plants keep their position history

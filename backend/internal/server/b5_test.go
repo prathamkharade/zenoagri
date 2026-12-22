@@ -101,6 +101,24 @@ func TestStockMoneyHarvestB5(t *testing.T) {
 	require.Equal(t, m0["transfer_id"], m1["transfer_id"])
 	require.Equal(t, m0["unit_cost"], m1["unit_cost"], "same cost on both legs")
 	require.InDelta(t, 6.0, m0["unit_cost"].(float64), 1e-9)
+	// FIFO through a transfer: 10 at 10 then 10 at 20; moving the oldest 10 to the shed keeps them first in the
+	// queue, so the next issue still costs 10 (not 20), and the one after 20
+	gyp := post(a, "/v1/items", map[string]any{"name": "Gypsum", "category": lookup("item_category", "fertilizer"), "unit": "kg"})["id"].(string)
+	post(a, "/v1/stock-moves", map[string]any{"item_id": gyp, "kind": "purchase_in", "qty": 10, "unit_cost": 10, "store_id": storeA["id"], "date": "2026-01-01"})
+	post(a, "/v1/stock-moves", map[string]any{"item_id": gyp, "kind": "purchase_in", "qty": 10, "unit_cost": 20, "store_id": storeA["id"], "date": "2026-01-02"})
+	post(a, "/v1/stock-moves", map[string]any{"item_id": gyp, "kind": "transfer", "qty": 10, "store_id": storeA["id"], "to_store_id": storeB["id"]})
+	issueCost := func() float64 {
+		xs := get(a, "/v1/stock-moves?filter[kind]=issue&filter[item_id]="+gyp)["items"].([]any)
+		var sum float64
+		for _, x := range xs {
+			sum += x.(map[string]any)["unit_cost"].(float64)
+		}
+		return sum
+	}
+	post(a, "/v1/stock-moves", map[string]any{"item_id": gyp, "kind": "issue", "qty": 10, "store_id": storeA["id"]})
+	require.InDelta(t, 10.0, issueCost(), 1e-9, "the oldest units go first, wherever they were moved")
+	post(a, "/v1/stock-moves", map[string]any{"item_id": gyp, "kind": "issue", "qty": 10, "store_id": storeB["id"]})
+	require.InDelta(t, 30.0, issueCost(), 1e-9, "then the 20s: 10 + 20")
 
 	// ---- a done activity with 10 kg input; deleting it returns the input
 	act := post(a, "/v1/activities", map[string]any{"field_id": field["id"], "type": lookup("activity_type", "fertiliser"), "title": "Top dress",

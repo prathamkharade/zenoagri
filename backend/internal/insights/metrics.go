@@ -102,7 +102,7 @@ func BatchMetrics(ctx context.Context, q db.Querier, org, batch uuid.UUID) ([]Me
 	var resN, resUnpriced int
 	rrows, err := q.Query(ctx, `SELECT ar.kind, ar.qty*u.to_base, ar.cost FROM activity_resources ar
 		JOIN activities a ON a.id=ar.activity_id JOIN units u ON u.code=ar.unit
-		WHERE a.crop_batch_id=$1 AND a.org_id=$2 AND ar.deleted_at IS NULL AND a.deleted_at IS NULL`, batch, org)
+		WHERE a.crop_batch_id=$1 AND a.org_id=$2 AND ar.deleted_at IS NULL AND a.deleted_at IS NULL AND a.status='done'`, batch, org)
 	if err != nil {
 		return nil, err
 	}
@@ -215,9 +215,13 @@ func BatchMetrics(ctx context.Context, q db.Querier, org, batch uuid.UUID) ([]Me
 		fuelM.Value, fuelM.Completeness = val(round(fuelL)), 1
 	}
 
-	// ---- revenue: sale lines of the batch's lots (children of splits included: they carry the batch)
+	// ---- revenue: sale lines of the batch's lots (children of splits included: they carry the batch), net of the
+	// sale's discount (shared over its lines by amount) and of the credit for returns on the line, so the lines of
+	// a sale add up to sales.total (what the ledger books)
 	var revenue float64
-	if err := q.QueryRow(ctx, `SELECT coalesce(sum(sl.amount),0) FROM sale_lines sl JOIN sales s ON s.id=sl.sale_id JOIN lots l ON l.id=sl.lot_id
+	if err := q.QueryRow(ctx, `SELECT coalesce(sum(sl.amount * CASE WHEN s.subtotal > 0 THEN 1 - s.discount / s.subtotal ELSE 1 END
+			- coalesce((SELECT sum(r.credit) FROM sale_returns r WHERE r.sale_line_id = sl.id), 0)), 0)::float8
+		FROM sale_lines sl JOIN sales s ON s.id=sl.sale_id JOIN lots l ON l.id=sl.lot_id
 		WHERE l.crop_batch_id=$1 AND l.org_id=$2 AND s.status IN ('confirmed','paid') AND s.deleted_at IS NULL`, batch, org).Scan(&revenue); err != nil {
 		return nil, err
 	}
@@ -229,7 +233,7 @@ func BatchMetrics(ctx context.Context, q db.Querier, org, batch uuid.UUID) ([]Me
 	var wn int
 	if err := q.QueryRow(ctx, `SELECT coalesce(sum(ar.qty*u.to_base),0), count(*) FROM activity_resources ar
 		JOIN activities a ON a.id=ar.activity_id JOIN units u ON u.code=ar.unit
-		WHERE a.crop_batch_id=$1 AND a.org_id=$2 AND ar.kind='water' AND ar.deleted_at IS NULL AND a.deleted_at IS NULL`, batch, org).Scan(&wl, &wn); err != nil {
+		WHERE a.crop_batch_id=$1 AND a.org_id=$2 AND ar.kind='water' AND ar.deleted_at IS NULL AND a.deleted_at IS NULL AND a.status='done'`, batch, org).Scan(&wl, &wn); err != nil {
 		return nil, err
 	}
 	if wn == 0 {

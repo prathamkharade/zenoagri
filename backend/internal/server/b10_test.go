@@ -156,5 +156,14 @@ func TestWorkRecordsB10(t *testing.T) {
 	}
 	require.Equal(t, 170.0, kg)
 	require.Equal(t, 800.0, cost, "bag 50 kg × 6/kg + fuel 200 + expense 300")
+	// an unpriced energy line costs the org's rate, in the weeks as in the batch total: the weeks add up to it
+	req(a, "PUT", "/v1/insights/settings", map[string]any{"costs": map[string]any{"energy_rate": 8, "machine_hours_per_year": 500}}, 200)
+	req(a, "POST", "/v1/activity-lines/"+taskID+"/resources", map[string]any{"kind": "energy", "qty": 10, "unit": "kwh"}, 201)
+	cost = 0
+	for _, x := range req(a, "GET", "/v1/insights/batches/"+batchID+"/weeks", nil, 200)["items"].([]any) {
+		cost += x.(map[string]any)["cost"].(float64)
+	}
+	require.Equal(t, 880.0, cost, "+ 10 kWh × 8")
+	require.Equal(t, cost, metric(t, req(a, "GET", "/v1/insights/batches/"+batchID, nil, 200), "cost")["value"], "weeks add up to the batch cost")
 	req(b, "GET", "/v1/insights/batches/"+batchID+"/weeks", nil, 404)
 }

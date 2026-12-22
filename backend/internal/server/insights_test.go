@@ -116,6 +116,14 @@ func TestInsightsFlow(t *testing.T) {
 	require.Equal(t, 12.5, metric(t, out, "cost_per_kg")["value"])
 	require.Equal(t, 15.0, metric(t, out, "revenue_per_kg")["value"])
 	require.Equal(t, 1000.0, metric(t, out, "profit")["value"])
+	// revenue is net of the sale discount and of returns: 50 kg at 60 = 3000 − 300 discount − 600 credit for 10 kg back
+	s2 := post(a, "/v1/sales", map[string]any{"party_id": buyer["id"], "discount": 300,
+		"lines": []any{map[string]any{"lot_id": lot["id"], "qty": 50, "price": 60}}})
+	post(a, "/v1/sales/"+s2["id"].(string)+"/returns", map[string]any{"sale_line_id": s2["lines"].([]any)[0].(map[string]any)["id"],
+		"qty": 10, "credit": 600})
+	out = get(a, "/v1/insights/batches/"+bid)
+	require.Equal(t, 8100.0, metric(t, out, "revenue")["value"])
+	require.Equal(t, 3100.0, metric(t, out, "profit")["value"])
 	ypa := metric(t, out, "yield_per_acre")
 	require.Nil(t, ypa["value"])
 	miss := ypa["missing"].([]any)
