@@ -181,6 +181,10 @@ final routerProvider = Provider<GoRouter>((ref) {
                     ),
                   ),
                   GoRoute(
+                    path: 'attendance',
+                    builder: (_, _) => DeferredPage(money.loadLibrary, () => money.AttendancePage()),
+                  ),
+                  GoRoute(
                     path: 'books',
                     builder: (_, _) => DeferredPage(books.loadLibrary, () => books.BooksPage()),
                     routes: [
@@ -462,7 +466,10 @@ final routerProvider = Provider<GoRouter>((ref) {
                   ),
                   GoRoute(
                     path: 'insights',
-                    builder: (_, _) => DeferredPage(insights.loadLibrary, () => insights.InsightsPage()),
+                    builder: (_, s) => DeferredPage(
+                      insights.loadLibrary,
+                      () => insights.InsightsPage(initialTab: s.uri.queryParameters['tab']),
+                    ),
                   ),
                   GoRoute(path: 'ask', builder: (_, _) => DeferredPage(ask.loadLibrary, () => ask.AskPage())),
                   GoRoute(

@@ -74,7 +74,12 @@ Every list has search, filters and sorts as listed per table in DATA_MODEL.md, p
 ## Screens & navigation
 Bottom bar / rail (M14, `destinations` in `app/router.dart`): **Today** · **Store** · **Money** · (**Animals**) · **More**.
 A tab shows only when the role can view one of its parts (`tabViewCodes`); Today and More always show.
-- Today `/`: due and overdue tasks, "+ Record" sheet, open alerts, weather (B2 widens the sheet and adds cards).
+- Today `/`: weather card (today + next two days, cached offline, opens Weather; `weather.view`), open-alerts card
+  (opens `/more/insights?tab=alerts`; `alerts.view`), overdue and due tasks, "All tasks" (`/more/work`), and one
+  **+ Record** sheet (`recordOptions` in `work/presentation/record_sheet.dart`): work/task, observation, harvest,
+  sale, expense, give/receive money, attendance (`/money/attendance`, whole crew), meter reading, visitor check-in.
+  Each entry needs its `.create` code (reading: water or energy); sale, expense and money also `see_money`. Each
+  opens the form its own screen uses (deferred-loaded), so offline behaviour is the same.
 - Store `/store`: stock items (balances, issue, adjust, transfer, low stock), purchases (`/store/item/:id`,
   `/store/purchase`, `/store/po/:id`, `/store/rules`). Shows while B3 trims it the other buying tabs too.
 - Money `/money`: workers, attendance, expenses, payments, budgets, dues; books and loans (`/money/books`, `/money/loans`).
@@ -1069,6 +1074,15 @@ that did not move stay the same (tests); no data, API or permission changes exce
   Store keeps its page between visits, so opening the tab reloads its lists (`AppShell._go` invalidates
   `stockListProvider`; widget test in `m14_b1_test.dart`).
   Next: M14-B2 (Today hub + one Record sheet). Open TODOs: none.
+- **M14-B2 done (2026-12-22)**: Today hub + one Record sheet. Weather card, open-alerts card, "All tasks" link; the
+  Record sheet has nine entries by permission/`see_money` (`recordOptions`), each opening the existing form: the
+  harvest lot dialog, sale form, expense dialog and meter-reading form became public functions (`recordHarvest`,
+  `newSale`, `addExpense`, `addMeterReading`) shared with their own screens; attendance gets `/money/attendance`
+  (`AttendancePage`, the same roster); reading picks among hand-read meters the role may write (straight to the
+  form when there is one). Insights takes `?tab=`. Checks: `test/m14_b2_test.dart` (entries per role template +
+  sheet widget test), Flutter all + analyze clean, Android e2e `m14_b2` (one of each from Today, each found in its
+  list). No Go change.
+  Next: M14-B3 (Store, Harvest & sales, Buying & transport). Open TODOs: none.
 - Before launch (owner): buy the India VPS, follow DEPLOYMENT.md, set
   `DEMO_ENABLED/DEMO_PASSWORD`, make the Play upload key, fill the Play forms from STORE.md.
 - M11 follow-up (2026-12-08): Lighthouse run (results in FRONTEND.md#web-performance): app perf 0 → mobile 58 /

@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:go_router/go_router.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../../app/theme/app_theme.dart';
@@ -8,7 +9,12 @@ import '../../../core/access/org_access.dart';
 import '../../../core/network/api_exception.dart';
 import '../../../core/storage/local_cache.dart';
 import '../../../l10n/gen/app_localizations.dart';
+import '../../assets/presentation/meter_page.dart' deferred as meter;
 import '../../farm/data/farm_repository.dart';
+import '../../harvest/presentation/harvest_page.dart' deferred as harvest;
+import '../../money/presentation/money_more.dart' deferred as money_more;
+import '../../money/presentation/money_page.dart' deferred as money;
+import '../../records/presentation/gate_page.dart' deferred as gate;
 import '../application/work_controllers.dart';
 import '../data/work_repository.dart';
 import 'record_lines.dart';
@@ -45,38 +51,124 @@ List<PlaceOption> placeOptions() {
   return out;
 }
 
-/// "+ Record" quick sheet: an activity (task or done work) or a scouting observation.
-/// Works offline: the record gets a client id and goes through the Outbox.
+/// One "+ Record" entry: key, icon, label and what it opens (always an existing form, never a copy).
+typedef RecordEntry = ({String key, IconData icon, String Function(AppLocalizations) label});
+
+/// The entries of the Today "+ Record" sheet the role may use, in order (APP.md M14-B2): permission per
+/// entry, money entries (sale, expense, give/receive) also need `see_money`.
+List<RecordEntry> recordOptions(bool Function(String) can, {required bool seeMoney}) => [
+  if (can('activities.create')) (key: 'activity', icon: Icons.task_alt_outlined, label: (l) => l.recordActivity),
+  if (can('observations.create')) (key: 'observation', icon: Icons.bug_report_outlined, label: (l) => l.recordObservation),
+  if (can('harvest.create')) (key: 'harvest', icon: Icons.shopping_basket_outlined, label: (l) => l.recordHarvest),
+  if (can('sales.create') && seeMoney) (key: 'sale', icon: Icons.point_of_sale, label: (l) => l.rec_sale),
+  if (can('expenses.create') && seeMoney) (key: 'expense', icon: Icons.receipt_long_outlined, label: (l) => l.rec_expense),
+  if (can('payments.create') && seeMoney) (key: 'payment', icon: Icons.payments_outlined, label: (l) => l.rec_money),
+  if (can('attendance.create')) (key: 'attendance', icon: Icons.how_to_reg_outlined, label: (l) => l.rec_attendance),
+  if (can('water.create') || can('energy.create')) (key: 'reading', icon: Icons.speed_outlined, label: (l) => l.rec_reading),
+  if (can('visitors.create')) (key: 'visitor', icon: Icons.door_front_door_outlined, label: (l) => l.rec_visitor),
+];
+
+/// "+ Record" sheet on Today: every daily entry in one place. Each opens the form its own screen uses
+/// (activity/observation here; harvest, sale, expense, payment, attendance, reading, visitor from their
+/// features, loaded on demand), so offline behaviour is the same as there (Outbox).
 Future<void> showRecordSheet(BuildContext context, WidgetRef ref) async {
   final l = AppLocalizations.of(context);
-  final canActivity = ref.read(canProvider('activities.create'));
-  final canObservation = ref.read(canProvider('observations.create'));
+  final options = recordOptions((c) => ref.read(canProvider(c)), seeMoney: ref.read(seeMoneyProvider));
   final kind = await showModalBottomSheet<String>(
     context: context,
+    isScrollControlled: true,
     builder: (c) => SafeArea(
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          if (canActivity)
-            ListTile(
-              key: const Key('record-activity'),
-              leading: const Icon(Icons.task_alt_outlined),
-              title: Text(l.recordActivity),
-              onTap: () => Navigator.pop(c, 'activities'),
-            ),
-          if (canObservation)
-            ListTile(
-              key: const Key('record-observation'),
-              leading: const Icon(Icons.bug_report_outlined),
-              title: Text(l.recordObservation),
-              onTap: () => Navigator.pop(c, 'observations'),
-            ),
-        ],
+      child: ConstrainedBox(
+        constraints: BoxConstraints(maxHeight: MediaQuery.sizeOf(c).height * 0.85),
+        child: ListView(
+          shrinkWrap: true,
+          children: [
+            for (final o in options)
+              ListTile(
+                key: Key('record-${o.key}'),
+                leading: Icon(o.icon),
+                title: Text(o.label(l)),
+                onTap: () => Navigator.pop(c, o.key),
+              ),
+          ],
+        ),
       ),
     ),
   );
   if (kind == null || !context.mounted) return;
-  await Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => RecordForm(table: kind), fullscreenDialog: true));
+  await openRecord(context, ref, kind);
+}
+
+/// Opens one Record entry by its key (see [recordOptions]).
+Future<void> openRecord(BuildContext context, WidgetRef ref, String kind) async {
+  switch (kind) {
+    case 'activity' || 'observation':
+      await Navigator.of(context).push(
+        MaterialPageRoute<void>(
+          builder: (_) => RecordForm(table: kind == 'activity' ? 'activities' : 'observations'),
+          fullscreenDialog: true,
+        ),
+      );
+    case 'harvest':
+      await harvest.loadLibrary();
+      if (context.mounted) await harvest.recordHarvest(context, ref);
+    case 'sale':
+      await harvest.loadLibrary();
+      if (context.mounted) await harvest.newSale(context, ref);
+    case 'expense':
+      await money.loadLibrary();
+      if (context.mounted) await money.addExpense(context, ref);
+    case 'payment':
+      await money_more.loadLibrary();
+      if (context.mounted) await money_more.addPayment(context, ref);
+    case 'attendance':
+      await context.push('/money/attendance');
+    case 'reading':
+      await _recordReading(context, ref);
+    case 'visitor':
+      await gate.loadLibrary();
+      if (context.mounted) await gate.checkIn(context, ref);
+  }
+}
+
+/// Pick a hand-read meter the role may write to (cached offline), then the meter page's reading form.
+Future<void> _recordReading(BuildContext context, WidgetRef ref) async {
+  final l = AppLocalizations.of(context);
+  List<Map<String, dynamic>> meters;
+  try {
+    meters = await ref.read(workRepositoryProvider).pickOptions('/v1/meters');
+  } catch (e) {
+    if (context.mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(ApiException.from(e).message)));
+    return;
+  }
+  await meter.loadLibrary();
+  meters = [
+    for (final m in meters)
+      if (m['device_id'] == null && ref.read(canProvider('${meter.meterModule(m['kind'] as String? ?? '')}.create'))) m,
+  ];
+  if (!context.mounted) return;
+  if (meters.isEmpty) {
+    ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(l.rec_noMeters)));
+    return;
+  }
+  final id = meters.length == 1
+      ? meters.first['id'] as String
+      : await showDialog<String>(
+          context: context,
+          builder: (dc) => SimpleDialog(
+            title: Text(l.rec_pickMeter),
+            children: [
+              for (final m in meters)
+                SimpleDialogOption(
+                  key: Key('record-meter-${m['name']}'),
+                  onPressed: () => Navigator.pop(dc, m['id'] as String),
+                  child: Text('${m['name'] ?? ''}${(m['unit'] as String?)?.isNotEmpty == true ? ' (${m['unit']})' : ''}'),
+                ),
+            ],
+          ),
+        );
+  if (id == null || !context.mounted) return;
+  await meter.addMeterReading(context, ref, id);
 }
 
 class RecordForm extends ConsumerStatefulWidget {

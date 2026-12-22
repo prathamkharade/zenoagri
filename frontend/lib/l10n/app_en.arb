@@ -135,7 +135,7 @@
   "work": "Work",
   "overdue": "Overdue",
   "dueToday": "Due today",
-  "overdueMore": "{count} more overdue in the Work tab",
+  "overdueMore": "{count} more overdue: see All tasks",
   "@overdueMore": {"description": "Today tab: overdue tasks not listed (only the most recent are shown)", "placeholders": {"count": {"type": "int"}}},
   "nothingDue": "Nothing due today",
   "nothingDueBody": "Tasks assigned to you or your team show up here.",
@@ -2001,5 +2001,18 @@
   "nav_machinesMeters": "Machines & meters",
   "nav_purchaseRequests": "Purchase requests",
   "nav_rfqsQuotes": "RFQs & quotes",
-  "nav_vendorsParties": "Vendors & parties"
+  "nav_vendorsParties": "Vendors & parties",
+  "rec_sale": "Sale",
+  "rec_expense": "Expense",
+  "rec_money": "Give or receive money",
+  "rec_attendance": "Attendance (whole crew)",
+  "rec_reading": "Meter reading",
+  "rec_visitor": "Visitor check-in",
+  "rec_pickMeter": "Which meter?",
+  "rec_noMeters": "No meters to read by hand yet. Add one in More › Machines & meters.",
+  "today_allTasks": "All tasks",
+  "today_openAlerts": "{count} open alerts",
+  "@today_openAlerts": {"placeholders": {"count": {"type": "int"}}},
+  "today_noAlerts": "No open alerts",
+  "today_weatherToday": "Today"
 }

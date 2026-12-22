@@ -67,7 +67,7 @@ class _MoneyPageState extends ConsumerState<MoneyPage> with TickerProviderStateM
       _Tab.workers when ref.watch(canProvider('people.create')) =>
         AdaptiveFab(key: const Key('money-add-worker'), onPressed: _addWorker, icon: Icons.person_add_alt, label: l.addWorker),
       _Tab.expenses when ref.watch(canProvider('expenses.create')) && ref.watch(seeMoneyProvider) =>
-        AdaptiveFab(key: const Key('money-add-expense'), onPressed: _addExpense, icon: Icons.add, label: l.addExpense),
+        AdaptiveFab(key: const Key('money-add-expense'), onPressed: () => addExpense(context, ref), icon: Icons.add, label: l.addExpense),
       _Tab.payments when ref.watch(canProvider('payments.create')) => AdaptiveFab(
         key: const Key('money-add-payment'),
         onPressed: () => addPayment(context, ref),
@@ -146,29 +146,39 @@ class _MoneyPageState extends ConsumerState<MoneyPage> with TickerProviderStateM
     final row = await showWorkerForm(context, ref);
     if (row != null && mounted) await ref.read(moneyListProvider(_people).notifier).refresh();
   }
+}
 
-  Future<void> _addExpense() async {
-    final l = AppLocalizations.of(context);
-    final lang = Localizations.localeOf(context).languageCode;
-    List<MoneyLookup> cats;
-    try {
-      cats = await ref.read(_expenseCategoriesProvider(lang).future);
-    } catch (e) {
-      if (mounted) showMoneyError(context, e);
-      return;
-    }
-    if (!mounted) return;
-    final body = await showAmountDialog(context, title: l.addExpense, categories: cats);
-    if (body == null || !mounted) return;
-    try {
-      final row = await ref.read(moneyRepositoryProvider).expense(body);
-      if (!mounted) return;
-      if (row == null) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(l.savedOffline)));
-      await ref.read(moneyListProvider(_expenses).notifier).refresh();
-    } catch (e) {
-      if (mounted) showMoneyError(context, e);
-    }
+/// The add-expense dialog (Expenses FAB and Today › Record); queued offline.
+Future<void> addExpense(BuildContext context, WidgetRef ref) async {
+  final l = AppLocalizations.of(context);
+  final lang = Localizations.localeOf(context).languageCode;
+  List<MoneyLookup> cats;
+  try {
+    cats = await ref.read(_expenseCategoriesProvider(lang).future);
+  } catch (e) {
+    if (context.mounted) showMoneyError(context, e);
+    return;
   }
+  if (!context.mounted) return;
+  final body = await showAmountDialog(context, title: l.addExpense, categories: cats);
+  if (body == null || !context.mounted) return;
+  try {
+    final row = await ref.read(moneyRepositoryProvider).expense(body);
+    if (!context.mounted) return;
+    if (row == null) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(l.savedOffline)));
+    await ref.read(moneyListProvider(_expenses).notifier).refresh();
+  } catch (e) {
+    if (context.mounted) showMoneyError(context, e);
+  }
+}
+
+/// Attendance for the whole crew on one screen (Today › Record); the same roster as the Money tab.
+class AttendancePage extends StatelessWidget {
+  const AttendancePage({super.key});
+
+  @override
+  Widget build(BuildContext context) =>
+      Scaffold(appBar: AppBar(title: Text(AppLocalizations.of(context).attendance)), body: const _AttendanceRoster());
 }
 
 class _WorkersList extends ConsumerWidget {

@@ -100,7 +100,7 @@
   "work": "काम",
   "overdue": "समय निकल गया",
   "dueToday": "आज करना है",
-  "overdueMore": "समय निकल चुके {count} और काम, काम टैब में देखें",
+  "overdueMore": "समय निकल चुके {count} और काम: सभी काम देखें",
   "nothingDue": "आज कुछ बाकी नहीं",
   "nothingDueBody": "आपको या आपकी टीम को दिए गए काम यहाँ दिखेंगे।",
   "markDone": "पूरा हुआ",
@@ -1803,5 +1803,17 @@
   "nav_machinesMeters": "मशीनें और मीटर",
   "nav_purchaseRequests": "खरीद की माँग",
   "nav_rfqsQuotes": "कोटेशन",
-  "nav_vendorsParties": "विक्रेता और पार्टियाँ"
+  "nav_vendorsParties": "विक्रेता और पार्टियाँ",
+  "rec_sale": "बिक्री",
+  "rec_expense": "खर्च",
+  "rec_money": "पैसे दें या लें",
+  "rec_attendance": "हाज़िरी (पूरी टीम)",
+  "rec_reading": "मीटर रीडिंग",
+  "rec_visitor": "आगंतुक प्रवेश",
+  "rec_pickMeter": "कौन सा मीटर?",
+  "rec_noMeters": "हाथ से पढ़ने वाला कोई मीटर नहीं। और › मशीनें और मीटर में जोड़ें।",
+  "today_allTasks": "सभी काम",
+  "today_openAlerts": "{count} खुली चेतावनियाँ",
+  "today_noAlerts": "कोई खुली चेतावनी नहीं",
+  "today_weatherToday": "आज"
 }

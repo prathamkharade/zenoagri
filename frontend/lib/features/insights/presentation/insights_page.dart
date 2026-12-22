@@ -22,7 +22,10 @@ void _snack(BuildContext context, Object e) =>
 /// More → Insights: this year's crops (harvest, yield/acre, cost/kg, price/kg, profit, each with the reason
 /// when it cannot be worked out), the alerts inbox and global search.
 class InsightsPage extends ConsumerStatefulWidget {
-  const InsightsPage({super.key});
+  const InsightsPage({super.key, this.initialTab});
+
+  /// crops | months | alerts (Today's alerts card opens alerts).
+  final String? initialTab;
 
   @override
   ConsumerState<InsightsPage> createState() => _InsightsPageState();
@@ -45,7 +48,8 @@ class _InsightsPageState extends ConsumerState<InsightsPage> with TickerProvider
     final tabs = [if (reports) 'crops', if (reports) 'months', if (ref.watch(canProvider('alerts.view'))) 'alerts'];
     if (tabs.join() != _tabs.join()) {
       _tc?.dispose();
-      _tc = TabController(length: tabs.length, vsync: this);
+      final start = _tabs.isEmpty ? tabs.indexOf(widget.initialTab ?? '') : -1;
+      _tc = TabController(length: tabs.length, vsync: this, initialIndex: start < 0 ? 0 : start);
       _tabs = tabs;
     }
     return Scaffold(

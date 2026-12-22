@@ -101,23 +101,7 @@ class _MeterPageState extends ConsumerState<MeterPage> {
   }
 
   Future<void> _addReading() async {
-    final l = AppLocalizations.of(context);
-    final body = await showRecordForm(
-      context,
-      title: l.addReading,
-      fields: [FieldSpec('value', l.valueLabel, FieldKind.number, required: true, min: -1e12)],
-      keyPrefix: 'reading',
-    );
-    final v = body?['value'] as num?;
-    if (v == null || !mounted) return;
-    try {
-      final online = await ref.read(assetsRepositoryProvider).addReading(widget.meterId, v);
-      if (!online && mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(l.savedOffline)));
-      }
-    } catch (e) {
-      if (mounted) showError(context, ApiException.from(e).message);
-    }
+    await addMeterReading(context, ref, widget.meterId);
     await _reload();
   }
 
@@ -260,3 +244,27 @@ String _when(String iso) {
   String two(int x) => x.toString().padLeft(2, '0');
   return '${ymd(t)} ${two(t.hour)}:${two(t.minute)}';
 }
+
+/// The add-reading form for one meter (meter page FAB and Today › Record); queued offline.
+Future<void> addMeterReading(BuildContext context, WidgetRef ref, String meterId) async {
+  final l = AppLocalizations.of(context);
+  final body = await showRecordForm(
+    context,
+    title: l.addReading,
+    fields: [FieldSpec('value', l.valueLabel, FieldKind.number, required: true, min: -1e12)],
+    keyPrefix: 'reading',
+  );
+  final v = body?['value'] as num?;
+  if (v == null || !context.mounted) return;
+  try {
+    final online = await ref.read(assetsRepositoryProvider).addReading(meterId, v);
+    if (!online && context.mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(l.savedOffline)));
+    }
+  } catch (e) {
+    if (context.mounted) showError(context, ApiException.from(e).message);
+  }
+}
+
+/// Permission module of a meter kind (water.* or energy.*).
+String meterModule(String kind) => _module(kind);

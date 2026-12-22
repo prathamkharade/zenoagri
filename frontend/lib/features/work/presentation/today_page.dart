@@ -8,13 +8,16 @@ import '../../../core/network/api_exception.dart';
 import '../../../l10n/gen/app_localizations.dart';
 import '../../../shared/widgets/adaptive_fab.dart';
 import '../../../shared/widgets/paged_list_view.dart' show ContentWidth, EmptyState;
+import '../../assets/application/assets_controllers.dart';
+import '../../insights/application/insights_controllers.dart';
 import '../application/work_controllers.dart';
 import '../data/work_repository.dart';
 import 'record_sheet.dart';
 import 'spray.dart';
 import 'task_tile.dart';
 
-/// Today tab (APP.md Screens): overdue and due-today tasks for me and my team.
+/// Today tab (APP.md Screens): overdue and due-today tasks for me and my team, "All tasks", a weather card
+/// (opens Weather; the weather call is cached offline), an open-alerts card (opens the inbox) and "+ Record".
 /// Kept in the main bundle: it is the first screen after sign-in.
 class TodayPage extends ConsumerWidget {
   const TodayPage({super.key});
@@ -38,7 +41,16 @@ class TodayPage extends ConsumerWidget {
     final today = ref.watch(todayProvider);
     final ctrl = ref.read(todayProvider.notifier);
     final canDone = ref.watch(canProvider('activities.edit'));
-    final canRecord = ref.watch(canProvider('activities.create')) || ref.watch(canProvider('observations.create'));
+    final canRecord = recordOptions((c) => ref.watch(canProvider(c)), seeMoney: ref.watch(seeMoneyProvider)).isNotEmpty;
+    final canTasks = ref.watch(canProvider('activities.view'));
+    final canWeather = ref.watch(canProvider('weather.view'));
+    final canAlerts = ref.watch(canProvider('alerts.view'));
+    Future<void> refresh() async {
+      if (canWeather) ref.invalidate(weatherProvider);
+      if (canAlerts) ref.invalidate(alertsProvider);
+      await ctrl.refresh();
+    }
+
     return Scaffold(
       appBar: AppBar(title: Text(l.today)),
       floatingActionButton: !canRecord
@@ -46,7 +58,7 @@ class TodayPage extends ConsumerWidget {
           : AdaptiveFab(key: const Key('record'), onPressed: () => showRecordSheet(context, ref), icon: Icons.add, label: l.record),
       body: ContentWidth(
         child: RefreshIndicator(
-          onRefresh: ctrl.refresh,
+          onRefresh: refresh,
           child: today.when(
             loading: () => const Center(child: CircularProgressIndicator()),
             error: (e, _) => ListView(
@@ -60,6 +72,8 @@ class TodayPage extends ConsumerWidget {
                     padding: const EdgeInsets.only(bottom: Tokens.sm),
                     child: Text(l.offlineData),
                   ),
+                if (canWeather) const _WeatherCard(),
+                if (canAlerts) const _AlertsCard(),
                 if (d.overdue.isEmpty && d.dueToday.isEmpty) EmptyState(icon: Icons.wb_sunny_outlined, title: l.nothingDue, message: l.nothingDueBody),
                 if (d.overdue.isNotEmpty) ...[
                   Text('${l.overdue} (${d.overdueTotal})', key: const Key('today-overdue'), style: t.titleMedium),
@@ -85,6 +99,16 @@ class TodayPage extends ConsumerWidget {
                       onDone: canDone ? () => _done(context, ctrl, r) : null,
                     ),
                 ],
+                if (canTasks)
+                  Align(
+                    alignment: AlignmentDirectional.centerStart,
+                    child: TextButton.icon(
+                      key: const Key('today-all-tasks'),
+                      onPressed: () => context.push('/more/work'),
+                      icon: const Icon(Icons.list_alt_outlined),
+                      label: Text(l.today_allTasks),
+                    ),
+                  ),
                 if (d.openObservations != null && d.openObservations! > 0) ...[
                   const SizedBox(height: Tokens.md),
                   Card(
@@ -96,6 +120,67 @@ class TodayPage extends ConsumerWidget {
             ),
           ),
         ),
+      ),
+    );
+  }
+}
+
+String _num(num? n) => n == null ? '–' : (n == n.roundToDouble() ? n.toInt().toString() : n.toStringAsFixed(1));
+
+/// Today's weather and the next two days; tap → More › Weather. Hidden while loading or when there is none.
+class _WeatherCard extends ConsumerWidget {
+  const _WeatherCard();
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final l = AppLocalizations.of(context);
+    final d = ref.watch(weatherProvider).value;
+    if (d == null) return const SizedBox.shrink();
+    final fc = (d['forecast'] as List? ?? const []).whereType<Map<dynamic, dynamic>>().toList();
+    final days = (d['days'] as List? ?? const []).whereType<Map<dynamic, dynamic>>().toList();
+    final today = fc.isNotEmpty ? fc.first : (days.isNotEmpty ? days.first : null);
+    if (today == null) return const SizedBox.shrink();
+    String line(Map<dynamic, dynamic> x) => [
+      if (x['tmin'] != null || x['tmax'] != null) '${_num(x['tmin'] as num?)}–${_num(x['tmax'] as num?)} °C',
+      if (x['rain_mm'] != null) '${_num(x['rain_mm'] as num?)} mm',
+      if ((x['summary'] as String?)?.isNotEmpty == true) x['summary'],
+    ].join(' · ');
+    return Card(
+      key: const Key('today-weather'),
+      child: ListTile(
+        leading: const Icon(Icons.wb_sunny_outlined),
+        title: Text('${l.today_weatherToday}: ${line(today)}'),
+        subtitle: fc.length < 2
+            ? null
+            : Text(
+                [for (final x in fc.skip(1).take(2)) '${x['date'] ?? ''}: ${line(x)}'].join('\n'),
+                maxLines: 2,
+                overflow: TextOverflow.ellipsis,
+              ),
+        trailing: const Icon(Icons.chevron_right),
+        onTap: () => context.push('/more/weather'),
+      ),
+    );
+  }
+}
+
+/// Count of open (not yet seen) alerts; tap → the alerts inbox. Hidden while loading or offline without a copy.
+class _AlertsCard extends ConsumerWidget {
+  const _AlertsCard();
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final l = AppLocalizations.of(context);
+    final a = ref.watch(alertsProvider).value;
+    if (a == null) return const SizedBox.shrink();
+    final open = a.where((x) => x['status'] == 'open').length;
+    return Card(
+      key: const Key('today-alerts'),
+      child: ListTile(
+        leading: Icon(open > 0 ? Icons.notifications_active_outlined : Icons.notifications_none),
+        title: Text(open > 0 ? l.today_openAlerts(open) : l.today_noAlerts),
+        trailing: const Icon(Icons.chevron_right),
+        onTap: () => context.push('/more/insights?tab=alerts'),
       ),
     );
   }
