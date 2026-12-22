@@ -444,7 +444,7 @@ func (m *Module) listPlants(c fiber.Ctx) error {
 	if c.Query("filter[status]") != "removed" {
 		base += " AND t.status <> 'removed'"
 	}
-	sql, args := q.SQL("SELECT "+rowJSON+", "+q.SortColumn()+", t.id FROM plants t", base, append([]any{httpx.OrgID(c)}, sargs...)...)
+	sql, args := q.SQL("SELECT late("+rowJSON+"), "+q.SortColumn()+", t.id FROM plants t", base, append([]any{httpx.OrgID(c)}, sargs...)...)
 	rows, err := m.d.DB.Query(c, sql, args...)
 	if err != nil {
 		return err

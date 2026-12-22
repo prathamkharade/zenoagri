@@ -235,7 +235,7 @@ func (m *Module) page(c fiber.Ctx, spec listquery.Spec, sel, from, cond string, 
 	}
 	sc, sargs := farmScope(c, tableOf(from), 2+len(args))
 	args = append(args, sargs...)
-	sql, qargs := q.SQL("SELECT ("+sel+"), "+q.SortColumn()+", t.id"+from, cond+sc, append([]any{httpx.OrgID(c)}, args...)...)
+	sql, qargs := q.SQL("SELECT late("+sel+"), "+q.SortColumn()+", t.id"+from, cond+sc, append([]any{httpx.OrgID(c)}, args...)...)
 	rows, err := m.d.DB.Query(c, sql, qargs...)
 	if err != nil {
 		return err

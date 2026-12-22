@@ -211,7 +211,7 @@ func (m *Module) list(e *entity) fiber.Handler {
 				return httpx.Err(400, "invalid_query", "overdue must be true or false")
 			}
 		}
-		sql, qargs := q.SQL("SELECT "+e.rowExpr()+", "+q.SortColumn()+", t.id FROM "+e.table+" t", cond, args...)
+		sql, qargs := q.SQL("SELECT late("+e.rowExpr()+"), "+q.SortColumn()+", t.id FROM "+e.table+" t", cond, args...)
 		rows, err := m.d.DB.Query(c, sql, qargs...)
 		if err != nil {
 			return err

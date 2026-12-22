@@ -1,6 +1,7 @@
 import 'package:app/core/access/org_access.dart';
 import 'package:app/core/network/api_exception.dart';
 import 'package:app/core/offline/outbox.dart';
+import 'package:app/features/work/application/work_controllers.dart';
 import 'package:app/features/work/data/work_repository.dart';
 import 'package:app/features/work/presentation/today_page.dart';
 import 'package:app/l10n/gen/app_localizations.dart';
@@ -127,5 +128,23 @@ void main() {
     expect(r.isOpen, isTrue);
     expect(r.overdue, isTrue);
     expect(WorkRow({'id': 'y', 'status': 'done', 'due_at': '2020-01-01T00:00:00Z'}).overdue, isFalse);
+  });
+
+  test('Today: overdue_total counts every overdue task, also the ones the server leaves out', () {
+    final d = TodayData.fromJson({
+      'date': '2026-12-06',
+      'overdue': [
+        {'id': 'o1', 'status': 'todo', 'due_at': '2026-12-05T12:30:00Z', 'overdue': true},
+      ],
+      'overdue_total': 120,
+      'due_today': [],
+    });
+    expect(d.overdue, hasLength(1));
+    expect(d.overdueTotal, 120);
+    expect(TodayData.fromJson({'date': '', 'overdue': [], 'due_today': []}).overdueTotal, 0, reason: 'older API: the list length');
+    final withLocal = withPending(d, [
+      WorkRow({'id': 'p1', 'status': 'todo', 'due_at': '2026-12-01T00:00:00Z', '_pending': true}),
+    ], DateTime(2026, 12, 6));
+    expect(withLocal.overdueTotal, 121, reason: 'a task created offline and already overdue adds one');
   });
 }

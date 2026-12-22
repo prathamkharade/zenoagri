@@ -48,7 +48,11 @@ Use the `/add-entity` skill, or by hand: add a spec to `internal/work/spec.go` (
 - **Transactions**: `tx, _ := d.DB.Begin(c); defer tx.Rollback(c)`; pass `tx` to `jobs.Enqueue` and `audit.Log`
   so side effects commit atomically with the write.
 - **Lists**: define a `listquery.Spec`, `listquery.Parse(c.Query, spec)`, `q.SQL(selectFrom, "org_id = $1", httpx.OrgID(c))`,
-  `listquery.MakePage`. Add an index per sort: `(org_id, col DESC, id DESC)`.
+  `listquery.MakePage`. Add an index per sort: `(org_id, col DESC, id DESC)`. Wrap the row JSON in `late(…)`
+  (`SELECT late(<json>), <sort col>, t.id FROM …`, migration 0040): the planner then builds the JSON, and runs its
+  per-row subqueries, only for the page's rows after ORDER BY/LIMIT, also when no index gives the order (else every
+  matching row: market prices 550 ms → 33 ms on ~8 years of data). Per-row work in FROM (a LATERAL join) is not
+  postponed: keep it cheap or index-bounded. Large-farm check: `docs/TESTING.md` (Large-farm timing).
 - **Background work**: `jobs.Enqueue(ctx, q, kind, payload)`; register handler in `server.NewWorker`.
   Return `jobs.Permanent{Err}` for non-retryable failures. Periodic: `w.Every(d, name, fn)` (must be idempotent).
 - **Email**: add a template to `notify.templates`, then `kit.EnqueueEmail(ctx, q, to, "template", data)`.

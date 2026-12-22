@@ -12,7 +12,8 @@ import (
 
 // today is the Today tab: open tasks due by the end of the org's local day for me or my
 // team (members who report to me), split into overdue and due today, plus the count of
-// open observations I can see. Each item carries `overdue`.
+// open observations I can see. Each item carries `overdue`. The overdue list is capped at
+// todayOverdueMax (the most recently due ones are kept).
 func (m *Module) today(c fiber.Ctx) error {
 	a := perm.FromCtx(c)
 	org := httpx.OrgID(c)
@@ -47,7 +48,13 @@ func (m *Module) today(c fiber.Ctx) error {
 			due = append(due, it)
 		}
 	}
-	out := fiber.Map{"date": date, "overdue": overdue, "due_today": due, "generated_at": time.Now().UTC()}
+	// Only the most recently due overdue tasks ride on the home screen (a farm that leaves old tasks open had
+	// hundreds, ~1 KB each); overdue_total counts them all and the Work tab lists the rest.
+	total := len(overdue)
+	if total > todayOverdueMax {
+		overdue = overdue[total-todayOverdueMax:]
+	}
+	out := fiber.Map{"date": date, "overdue": overdue, "overdue_total": total, "due_today": due, "generated_at": time.Now().UTC()}
 	if a.Can("observations.view") {
 		oe := entities["observations"]
 		osc, oargs := where(a, oe, true, 2)
@@ -60,3 +67,5 @@ func (m *Module) today(c fiber.Ctx) error {
 	}
 	return c.JSON(out)
 }
+
+const todayOverdueMax = 50

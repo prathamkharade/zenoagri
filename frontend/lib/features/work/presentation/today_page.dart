@@ -62,12 +62,17 @@ class TodayPage extends ConsumerWidget {
                   ),
                 if (d.overdue.isEmpty && d.dueToday.isEmpty) EmptyState(icon: Icons.wb_sunny_outlined, title: l.nothingDue, message: l.nothingDueBody),
                 if (d.overdue.isNotEmpty) ...[
-                  Text('${l.overdue} (${d.overdue.length})', key: const Key('today-overdue'), style: t.titleMedium),
+                  Text('${l.overdue} (${d.overdueTotal})', key: const Key('today-overdue'), style: t.titleMedium),
                   for (final r in d.overdue)
                     TaskTile(
                       row: r,
                       onTap: r.pending ? null : () => context.push('/work/task/${r.id}'),
                       onDone: canDone ? () => _done(context, ctrl, r) : null,
+                    ),
+                  if (d.overdueTotal > d.overdue.length)
+                    Padding(
+                      padding: const EdgeInsets.only(top: Tokens.xs),
+                      child: Text(l.overdueMore(d.overdueTotal - d.overdue.length), key: const Key('today-overdue-more')),
                     ),
                   const SizedBox(height: Tokens.md),
                 ],

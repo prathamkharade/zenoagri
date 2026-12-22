@@ -37,11 +37,15 @@ class TodayData {
     required this.date,
     required this.overdue,
     required this.dueToday,
+    int? overdueTotal,
     this.openObservations,
     this.fromCache = false,
-  });
+  }) : overdueTotal = overdueTotal ?? overdue.length;
   final String date;
   final List<WorkRow> overdue, dueToday;
+
+  /// All overdue tasks; the server sends only the most recent ones in [overdue] (the Work tab lists the rest).
+  final int overdueTotal;
   final int? openObservations;
   final bool fromCache;
 
@@ -53,6 +57,7 @@ class TodayData {
       date: j['date'] as String? ?? '',
       overdue: rows('overdue'),
       dueToday: rows('due_today'),
+      overdueTotal: (j['overdue_total'] as num?)?.toInt(),
       openObservations: (j['open_observations'] as num?)?.toInt(),
       fromCache: fromCache,
     );

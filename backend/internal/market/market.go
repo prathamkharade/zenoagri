@@ -81,7 +81,7 @@ func (m *Module) list(c fiber.Ctx) error {
 		Sort any
 		ID   uuid.UUID
 	}
-	sql, args := q.SQL("SELECT ("+sel+"), "+q.SortColumn()+", t.id"+from, visible, httpx.OrgID(c))
+	sql, args := q.SQL("SELECT late("+sel+"), "+q.SortColumn()+", t.id"+from, visible, httpx.OrgID(c))
 	rows, err := m.d.DB.Query(c, sql, args...)
 	if err != nil {
 		return err

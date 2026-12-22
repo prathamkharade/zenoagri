@@ -103,7 +103,7 @@ func (m *Module) listCommands(c fiber.Ctx) error {
 		return httpx.Err(400, "invalid_query", err.Error())
 	}
 	sc, sargs := devScope(c, 2)
-	sql, args := q.SQL("SELECT ("+commandSel+"), "+q.SortColumn()+", t.id FROM device_commands t JOIN devices d ON d.id=t.device_id",
+	sql, args := q.SQL("SELECT late("+commandSel+"), "+q.SortColumn()+", t.id FROM device_commands t JOIN devices d ON d.id=t.device_id",
 		"t.org_id = $1"+sc, append([]any{httpx.OrgID(c)}, sargs...)...)
 	rows, err := m.d.DB.Query(c, sql, args...)
 	if err != nil {

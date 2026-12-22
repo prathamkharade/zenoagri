@@ -135,6 +135,8 @@
   "work": "Work",
   "overdue": "Overdue",
   "dueToday": "Due today",
+  "overdueMore": "{count} more overdue in the Work tab",
+  "@overdueMore": {"description": "Today tab: overdue tasks not listed (only the most recent are shown)", "placeholders": {"count": {"type": "int"}}},
   "nothingDue": "Nothing due today",
   "nothingDueBody": "Tasks assigned to you or your team show up here.",
   "markDone": "Mark done",

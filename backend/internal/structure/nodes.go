@@ -123,7 +123,7 @@ func (m *Module) list(e *entity) fiber.Handler {
 			return httpx.Err(400, "invalid_query", err.Error())
 		}
 		sc, sargs := scopeWhere(perm.FromCtx(c), e.table, true, 2)
-		sql, args := q.SQL("SELECT "+rowJSON+", "+q.SortColumn()+", t.id FROM "+e.table+" t",
+		sql, args := q.SQL("SELECT late("+rowJSON+"), "+q.SortColumn()+", t.id FROM "+e.table+" t",
 			"t.org_id = $1 AND t.deleted_at IS NULL AND "+sc, append([]any{httpx.OrgID(c)}, sargs...)...)
 		rows, err := m.d.DB.Query(c, sql, args...)
 		if err != nil {

@@ -397,7 +397,7 @@ func (m *Module) listJournals(c fiber.Ctx) error {
 		Sort any
 		ID   uuid.UUID
 	}
-	sql, args := q.SQL("SELECT "+journalSel+", "+q.SortColumn()+", t.id FROM journal_entries t", "t.org_id = $1", httpx.OrgID(c))
+	sql, args := q.SQL("SELECT late("+journalSel+"), "+q.SortColumn()+", t.id FROM journal_entries t", "t.org_id = $1", httpx.OrgID(c))
 	rows, err := m.d.DB.Query(c, sql, args...)
 	if err != nil {
 		return err

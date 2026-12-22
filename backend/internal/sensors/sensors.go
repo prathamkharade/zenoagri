@@ -164,7 +164,7 @@ func (m *Module) listDevices(c fiber.Ctx) error {
 		cond += " AND t.status='active' AND (t.last_seen IS NULL OR t.last_seen < now() - interval '6 hours')"
 	}
 	sc, sargs := scope(c, 2)
-	sql, args := q.SQL("SELECT ("+deviceSel+"), "+q.SortColumn()+", t.id FROM devices t", cond+sc, append([]any{httpx.OrgID(c)}, sargs...)...)
+	sql, args := q.SQL("SELECT late("+deviceSel+"), "+q.SortColumn()+", t.id FROM devices t", cond+sc, append([]any{httpx.OrgID(c)}, sargs...)...)
 	rows, err := m.d.DB.Query(c, sql, args...)
 	if err != nil {
 		return err

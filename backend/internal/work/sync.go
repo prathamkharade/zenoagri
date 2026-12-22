@@ -13,7 +13,8 @@ import (
 const syncOverlap = 5 * time.Second
 
 // syncWindow limits the first (since-less) pull of the ledger tables to recent rows:
-// open tasks are always included; done work older than this is fetched by list pages.
+// open tasks and crop batches that are not closed are always included; done work and closed
+// batches older than this are fetched by list pages.
 const syncWindow = 60 * 24 * time.Hour
 
 // sync is the work offline pack (RULES §8), like GET /v1/sync for structure: rows
@@ -45,6 +46,10 @@ func (m *Module) sync(c fiber.Ctx) error {
 			switch t {
 			case "activities":
 				extra = "(t.status IN ('todo','in_progress','blocked') OR t.updated_at > $4)"
+			case "crop_batches": // closed seasons of past years stay online (list pages): years of them made the first pull MBs
+				extra = "(t.status <> 'closed' OR t.updated_at > $4)"
+			case "batch_areas":
+				extra = "EXISTS (SELECT 1 FROM crop_batches b WHERE b.id = t.batch_id AND (b.status <> 'closed' OR b.updated_at > $4))"
 			case "observations", "stage_logs", "animal_events", "production_records", "grazing_moves":
 				extra = "(t.updated_at > $4)"
 			}

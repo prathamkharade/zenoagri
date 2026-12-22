@@ -82,3 +82,14 @@ racing load, Today and Work showing different task states).
 - Dialogs and sheets close with their own context (`builder: (dialogCtx) => … Navigator.pop(dialogCtx)`), never the
   page's `context`: on phones the dialog lives on a different navigator.
 - Steps whose screens don't exist yet call the API with the user's own login and are marked `[API]`.
+
+## Large-farm timing (before a release, or after changing a list/report query)
+The demo farm is small, so it says nothing about a farm with years of history. To time the API at scale
+(~10 min; never against a real database):
+1. A throwaway Postgres 18 and the API on it with `DEMO_PASSWORD` set (the demo farm is seeded at start).
+2. `docker exec -i <db> psql -U app -d <db> -q < infra/scripts/scale_demo.sql` clones the demo records 400× (~8 years:
+   44k activities, 35k lots, 22k sales, 171k journal lines, 426k history rows; ~530 MB, ~3 min).
+3. Sign in as `demo.reviewer` and time every list the app calls on **127.0.0.1** (on Windows `localhost` adds ~0.2 s
+   per connection), one warm-up call each; mind the per-minute rate limit (429). For slow ones,
+   `ALTER SYSTEM SET log_min_duration_statement = 40` and `EXPLAIN ANALYZE` the logged SQL.
+Result 2026-12-22 (after migration 0040): every list ≤ 0.13 s except `/v1/alerts` 0.25 s (200 rows).

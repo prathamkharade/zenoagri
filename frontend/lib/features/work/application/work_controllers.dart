@@ -42,6 +42,7 @@ class TodayController extends AsyncNotifier<TodayData> {
             for (final r in cur.dueToday)
               if (r.id != row.id) r,
           ],
+          overdueTotal: cur.overdueTotal - (cur.overdue.any((r) => r.id == row.id) ? 1 : 0),
           openObservations: cur.openObservations,
           fromCache: cur.fromCache,
         ),
@@ -76,6 +77,7 @@ TodayData withPending(TodayData d, List<WorkRow> pending, DateTime now) {
     date: d.date,
     overdue: [...over, ...d.overdue],
     dueToday: [...today, ...d.dueToday],
+    overdueTotal: d.overdueTotal + over.length,
     openObservations: d.openObservations,
     fromCache: d.fromCache,
   );

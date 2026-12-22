@@ -506,7 +506,7 @@ func (m *Module) list(e *entity) fiber.Handler {
 			return httpx.Err(400, "invalid_query", err.Error())
 		}
 		cond, args := e.cond(c)
-		sql, qargs := q.SQL("SELECT ("+e.sel()+"), "+q.SortColumn()+", t.id FROM "+e.table+" t", cond, args...)
+		sql, qargs := q.SQL("SELECT late("+e.sel()+"), "+q.SortColumn()+", t.id FROM "+e.table+" t", cond, args...)
 		rows, err := m.d.DB.Query(c, sql, qargs...)
 		if err != nil {
 			return err

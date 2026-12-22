@@ -342,7 +342,7 @@ func (m *Module) page(c fiber.Ctx, spec listquery.Spec, sel, from, cond string, 
 		Sort any
 		ID   uuid.UUID
 	}
-	sql, qargs := q.SQL(sel+", "+q.SortColumn()+", t.id"+from, cond, append([]any{httpx.OrgID(c)}, args...)...)
+	sql, qargs := q.SQL("SELECT late("+strings.TrimPrefix(sel, "SELECT ")+"), "+q.SortColumn()+", t.id"+from, cond, append([]any{httpx.OrgID(c)}, args...)...)
 	rows, err := m.d.DB.Query(c, sql, qargs...)
 	if err != nil {
 		return err

@@ -210,15 +210,36 @@ func TestWorkFlow(t *testing.T) {
 	_, list = call(t, app, "GET", "/v1/crop-batches", b, nil)
 	require.Len(t, list["items"], 0)
 
+	// ---- work sync: a season closed long ago is not in the first pull (years of them made it MBs); open ones are
+	old := post(a, "/v1/crop-batches", map[string]any{"farm_id": farm["id"], "crop_id": catalog("crop"), "name": "Mango 2019", "status": "closed"})
+	post(a, "/v1/batch-areas", map[string]any{"batch_id": old["id"], "field_id": field["id"]})
+	// (age it past the sync window with the updated_at trigger off)
+	tx, err := d.DB.Begin(context.Background())
+	require.NoError(t, err)
+	_, err = tx.Exec(context.Background(), `SET LOCAL session_replication_role = replica`)
+	require.NoError(t, err)
+	_, err = tx.Exec(context.Background(), `UPDATE crop_batches SET updated_at = now() - interval '90 days' WHERE id = $1`, old["id"])
+	require.NoError(t, err)
+	require.NoError(t, tx.Commit(context.Background()))
+
 	// ---- work sync: delta + tombstone
 	st, s := call(t, app, "GET", "/v1/work-sync", a, nil)
 	require.Equal(t, http.StatusOK, st, s)
-	require.Len(t, s["crop_batches"], 1)
+	require.Len(t, s["crop_batches"], 1, "the open batch only")
+	for _, x := range s["batch_areas"].([]any) {
+		require.NotEqual(t, old["id"], x.(map[string]any)["batch_id"], "nor the closed batch's areas")
+	}
 	since := s["next_since"].(string)
 	time.Sleep(10 * time.Millisecond)
 	st, _ = call(t, app, "DELETE", "/v1/crop-batches/"+batch["id"].(string), a, nil)
 	require.Equal(t, http.StatusNoContent, st)
 	_, s = call(t, app, "GET", "/v1/work-sync?since="+since, a, nil)
-	require.Len(t, s["batch_areas"], 1, "deleting a batch tombstones its areas")
-	require.NotNil(t, s["batch_areas"].([]any)[0].(map[string]any)["deleted_at"])
+	var areas []map[string]any // (the delta overlaps a few seconds: the old batch's new area may ride along)
+	for _, x := range s["batch_areas"].([]any) {
+		if x.(map[string]any)["batch_id"] == batch["id"] {
+			areas = append(areas, x.(map[string]any))
+		}
+	}
+	require.Len(t, areas, 1, "deleting a batch tombstones its areas")
+	require.NotNil(t, areas[0]["deleted_at"])
 }
