@@ -140,6 +140,7 @@ Full rules: RULES.md §15. Vulnerability reports: `SECURITY.md` (GitHub private 
 | M11 | Demo org + deterministic 3-season seed (regenerated nightly), reviewer account, store readiness, Hindi pass, perf/cost audit, deploy | `task test`, demo login smoke test, Lighthouse/size budget |
 | M12 | Livestock, herd, dairy, poultry, grazing/fodder (framework 13–14), in batches B1–B6 below ("Start M12-B<n>") | each batch: its check + `task test` + `task lint` + Android e2e; B6 = full regression ×3 |
 | M13 | Business & site: double-entry ledger, loans + finance records, procurement (RFQ/quotes/PO/GRN/vendor scores), trips + cold chain, nursery batches, weather damage, electricity bills, solar ROI, market prices, visitor register — batches B1–B8 below ("Start M13-B<n>") | each batch: its check + `task test` + `task lint` + Android e2e; B8 = full regression ×3 |
+| M14 | Simpler daily journey: new navigation (Today · Store · Money · Animals · More; Farm, Work, Sales and buying inside More as separate entries), one Record sheet for every daily entry, dark-mode fixes — batches B1–B6 below ("Start M14-B<n>"); no feature removed | each batch: its check + `task test` + `task lint` + its Android e2e + screen matrix; B6 = full regression ×3 |
 
 ### M10c backlog plan (decided 2026-12-07; "Start M10c-B<n>")
 Decisions (user, 2026-12-07): **FCM push** built fully, tested against a fake FCM server, off until a service
@@ -277,6 +278,73 @@ Defaults (until the owner says otherwise): chart of accounts = Indian small-busi
 accrual on); ledger amounts need `see_money`; new modules: `ledger`, `loans`, `procurement`, `transport`, `nursery`,
 `market`, `visitors` (existing roles: owner gets all; accountant gets ledger/loans; storekeeper procurement; field
 supervisor transport/nursery/visitors view+create).
+
+### M14 plan (decided 2026-12-22; `/clear`, then "Start M14-B<n>": one batch per session; navigation and daily journey, no new data)
+Why (full Android e2e + a dark-mode screenshot tour, 2026-12-22): daily work sits under **Settings** (Harvest & sales,
+Stock, Machines & water, Insights, Records, Visitors, Ask); weather is a tab inside Machines & water; "+ Record" on
+Today offers only activity/observation/task, so harvest, sale, expense and attendance each need another tab;
+attendance is a Money tab; Money (6 tabs), Stock (7), Machines & water (7), Records (5+) and Work (5) run off a phone
+screen with rare tabs mixed in among daily ones; Loans and Books are unlabelled app-bar icons; the Farm tab opens a
+farm list even on a one-farm account; Insights shows profit without ₹; plant numbers on the plot grid are dark on
+dark in dark mode (`grid_painter.dart` draws `onPrimary` on fixed dark marker colours); two alert links point to
+routes that do not exist (`/stock`, `/settings/people`). Every feature stays; only where it is reached changes.
+
+Target navigation (bottom bar; a tab shows only when the role can view one of its parts, as today). Revised
+2026-12-22 with the owner: only Store on the bar; Sales and buying move to More; More stays a list of separate
+entries like the old Settings tab (no clumped groups); nothing that was in Settings is removed.
+- **Today**: due/overdue tasks (as now) + "All tasks" link, a weather card (today + forecast, opens Weather), an
+  open-alerts card (opens the inbox), and one **+ Record** sheet for every daily entry: activity, task, observation,
+  harvest, sale, expense, give/receive money, attendance (whole crew on one screen), meter reading, visitor check-in.
+- **Store**: stock items (balances, issue, adjust, transfer, low-stock) · Purchases (the two tabs that remain).
+- **Money**: Workers (with "Take attendance") · Expenses · Payments · Dues as tabs; Attendance, Budgets, Loans and
+  Books as labelled entries at the top of Money instead of tabs and bare icons.
+- **Animals**: as now (only when livestock is on).
+- **More**: one row per entry, each opening its own screen, in this order —
+  Farm · Work · Harvest & sales (lots, sales, scan, recall) · Insights · Ask your farm · Weather · Machines & meters ·
+  Records & cover · Visitor register · Files;
+  heading **Buying & transport**: Purchase requests · RFQs & quotes · Trips · Vendors & parties · Market prices
+  (today tabs of Stock, each becomes its own entry);
+  heading **Settings**: Team (members, roles and the role editor) · Approvals · Alerts & costs · Notifications ·
+  Farm settings · Theme · Language · Download my data · Privacy policy · Terms · Open-source licences · Sign out ·
+  Sign out everywhere · Delete account; **Admin panel** at the top for platform staff (as now).
+  Every item of today's Settings tab is in this list: Admin panel, Insights, Ask your farm, Stock (→ Store tab),
+  Harvest & sales, Machines & water (→ Machines & meters, Weather), Records & cover, Visitor register, Alerts & costs,
+  Notifications, Files, Team, Farm settings, Approvals, theme, language, download data, privacy, terms, licences,
+  sign out (both), delete account.
+Routes: new paths (`/store/...`, `/more/farm/...`, `/more/work/...`, `/more/sales/...`, `/more/<entry>/...`);
+**every old path keeps working as a redirect** (links in alerts, push notifications, bookmarks, screens reopened from
+the outbox); server `fix_path` values move to the new paths in the same batch.
+
+- **B1 navigation shell + routes**: bottom bar Today · Store · Money · Animals · More; More as the list above (separate
+  rows, two headings); move routes, redirects for all old paths; fix the two dead alert links (`/stock` → Store,
+  `/settings/people` → Money › Workers); update server `FixPath` and push deep links; rewrite this file's "Screens &
+  navigation" to the target (it still describes the M0 tabs); update `e2e_flow_test.dart`, the m13_b* and calc e2e
+  (they tap `Settings` / `more-*` keys) and `store_screenshots_test.dart` routes. Check: a Flutter test that every old
+  route redirects to a screen and every server `FixPath` (scanned from the Go source) resolves; a test that every
+  entry of the old Settings list is reachable from More or the bar; role matrix (accountant sees Money only, field
+  worker Today + More › Work, storekeeper Store + Buying & transport); responsive matrix; full Android e2e.
+- **B2 Today hub + one Record sheet**: weather card (the weather screen's data, cached offline), alerts card, "All
+  tasks" link; the Record sheet gains harvest, sale, expense, give/receive money, attendance, reading and visitor
+  check-in, each opening the existing form (no duplicate forms), options hidden by permission and money options by
+  `see_money`; offline behaviour unchanged. Check: Android e2e `m14_b2` records one of each from Today and finds it in
+  its list; widget test of the sheet per role.
+- **B3 Store, Harvest & sales, Buying & transport**: Store tab with Items · Purchases; Harvest & sales in More (lots
+  and sales as today); Requests, RFQs, Trips, Vendors and Market prices as their own More entries (same screens, no
+  logic change); Insights money in the org's currency format. Check: `m14_b3` e2e harvest → sale (More) → stock
+  issue → purchase (Store) → RFQ (More); responsive matrix at 320 px shows every tab label in full.
+- **B4 Money + Farm/Work in More**: Money tabs trimmed to four with labelled Attendance/Budgets/Loans/Books entries;
+  "Take attendance" on Workers (whole crew, one save, offline); Farm opens the map directly on a one-farm account;
+  crop batches and nursery under Farm; Work keeps tasks/schedules/observations. Check: `m14_b4` e2e attendance for
+  the crew offline → sync, loan and books opened from their labelled entries, one-farm map in one tap.
+- **B5 dark mode**: plot-grid labels pick black/white by contrast with each marker, marker palette with a dark
+  variant (both ≥ 4.5:1); the dark screenshot tour covers every screen, sheet and form (map edit mode, plot, plant,
+  task, lot, sale, worker, books, Record sheet); responsive matrix gains a dark-theme pass; contrast test for
+  `StatusColors.dark` and the painters' colours. Check: dark tour reviewed, contrast tests green.
+- **B6 battle test**: full Android e2e ×3, API e2e, role and responsive matrices, Hindi for every new string, Play
+  Store screenshots retaken (navigation changed), `docs/FRONTEND.md` navigation section, a farmer's day on the demo
+  farm (Today → record harvest → sell → pay a worker) timed end to end.
+Defaults (until the owner says otherwise): tab label "Store" (Hindi "भंडार"); widget keys of items
+that did not move stay the same (tests); no data, API or permission changes except `FixPath` values.
 
 ## Progress
 - Phase 1–2 done; spec approved 2026-12-05 with edits (ZenoAgri, OpenWeatherMap with village→district,
