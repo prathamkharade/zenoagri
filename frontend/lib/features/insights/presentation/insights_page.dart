@@ -4,6 +4,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../../app/theme/app_theme.dart';
 import '../../../core/access/org_access.dart';
+import '../../../core/format/org_format.dart';
 import '../../../core/network/api_exception.dart';
 import '../../../l10n/gen/app_localizations.dart';
 import '../../../shared/widgets/paged_list_view.dart';
@@ -34,6 +35,16 @@ class InsightsPage extends ConsumerStatefulWidget {
 class _InsightsPageState extends ConsumerState<InsightsPage> with TickerProviderStateMixin {
   TabController? _tc;
   List<String> _tabs = const [];
+
+  @override
+  void initState() {
+    super.initState();
+    // Today's alerts card keeps alertsProvider alive, so the inbox would show the list from Today's last load:
+    // reload it each time Insights opens.
+    Future.microtask(() {
+      if (mounted) ref.invalidate(alertsProvider);
+    });
+  }
 
   @override
   void dispose() {
@@ -126,12 +137,20 @@ class _Crops extends ConsumerWidget {
   }
 }
 
-class _BatchCard extends StatelessWidget {
+class _BatchCard extends ConsumerWidget {
   const _BatchCard(this.b);
   final Map<String, dynamic> b;
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context, WidgetRef ref) {
+    final f = ref.watch(orgFormatProvider).value ?? const OrgFormat();
+    final ui = Localizations.localeOf(context).languageCode;
+    // money metrics in the org's currency format (M14-B3); per-kg prices keep paise, profit is whole units
+    String show(String key, String unit, Object? v) => switch ((key, v)) {
+      ('cost_per_kg' || 'revenue_per_kg', final num n) => '${f.money(n, uiLocale: ui)}/kg',
+      ('profit', final num n) => f.money(n, uiLocale: ui, decimals: 0),
+      _ => '${_fmt(v)}${unit.isEmpty ? '' : ' $unit'}',
+    };
     final l = AppLocalizations.of(context);
     final t = Theme.of(context);
     final metrics = (b['metrics'] as Map?)?.cast<String, dynamic>() ?? const {};
@@ -175,7 +194,7 @@ class _BatchCard extends StatelessWidget {
                     children: [
                       Text(s.$2, style: t.textTheme.labelMedium),
                       Text(
-                        '${_fmt((metrics[s.$1] as Map)['value'])}${s.$3.isEmpty ? '' : ' ${s.$3}'}',
+                        show(s.$1, s.$3, (metrics[s.$1] as Map)['value']),
                         key: Key('metric-${s.$1}'),
                         style: t.textTheme.titleMedium,
                       ),

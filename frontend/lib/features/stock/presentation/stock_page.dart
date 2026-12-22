@@ -30,11 +30,15 @@ String purchaseStatusLabel(AppLocalizations l, String s) => switch (s) {
 
 String _qty(num? n) => n == null ? '0' : (n == n.roundToDouble() ? n.toInt().toString() : n.toStringAsFixed(2));
 
-/// More → Stock: items with balance and low-stock badge (tap → stores and ledger, move stock),
-/// purchases (new / edit draft, submit, receive, cancel) and parties. Approval rules from the
-/// app bar for roles with settings.edit.
+/// Store tab (items with balance and low-stock badge, tap → stores and ledger, move stock; purchases: new / edit
+/// draft, submit, receive, cancel) and, one tab each, More's Buying & transport entries (requests, RFQs, trips,
+/// parties, market prices). Approval rules from the app bar for roles with settings.edit.
 class StockPage extends ConsumerStatefulWidget {
-  const StockPage({super.key, this.initialTab});
+  const StockPage({super.key, this.initialTab, this.only});
+
+  /// The tabs this screen shows (M14-B3): Store = `items`, `purchases`; a More entry = its one tab (no tab bar,
+  /// the tab's name is the title). Null = every tab the role may view.
+  final List<String>? only;
 
   /// Tab to open first (`items`, `requests`, `rfqs`, `purchases`, `trips`, `parties`, `prices`): More's
   /// Buying & transport rows open their own tab.
@@ -59,13 +63,28 @@ class _StockPageState extends ConsumerState<StockPage> with TickerProviderStateM
   @override
   Widget build(BuildContext context) {
     final l = AppLocalizations.of(context);
-    final tabs = [
-      _Tab.items,
+    final all = [
+      if (widget.only == null || ref.watch(canProvider('stock.view'))) _Tab.items,
       if (ref.watch(canProvider('purchases.view'))) ...[_Tab.requests, _Tab.rfqs, _Tab.purchases],
       if (ref.watch(canProvider('trips.view'))) _Tab.trips,
       if (ref.watch(canProvider('parties.view'))) _Tab.parties,
       if (ref.watch(canProvider('market.view'))) _Tab.prices, // M13-B6
     ];
+    final tabs = widget.only == null ? all : all.where((t) => widget.only!.contains(t.name)).toList();
+    if (tabs.isEmpty) {
+      // reached by a link without the permission: More and the bar hide the entry
+      return Scaffold(appBar: AppBar(title: Text(l.stock)));
+    }
+    String label(_Tab t) => switch (t) {
+      _Tab.items => l.items,
+      _Tab.requests => l.pc_requests,
+      _Tab.rfqs => l.pc_rfqs,
+      _Tab.purchases => l.purchases,
+      _Tab.trips => l.trips,
+      _Tab.prices => l.mp_tab,
+      _Tab.parties => l.parties,
+    };
+    final single = tabs.length == 1 && widget.only != null;
     if (_tc == null || tabs.length != _tabs.length) {
       _tc?.dispose();
       final start = _tc == null ? tabs.indexWhere((t) => t.name == widget.initialTab) : -1;
@@ -123,7 +142,7 @@ class _StockPageState extends ConsumerState<StockPage> with TickerProviderStateM
     };
     return Scaffold(
       appBar: AppBar(
-        title: Text(l.stock),
+        title: Text(single ? label(tabs.first) : (widget.only != null ? l.store : l.stock)),
         actions: [
           if (current == _Tab.prices && ref.watch(canProvider('market.create')))
             IconButton(
@@ -142,24 +161,13 @@ class _StockPageState extends ConsumerState<StockPage> with TickerProviderStateM
               onPressed: () => context.go('/store/rules'),
             ),
         ],
-        bottom: TabBar(
-          controller: _tc,
-          isScrollable: tabs.length > 2,
-          tabs: [
-            for (final t in tabs)
-              Tab(
-                text: switch (t) {
-                  _Tab.items => l.items,
-                  _Tab.requests => l.pc_requests,
-                  _Tab.rfqs => l.pc_rfqs,
-                  _Tab.purchases => l.purchases,
-                  _Tab.trips => l.trips,
-                  _Tab.prices => l.mp_tab,
-                  _Tab.parties => l.parties,
-                },
+        bottom: single
+            ? null
+            : TabBar(
+                controller: _tc,
+                isScrollable: tabs.length > 2,
+                tabs: [for (final t in tabs) Tab(text: label(t))],
               ),
-          ],
-        ),
       ),
       floatingActionButton: fab,
       body: TabBarView(

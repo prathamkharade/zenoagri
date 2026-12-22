@@ -1022,6 +1022,7 @@ void main() {
     'Today': () => const TodayPage(),
     'Work': () => const WorkPage(),
     'Stock': () => const StockPage(),
+    'Store (M14-B3)': () => const StockPage(only: ['items', 'purchases']),
     'Approvals': () => const ApprovalsPage(),
     'Money': () => const MoneyPage(),
     'Attendance': () => const MoneyPage(),
@@ -1072,7 +1073,7 @@ void main() {
     'Alerts & costs': () => const AlertSettingsPage(),
     'Record: add worker dialog': () => const RecordForm(table: 'activities'),
     // M10c-B5
-    'Stock: parties + party form': () => const StockPage(),
+    'Stock: parties + party form': () => const StockPage(only: ['parties']),
     'Item + move stock dialog': () => const ItemPage(itemId: 'i1'),
     'Purchase form': () => const PurchaseFormPage(purchaseId: 'p1'),
     'Approval rules + rule dialog': () => const ApprovalRulesPage(),
@@ -1101,8 +1102,8 @@ void main() {
     'Incident page: impact form': () => const IncidentPage(incidentId: 'in1'),
     // M13-B6: electricity bills, solar card (Asset page), market prices, sale hint (Sale form)
     'Assets: bills + bill form': () => const AssetsPage(),
-    'Stock: market prices + price form': () => const StockPage(),
-    'Market price import dialog': () => const StockPage(),
+    'Stock: market prices + price form': () => const StockPage(only: ['prices']),
+    'Market price import dialog': () => const StockPage(only: ['prices']),
     // M13-B7: visitor register (gate)
     'Gate: on site + check-in form': () => const GatePage(),
     'Gate: all visits + visit edit': () => const GatePage(),
@@ -1174,8 +1175,8 @@ void main() {
     'Loans: repay': () => const LoanPage(loanId: 'ln1'),
     'Loans: receive': () => const LoanPage(loanId: 'ln1'),
     // M13-B3: procurement — the two Stock tabs, both forms, the RFQ page with its dialogs, the PO page with its dialogs
-    'Procure: requests': () => const StockPage(),
-    'Procure: RFQs': () => const StockPage(),
+    'Procure: requests': () => const StockPage(only: ['requests']),
+    'Procure: RFQs': () => const StockPage(only: ['rfqs']),
     'Procure: request form': () => const RequestFormPage(requestId: 'pr1'),
     'Procure: RFQ form': () => const RFQFormPage(rfqId: 'rf1'),
     'Procure: RFQ page': () => const RFQPage(rfqId: 'rf1'),
@@ -1185,7 +1186,7 @@ void main() {
     'Procure: goods receipt': () => const PurchasePage(purchaseId: 'p2'),
     'Procure: review dialog': () => const PurchasePage(purchaseId: 'p2'),
     // M13-B4: trips — the Stock tab, the form from a sale, the trip page and its dialogs
-    'Trips: list': () => const StockPage(),
+    'Trips: list': () => const StockPage(only: ['trips']),
     'Trips: form': () => const TripFormPage(saleId: 's1'),
     'Trips: trip page': () => const TripPage(tripId: 'tr1'),
     'Trips: deliver dialog': () => const TripPage(tripId: 'tr1'),
@@ -1735,19 +1736,16 @@ void main() {
                 await reachInForm(k);
               }
             case 'Stock: market prices + price form':
-              await tab(t.widgetList(find.byType(Tab)).length - 1);
               await reach('price-Mango Alphonso (Hapus)-Agricultural Produce Market Committee, Vashi');
               await tapKey('price-add');
               for (final k in ['price-crop', 'price-market', 'price-date', 'price-modal', 'price-max', 'price-unit', 'price-save']) {
                 await reach(k);
               }
             case 'Market price import dialog':
-              await tab(t.widgetList(find.byType(Tab)).length - 1);
               await tapKey('price-import');
               await reach('price-csv');
               await reach('price-import-go');
             case 'Stock: parties + party form':
-              await tab(5);
               await tapKey('stock-add-party');
               await reach('party-name');
               await reach('party-save');
@@ -2463,21 +2461,12 @@ Future<void> _procure(WidgetTester t, String what) async {
     await t.pumpAndSettle();
   }
 
-  Future<void> tab(int i) async {
-    await t.ensureVisible(find.byType(Tab).at(i));
-    await t.pumpAndSettle();
-    await t.tap(find.byType(Tab).at(i));
-    await t.pumpAndSettle();
-  }
-
   switch (what) {
     case 'requests':
-      await tab(1);
       await reach(find.byKey(const Key('request-pr1')));
       await reach(find.byKey(const Key('request-rfq-pr1')));
       expect(find.byKey(const Key('stock-new-request')).hitTestable(), findsOneWidget);
     case 'RFQs':
-      await tab(2);
       await reach(find.byKey(const Key('rfq-rf1')));
       expect(find.byKey(const Key('stock-new-rfq')).hitTestable(), findsOneWidget);
     case 'request form':
@@ -2533,10 +2522,6 @@ Future<void> _trips(WidgetTester t, String what) async {
 
   switch (what) {
     case 'list':
-      await t.ensureVisible(find.byType(Tab).at(4));
-      await t.pumpAndSettle();
-      await t.tap(find.byType(Tab).at(4));
-      await t.pumpAndSettle();
       await reach(find.byKey(const Key('trip-tr1')));
       expect(find.byKey(const Key('stock-new-trip')).hitTestable(), findsOneWidget);
     case 'form':

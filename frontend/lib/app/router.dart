@@ -135,7 +135,7 @@ final routerProvider = Provider<GoRouter>((ref) {
             routes: [
               GoRoute(
                 path: '/store',
-                builder: (_, _) => DeferredPage(stock.loadLibrary, () => stock.StockPage()),
+                builder: (_, _) => DeferredPage(stock.loadLibrary, () => stock.StockPage(only: ['items', 'purchases'])),
                 routes: [
                   GoRoute(
                     path: 'item/:id',
@@ -373,24 +373,24 @@ final routerProvider = Provider<GoRouter>((ref) {
                       GoRoute(
                         path: 'requests',
                         builder: (_, _) =>
-                            DeferredPage(stock.loadLibrary, () => stock.StockPage(initialTab: 'requests')),
+                            DeferredPage(stock.loadLibrary, () => stock.StockPage(only: ['requests'])),
                       ),
                       GoRoute(
                         path: 'rfqs',
-                        builder: (_, _) => DeferredPage(stock.loadLibrary, () => stock.StockPage(initialTab: 'rfqs')),
+                        builder: (_, _) => DeferredPage(stock.loadLibrary, () => stock.StockPage(only: ['rfqs'])),
                       ),
                       GoRoute(
                         path: 'trips',
-                        builder: (_, _) => DeferredPage(stock.loadLibrary, () => stock.StockPage(initialTab: 'trips')),
+                        builder: (_, _) => DeferredPage(stock.loadLibrary, () => stock.StockPage(only: ['trips'])),
                       ),
                       GoRoute(
                         path: 'parties',
                         builder: (_, _) =>
-                            DeferredPage(stock.loadLibrary, () => stock.StockPage(initialTab: 'parties')),
+                            DeferredPage(stock.loadLibrary, () => stock.StockPage(only: ['parties'])),
                       ),
                       GoRoute(
                         path: 'prices',
-                        builder: (_, _) => DeferredPage(stock.loadLibrary, () => stock.StockPage(initialTab: 'prices')),
+                        builder: (_, _) => DeferredPage(stock.loadLibrary, () => stock.StockPage(only: ['prices'])),
                       ),
                       GoRoute(
                         path: 'request',

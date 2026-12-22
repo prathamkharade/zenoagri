@@ -81,7 +81,8 @@ A tab shows only when the role can view one of its parts (`tabViewCodes`); Today
   Each entry needs its `.create` code (reading: water or energy); sale, expense and money also `see_money`. Each
   opens the form its own screen uses (deferred-loaded), so offline behaviour is the same.
 - Store `/store`: stock items (balances, issue, adjust, transfer, low stock), purchases (`/store/item/:id`,
-  `/store/purchase`, `/store/po/:id`, `/store/rules`). Shows while B3 trims it the other buying tabs too.
+  `/store/purchase`, `/store/po/:id`, `/store/rules`): only these two tabs (`StockPage(only: …)`); Items needs
+  `stock.view`, so a purchases-only role (accountant) sees just Purchases, without a tab bar.
 - Money `/money`: workers, attendance, expenses, payments, budgets, dues; books and loans (`/money/books`, `/money/loans`).
 - Animals `/livestock` (only when livestock is on).
 - More `/more`: one row per entry, each opening its own screen (`moreEntries` in `settings_page.dart`) —
@@ -89,7 +90,8 @@ A tab shows only when the role can view one of its parts (`tabViewCodes`); Today
   nursery) · Harvest & sales `/more/sales` (lots, sales, scan, recall) · Insights `/more/insights` · Ask your farm
   `/more/ask` · Weather `/more/weather` · Machines & meters `/more/machines` · Records & cover `/more/records` ·
   Visitor register `/more/visitors` · Files `/more/files`; heading **Buying & transport**: Purchase requests,
-  RFQs & quotes, Trips, Vendors & parties, Market prices (`/more/buying/{requests,rfqs,trips,parties,prices}`, forms
+  RFQs & quotes, Trips, Vendors & parties, Market prices (`/more/buying/{requests,rfqs,trips,parties,prices}`, each
+  its own one-list screen, no tab bar, the list's name as title; forms
   and detail pages `/more/buying/{request,rfq-form,rfq/:id,trip-form,trip/:id}`); heading **Settings**: Team, Approvals,
   Alerts & costs, Notifications, Farm settings, theme, language, privacy consents, download my data, privacy policy,
   terms, licences, sign out (here / everywhere), delete account. Admin panel row at the top for platform staff.
@@ -1083,6 +1085,17 @@ that did not move stay the same (tests); no data, API or permission changes exce
   sheet widget test), Flutter all + analyze clean, Android e2e `m14_b2` (one of each from Today, each found in its
   list). No Go change.
   Next: M14-B3 (Store, Harvest & sales, Buying & transport). Open TODOs: none.
+- **M14-B3 done (2026-12-22)**: Store = Items · Purchases; each Buying & transport row of More opens its own
+  one-list screen (`StockPage(only: [...])` replaces `initialTab`; no tab bar, the list's name is the title).
+  Harvest & sales was already in More (B1). Insights crop card shows cost/price per kg and profit in the org's
+  money format (`OrgFormat.money`, e.g. ₹12.50/kg). Checks: `test/m14_b3_test.dart` (Store tabs per role, each buying
+  screen, Store tab labels in full at 320 px in en/hi), responsive matrix (4671) with the new screens, Android e2e
+  `m14_b3` (harvest → sale from More, stock issue → purchase in Store, RFQ from More) + m13_b4/b6/b8 + flow (17 min),
+  Flutter 5043 + analyze clean, go vet. No Go change.
+  Fixed from B2 (found by the flow): Today's alerts card kept `alertsProvider` alive, so Insights › Alerts showed a
+  stale list (Insights now reloads it on open); the flow's accountant step expected no + Record (it has sale,
+  expense, payment since B2).
+  Next: M14-B4 (Money + Farm/Work in More). Open TODOs: none.
 - Before launch (owner): buy the India VPS, follow DEPLOYMENT.md, set
   `DEMO_ENABLED/DEMO_PASSWORD`, make the Play upload key, fill the Play forms from STORE.md.
 - M11 follow-up (2026-12-08): Lighthouse run (results in FRONTEND.md#web-performance): app perf 0 → mobile 58 /

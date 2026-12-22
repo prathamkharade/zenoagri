@@ -804,7 +804,7 @@ Future<void> _flow(WidgetTester t) async {
           .descendant(of: card, matching: find.byKey(const Key('metric-cost_per_kg')))
           .evaluate()
           .map((e) => (e.widget as Text).data),
-      ['10'],
+      ['₹10.00/kg'], // M14-B3: money metrics in the org's currency format
     );
 
     step('alerts UI: acknowledge low stock');
@@ -2048,14 +2048,6 @@ Future<void> _flow(WidgetTester t) async {
       ],
     });
     expect(stPr, 201, reason: '$pr');
-    Future<void> stockTab(String name) async {
-      final f = find.descendant(of: find.byType(TabBar), matching: find.text(name));
-      await pumpUntil(t, f);
-      await t.ensureVisible(f);
-      await settle(t);
-      await t.tap(f);
-      await settle(t);
-    }
     Future<void> tapKey(Key k) async {
       await pumpUntil(t, find.byKey(k));
       await t.ensureVisible(find.byKey(k));
@@ -2063,8 +2055,7 @@ Future<void> _flow(WidgetTester t) async {
       await t.tap(find.byKey(k));
       await settle(t);
     }
-    await openStore(t, ready: const Key('stock-add-item'));
-    await stockTab('Requests');
+    await goMore(t, 'more-requests'); // M14-B3: Purchase requests is its own More entry
     await tapKey(Key('request-rfq-${pr['id']}'));
     await pumpUntil(t, find.byKey(const Key('rfq-save')));
     for (final s in sups) {
@@ -2086,9 +2077,7 @@ Future<void> _flow(WidgetTester t) async {
       });
       expect(stQ, 201, reason: '$q');
     }
-    await t.pageBack(); // re-open the RFQ: it now shows the two quotes
-    await settle(t);
-    await stockTab('RFQs');
+    await goMore(t, 'more-rfqs'); // re-open the RFQ (More › RFQs & quotes): it now shows the two quotes
     await tapKey(Key('rfq-${rfq['id']}'));
 
     step('procurement UI: the third quote typed in; award the lowest landed cost → PO');
@@ -2219,7 +2208,13 @@ Future<void> _flow(WidgetTester t) async {
     await switchUser(acctUser);
     expect(await tabs(), ['Today', 'Store', 'Money', 'Animals', 'More'], reason: 'no stock.view, but purchases.view still opens Store');
     expect(find.byKey(const Key('more-farm')), findsNothing);
-    expect(find.byKey(const Key('record')), findsNothing);
+    // M14-B2: + Record offers the accountant its money entries only, never work
+    await t.tap(find.byKey(const Key('record')));
+    await pumpUntil(t, find.byKey(const Key('record-expense')));
+    expect(find.byKey(const Key('record-activity')), findsNothing);
+    expect(find.byKey(const Key('record-harvest')), findsNothing);
+    await t.tapAt(const Offset(10, 10)); // close the sheet
+    await settle(t);
     final acct = await Api.login(acctUser, e2eNewPassword);
     expect((await acct.call('POST', '/v1/activities', {'field_id': field['id'], 'type': typeId('weeding'), 'title': 'x'})).$1,
         403);

@@ -143,11 +143,6 @@ Future<void> _flow(WidgetTester t) async {
   // ===== market price typed by hand
   step('market prices UI: add a price by hand');
   await goMore(t, 'more-prices'); // M14: Market prices is its own More entry
-  final tab = find.descendant(of: find.byType(TabBar), matching: find.text('Market prices'));
-  await pumpUntil(t, tab);
-  await t.ensureVisible(tab);
-  await settle(t);
-  await t.tap(tab);
   await settle(t);
   await tapKey(const Key('price-add'));
   await tapKey(const Key('price-crop'));

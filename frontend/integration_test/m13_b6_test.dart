@@ -197,8 +197,7 @@ Future<void> _flow(WidgetTester t) async {
 
   // ===== market prices: pasted CSV → the sale form hints ₹25 a kg for the tomato lot and the gap to the typed price
   step('market prices UI: import a CSV; the sale form shows the hint');
-  await openStore(t);
-  await tabNamed('Market prices');
+  await goMore(t, 'more-prices'); // M14-B3: Market prices is its own More entry
   await tapKey(const Key('price-import'));
   await pumpUntil(t, find.byKey(const Key('price-csv')));
   await t.enterText(

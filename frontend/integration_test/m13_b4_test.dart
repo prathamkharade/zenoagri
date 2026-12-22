@@ -45,15 +45,6 @@ Future<void> _flow(WidgetTester t) async {
   await pumpUntil(t, find.text('More'));
   await settle(t);
 
-  Future<void> stockTab(String name) async {
-    final f = find.descendant(of: find.byType(TabBar), matching: find.text(name));
-    await pumpUntil(t, f);
-    await t.ensureVisible(f);
-    await settle(t);
-    await t.tap(f);
-    await settle(t);
-  }
-
   Future<void> tapKey(Key k) async {
     await pumpUntil(t, find.byKey(k));
     await t.ensureVisible(find.byKey(k));
@@ -83,8 +74,7 @@ Future<void> _flow(WidgetTester t) async {
     ],
   });
   expect(stTl, 201, reason: '$tripLot');
-  await openStore(t, ready: const Key('stock-add-item'));
-  await stockTab('Trips');
+  await goMore(t, 'more-trips'); // M14-B3: Trips is its own More entry
   await tapKey(const Key('stock-new-trip'));
   await pumpUntil(t, find.byKey(const Key('trip-vehicle-no')));
   await t.enterText(find.byKey(const Key('trip-vehicle-no')), 'MH12AB1234');
@@ -130,9 +120,8 @@ Future<void> _flow(WidgetTester t) async {
     'at': DateTime.now().toUtc().subtract(const Duration(hours: 1)).toIso8601String(),
   });
   expect(stDep, 200, reason: '$dep');
-  await t.pageBack(); // reopen the trip page so it shows the departure
+  await t.pageBack(); // reopen the trip page (back on More › Trips) so it shows the departure
   await settle(t);
-  await stockTab('Trips');
   await tapKey(Key('trip-${trip['id']}'));
 
   step('trips UI: 9 °C for 40 min → excursion shown, lot flagged');

@@ -89,7 +89,7 @@ void main() {
     await t.pumpAndSettle();
     expect(find.text('400 kg'), findsOneWidget);
     expect(find.text('– kg'), findsOneWidget);
-    expect(find.text('12.50'), findsOneWidget);
+    expect(find.text('₹12.50/kg'), findsOneWidget, reason: 'M14-B3: money in the org currency format');
     expect(find.text('Area of Field F1 not entered'), findsOneWidget);
     expect(find.text('based on 50% of the data'), findsOneWidget);
     expect(find.text('Profit'), findsNothing, reason: 'no see_money → server leaves profit out');
