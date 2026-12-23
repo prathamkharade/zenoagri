@@ -1,10 +1,11 @@
 // Play Store phone screenshots from the demo farm (Part 8b of docs/GO_LIVE.md).
 // Signs in as demo.reviewer and opens each screen through the router. For each it prints "E2E SHOT <name>" and
 // holds still while the runner script takes an `adb screencap` (in-app capture fails on the emulator's software
-// GPU). The PNGs land in docs/store/screenshots/.
+// GPU). The PNGs land in docs/store/screenshots/. Always the light theme, whatever the emulator's dark-mode setting.
 // Run (~3 min after the build):
 //   E2E_TEST=store_screenshots bash tool/e2e_android.sh
 import 'package:app/app/app.dart';
+import 'package:app/app/preferences.dart';
 import 'package:app/app/router.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -40,7 +41,10 @@ Future<void> _flow(WidgetTester t) async {
   await pumpUntil(t, find.text('Today'), timeout: const Duration(seconds: 60));
   await _idle(t, seconds: 6);
 
-  final router = ProviderScope.containerOf(t.element(find.byType(App))).read(routerProvider);
+  final container = ProviderScope.containerOf(t.element(find.byType(App)));
+  await container.read(preferencesProvider.notifier).setThemeMode(ThemeMode.light);
+  await _idle(t, seconds: 1);
+  final router = container.read(routerProvider);
 
   for (final (name, route, open) in _shots) {
     step('screen $name ($route)');

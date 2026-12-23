@@ -45,7 +45,7 @@ Every run has a hard time limit. If a run is not finished inside its limit, stop
 | Device end-to-end, one journey | a fix in one area, a failed journey | `E2E_ONLY=livestock bash frontend/tool/e2e_android.sh` (names below; several: `E2E_ONLY=insights,roles`) | 1–5 min + build | 20 min |
 | Device end-to-end, regression (every journey) | before a release / when shared flows change — not per fix | `bash frontend/tool/e2e_android.sh`; after fixing what failed, `E2E_RESUME=1 bash frontend/tool/e2e_android.sh` runs only the journeys not yet passed | ~15 min + build (23 journeys, 2026-12-23) | 60 min (`E2E_TIMEOUT`) |
 | Farmer's day on the demo farm (timed) | navigation or the Record sheet / pay-wages flow changed, before a release | `E2E_TEST=farmer_day bash frontend/tool/e2e_android.sh` (resets the demo farm; Today → Record harvest → Record sale → Money › Workers › Pay wages; prints `E2E FARMER DAY <s>`; 21.9 s on 2026-12-23) | ~1 min + build | 10 min |
-| Play Store screenshots | navigation or a listed screen changed | `E2E_TEST=store_screenshots bash frontend/tool/e2e_android.sh` (8 PNGs to `docs/store/screenshots/`) | ~2 min + build | 10 min |
+| Play Store screenshots | navigation or a listed screen changed | `E2E_TEST=store_screenshots bash frontend/tool/e2e_android.sh` (8 PNGs to `docs/store/screenshots/`, always the light theme) | ~2 min + build | 10 min |
 | Frame timing on a device (profile mode) | grid/map rendering changed, before a release | `flutter drive --profile -d emulator-5554 --driver=test_driver/perf_driver.dart --target=integration_test/perf_grid_test.dart` (emulator must be running) | ~3 min | 8 min |
 | Browser end-to-end | CI | (CI) | 6+ min, slow | don't run locally by default |
 
