@@ -63,6 +63,7 @@ type Config struct {
 	AskFallbackModel    string // asked again once when AskModel refuses ("" = no fallback)
 	AskDailyLimit       int    // questions per org per day
 	VendorAllowPrivate  bool   // vendor connections may reach private/loopback addresses (dev/tests only)
+	AuthPerMinute       int    // sign-in/OTP/password requests per IP per minute (10; more only outside production, for the device e2e)
 	DemoEnabled         bool   // build the demo org and rebuild it nightly (internal/demo)
 	DemoPassword        string // password of demo.reviewer and demo.worker (given to app-store reviewers)
 	SMSHTTPURL          string
@@ -143,6 +144,7 @@ func Load() (*Config, error) {
 		AskFallbackModel:    str("ASK_FALLBACK_MODEL", "claude-opus-4-8"),
 		AskDailyLimit:       integer("ASK_DAILY_LIMIT", 50),
 		VendorAllowPrivate:  boolean("VENDOR_ALLOW_PRIVATE", false),
+		AuthPerMinute:       integer("AUTH_PER_MINUTE", 10),
 		DemoEnabled:         boolean("DEMO_ENABLED", false),
 		DemoPassword:        str("DEMO_PASSWORD", ""),
 		TwilioSID:           str("TWILIO_ACCOUNT_SID", ""),
@@ -227,6 +229,9 @@ func (c *Config) validate() error {
 		}
 		if c.VendorAllowPrivate {
 			errs = append(errs, errors.New("VENDOR_ALLOW_PRIVATE is not allowed in production"))
+		}
+		if c.AuthPerMinute > 10 {
+			errs = append(errs, errors.New("AUTH_PER_MINUTE above 10 is not allowed in production (brute-force limit)"))
 		}
 		// The repository is public: every sample value in .env.example is known to everyone.
 		if strings.Contains(string(c.JWTSecret), devMarker) ||

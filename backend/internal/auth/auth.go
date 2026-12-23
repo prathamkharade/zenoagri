@@ -40,8 +40,12 @@ type Module struct{ d *kit.Deps }
 
 func Register(r fiber.Router, d *kit.Deps, requireAuth fiber.Handler) {
 	m := &Module{d}
+	perMin := 10 // brute-force limit; AUTH_PER_MINUTE raises it outside production only (config.validate)
+	if d.Cfg != nil && d.Cfg.AuthPerMinute > 0 {
+		perMin = d.Cfg.AuthPerMinute
+	}
 	strict := limiter.New(limiter.Config{
-		Max: 10, Expiration: time.Minute,
+		Max: perMin, Expiration: time.Minute,
 		LimitReached: func(fiber.Ctx) error { return httpx.ErrRateLimited },
 	})
 	g := r.Group("/auth")

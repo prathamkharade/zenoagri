@@ -43,7 +43,7 @@ Every run has a hard time limit. If a run is not finished inside its limit, stop
 | API end-to-end (all milestones) | backend changes, end of milestone | `TEST_DATABASE_URL=… go test -count=1 -p 1 ./...` (DB: Postgres 18; M10 sensors: `-run TestSensorsFlow ./internal/server/`, ~6 s; M10b automation: `-run TestAutomationFlow`, ~5 s; M10c-B8 Ask your farm / vendor clouds / timed stops: `-run TestIntegrationsAIB8`, ~4 s, fake Claude + vendor servers; live OWM: `OPENWEATHER_API_KEY=… go test -run OWMLive ./internal/weather`) | ~65 s | 5 min |
 | Device end-to-end, one milestone | end of each batch (M13-B4 on) | `E2E_TEST=m13_b5 bash frontend/tool/e2e_android.sh` (`integration_test/m13_b<n>_test.dart`: own farm by API, owner signs in, only that batch's steps; m13_b4 trips, m13_b5 nursery + weather damage, m13_b6 bills + solar + market prices, m13_b7 visitor register, m13_b8 books reports + account ledger + journal reversal + manual market price, m14_b2 Today cards + one of each Record entry found in its list; `E2E_TEST=calc`: one batch with known numbers end to end, FIFO through a transfer, unpriced energy at the org rate, planned work excluded, sale discount + return, Insights card cost/kg · revenue/kg · profit, weeks = batch cost, books balanced — run after changing any cost/revenue/stock/ledger formula) | ~1 min + build | 20 min |
 | Device end-to-end, one journey | a fix in one area, a failed journey | `E2E_ONLY=livestock bash frontend/tool/e2e_android.sh` (names below; several: `E2E_ONLY=insights,roles`) | 1–5 min + build | 20 min |
-| Device end-to-end, regression (every journey) | before a release / when shared flows change — not per fix | `bash frontend/tool/e2e_android.sh`; after fixing what failed, `E2E_RESUME=1 bash frontend/tool/e2e_android.sh` runs only the journeys not yet passed | see the journey table | 60 min (`E2E_TIMEOUT`) |
+| Device end-to-end, regression (every journey) | before a release / when shared flows change — not per fix | `bash frontend/tool/e2e_android.sh`; after fixing what failed, `E2E_RESUME=1 bash frontend/tool/e2e_android.sh` runs only the journeys not yet passed | ~15 min + build (23 journeys, 2026-12-23) | 60 min (`E2E_TIMEOUT`) |
 | Frame timing on a device (profile mode) | grid/map rendering changed, before a release | `flutter drive --profile -d emulator-5554 --driver=test_driver/perf_driver.dart --target=integration_test/perf_grid_test.dart` (emulator must be running) | ~3 min | 8 min |
 | Browser end-to-end | CI | (CI) | 6+ min, slow | don't run locally by default |
 
@@ -86,7 +86,10 @@ one line in the `journeys` map of `regression_test.dart`; a new area gets a jour
 Postgres 18 (Docker; on Windows inside WSL, port 55433), the Go API on :8080 with a fresh super admin + TOTP,
 boots the emulator headless, runs the regression (or `E2E_TEST=<file>`), prints each `E2E STEP` and
 `E2E JOURNEY PASS/FAIL` line with its seconds, and stops everything. Logs: `frontend/build/e2e/` (`e2e_android.log`,
-`api.log`, `emulator.log`, `passed.txt`). Extra flutter args pass through, e.g.
+`api.log`, `emulator.log`, `passed.txt`). Timing: each step prints `E2E TIME <ms> <step>`, each journey
+`E2E COST` (time in settle / pumpUntil / snackbars / API / logins), and a single wait over 2 s `E2E SLOW` — look
+there first when the run gets slower. Keep `settle()` frame-driven (never a fixed pump), dismiss snackbars instead
+of waiting them out, and keep `AUTH_PER_MINUTE=300` in the script (10/min made logins wait 15 s, 14 times a run). Extra flutter args pass through, e.g.
 `--dart-define=E2E_STOP_AFTER="farm UI: add farm"`.
 
 Emulator: **Android 11 (API 30), AOSP ATD image** (Google's image for automated tests: fast boot, low RAM),

@@ -107,6 +107,7 @@ func TestValidateIntegrationsProd(t *testing.T) {
 		"agmarknet fake endpoint": func(c *Config) { c.AgmarknetEndpoint = "http://127.0.0.1:9999" },
 		"agmarknet sample key":    func(c *Config) { c.AgmarknetKey = "DEV-ONLY" },
 		"vendor private":          func(c *Config) { c.VendorAllowPrivate = true },
+		"auth limit raised":       func(c *Config) { c.AuthPerMinute = 300 },
 		"demo without password":   func(c *Config) { c.DemoEnabled = true },
 		"demo short password":     func(c *Config) { c.DemoEnabled = true; c.DemoPassword = "short" },
 		"demo sample password":    func(c *Config) { c.DemoEnabled = true; c.DemoPassword = "DEV-ONLY-demo-pass" },

@@ -89,7 +89,7 @@ say "API"
 export APP_ENV=dev HTTP_ADDR=":8080" DATABASE_URL="postgres://app:app@$DB_HOST:55433/app_e2e?sslmode=disable" \
   CORS_ORIGINS="http://localhost:5000" JWT_SECRET="test-secret-test-secret-test-secret-123" \
   DATA_ENC_KEY="MDEyMzQ1Njc4OWFiY2RlZjAxMjM0NTY3ODlhYmNkZWY=" \
-  DATA_INDEX_KEY="ZmVkY2JhOTg3NjU0MzIxMGZlZGNiYTk4NzY1NDMyMTA=" EMAIL_PROVIDER=console S3_ACCESS_KEY=""
+  DATA_INDEX_KEY="ZmVkY2JhOTg3NjU0MzIxMGZlZGNiYTk4NzY1NDMyMTA=" EMAIL_PROVIDER=console S3_ACCESS_KEY="" AUTH_PER_MINUTE=300
 sleep 2
 "$API_BIN" >"$API_LOG" 2>&1 &
 API_PID=$!
@@ -144,7 +144,7 @@ timeout "$TEST_TIMEOUT" flutter test $TARGET -d emulator-5554 \
   --dart-define=ENV=dev --dart-define=API_BASE_URL=http://10.0.2.2:8080 \
   --dart-define=E2E_ADMIN_USER=e2eadmin --dart-define=E2E_ADMIN_PASSWORD="$ADMIN_PW" \
   --dart-define=E2E_TOTP_SECRET="$SECRET" "${EXTRA_DEFINES[@]}" "${JOURNEY_DEFINES[@]}" "$@" 2>&1 | tee "$LOG" \
-  | grep --line-buffered -E "E2E STEP|E2E SCREEN|E2E SHOT|E2E JOURNEY|E2E SUMMARY|E2E failed|Built |All tests passed|Some tests failed"
+  | grep --line-buffered -E "E2E STEP|E2E SCREEN|E2E SHOT|E2E JOURNEY|E2E SUMMARY|E2E TIME|E2E SLOW|E2E COST|E2E failed|Built |All tests passed|Some tests failed"
 rc=${PIPESTATUS[0]}
 set -e
 if [ "$E2E_TEST" = regression ]; then

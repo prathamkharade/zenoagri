@@ -73,6 +73,7 @@ jobs:
       DATA_INDEX_KEY: "ZmVkY2JhOTg3NjU0MzIxMGZlZGNiYTk4NzY1NDMyMTA="
       EMAIL_PROVIDER: console
       S3_ACCESS_KEY: ""
+      AUTH_PER_MINUTE: "300" # the e2e signs in dozens of test users from one IP; refused in production
       E2E_ADMIN_PASSWORD: "e2e-admin-password-123"
     steps:
       - uses: actions/checkout@v4

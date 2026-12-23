@@ -6,7 +6,8 @@ Controls map to OWASP ASVS 5.0 / OWASP Top 10.
 
 ## Authentication & sessions
 - Passwords: argon2id (m=19 MiB, t=2, p=1), min 10 chars, max 128; timing-equalised unknown-user path.
-- Lockout: 5 failures → 15 min lock (per account) + 10/min/IP on auth routes.
+- Lockout: 5 failures → 15 min lock (per account) + 10/min/IP on auth routes (`AUTH_PER_MINUTE`; raising it is
+  refused in production by `config.validate()`, only the device/browser e2e raise it to 300).
 - OTP: 6 digits from CSPRNG, stored as HMAC, 10 min, 5 attempts, single-use (atomic consume), send throttling.
 - No account enumeration: register/OTP/forgot respond identically for unknown accounts.
 - Access token: JWT HS256 pinned (rejects `alg=none`/confusion), iss/aud/exp checked, 15 min.

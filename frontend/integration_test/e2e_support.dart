@@ -20,10 +20,14 @@ const e2eTotpSecret = String.fromEnvironment('E2E_TOTP_SECRET');
 const e2eNewPassword = 'e2e-owner-password-1';
 
 Future<void> pumpUntil(WidgetTester t, Finder f, {Duration timeout = const Duration(seconds: 20)}) async {
-  final end = DateTime.now().add(timeout);
+  final start = DateTime.now(), end = start.add(timeout);
   while (DateTime.now().isBefore(end)) {
     await t.pump(const Duration(milliseconds: 200));
-    if (f.evaluate().isNotEmpty) return;
+    if (f.evaluate().isNotEmpty) {
+      _acc('pumpUntil', start);
+      _slow(start, 'pumpUntil $f');
+      return;
+    }
   }
   // Describe the screen so a failed run explains itself (no screenshot needed).
   final inputs = find
@@ -55,11 +59,28 @@ Future<void> pumpUntil(WidgetTester t, Finder f, {Duration timeout = const Durat
   );
 }
 
-/// Fixed pumps instead of pumpAndSettle, which never returns while a progress spinner animates.
+/// Lets animations finish: pumps until no frame is pending (a route transition, a tab slide), at most 1 s, so a
+/// spinner that animates forever cannot hold it (that is why it is not pumpAndSettle). It used to pump a fixed 1 s:
+/// 160 calls per journey made that three quarters of the run.
 Future<void> settle(WidgetTester t) async {
-  for (var i = 0; i < 10; i++) {
-    await t.pump(const Duration(milliseconds: 100));
+  final start = DateTime.now();
+  await t.pump(const Duration(milliseconds: 50));
+  for (var i = 0; i < 19 && t.binding.hasScheduledFrame; i++) {
+    await t.pump(const Duration(milliseconds: 50));
   }
+  _acc('settle', start);
+}
+
+/// Measuring aid: time spent per helper in the current journey, printed at its end (`E2E COST`).
+final _cost = <String, (int, int)>{};
+void _acc(String k, DateTime start) {
+  final (n, ms) = _cost[k] ?? (0, 0);
+  _cost[k] = (n + 1, ms + DateTime.now().difference(start).inMilliseconds);
+}
+
+void printCosts() {
+  debugPrint('E2E COST ${_cost.entries.map((e) => '${e.key}=${e.value.$1}x/${e.value.$2}ms').join(' ')}');
+  _cost.clear();
 }
 
 /// Last step reached; included in the failure message (on web, prints stay in the browser console).
@@ -97,16 +118,42 @@ Future<void> pickFromMenu(WidgetTester t, String filter, String label) async {
 
 /// Waits until no snackbar is showing (they sit over bottom-right buttons for ~4 s).
 Future<void> noSnackBar(WidgetTester t) async {
+  final start = DateTime.now();
+  // Dismiss them (their text was already checked where it matters) instead of waiting ~4 s each.
+  for (final e in find.byType(ScaffoldMessenger).evaluate()) {
+    final m = (e as StatefulElement).state;
+    if (m is ScaffoldMessengerState) m.clearSnackBars();
+  }
   final end = DateTime.now().add(const Duration(seconds: 15));
   while (find.byType(SnackBar).evaluate().isNotEmpty && DateTime.now().isBefore(end)) {
     await t.pump(const Duration(milliseconds: 250));
   }
+  _acc('noSnackBar', start);
+  _slow(start, 'noSnackBar');
+}
+
+/// Measuring aid: a single wait over 2 s prints `E2E SLOW <ms> <what>`.
+void _slow(DateTime start, String what) {
+  final ms = DateTime.now().difference(start).inMilliseconds;
+  if (ms > 2000) debugPrint('E2E SLOW $ms ${what.length > 160 ? what.substring(0, 160) : what}');
+}
+
+DateTime? _stepStart;
+
+/// Prints how long the step that just ended took (`E2E TIME <ms> <step>`), for finding slow steps.
+void stepTimeEnd() {
+  if (_stepStart != null) {
+    debugPrint('E2E TIME ${DateTime.now().difference(_stepStart!).inMilliseconds} $_reached');
+  }
+  _stepStart = null;
 }
 
 void step(String s) {
   if (s == _stopAfter) throw _Stop();
   if (s == _failAfter) throw TestFailure('forced failure at "$s"');
+  stepTimeEnd();
   _reached = s;
+  _stepStart = DateTime.now();
   debugPrint('E2E STEP: $s');
 }
 
@@ -157,6 +204,7 @@ class Api {
   static Future<Response<Map<String, dynamic>>> _patient(Future<Response<Map<String, dynamic>>> Function() send) async {
     for (var i = 0; ; i++) {
       final r = await send();
+      if (r.statusCode == 429) debugPrint('E2E SLOW 15000 rate limited (429), waiting');
       if (r.statusCode != 429 || i == 8) return r;
       await Future<void>.delayed(const Duration(seconds: 15));
     }
@@ -206,6 +254,15 @@ class Api {
   }
 
   static Future<Api> login(String username, String password) async {
+    final start = DateTime.now();
+    try {
+      return await _login(username, password);
+    } finally {
+      _acc('login', start);
+    }
+  }
+
+  static Future<Api> _login(String username, String password) async {
     final r = await _patient(
       () => _dio.post<Map<String, dynamic>>('/v1/auth/login', data: {'username': username, 'password': password}),
     );
@@ -214,6 +271,15 @@ class Api {
   }
 
   Future<(int, Map<String, dynamic>)> call(String method, String path, [Object? body]) async {
+    final start = DateTime.now();
+    try {
+      return await _call(method, path, body);
+    } finally {
+      _acc('api', start);
+    }
+  }
+
+  Future<(int, Map<String, dynamic>)> _call(String method, String path, [Object? body]) async {
     Future<Response<Map<String, dynamic>>> send() => _patient(
       () => _dio.request<Map<String, dynamic>>(
         path,
@@ -358,8 +424,12 @@ Future<void> startApp() async {
 
 /// Runs one e2e flow: E2E_STOP_AFTER ends it quietly, a failure names the last step reached.
 Future<void> runE2E(WidgetTester t, Future<void> Function(WidgetTester) flow) async {
+  _reached = 'start';
+  _stepStart = DateTime.now();
   try {
     await flow(t);
+    stepTimeEnd();
+    printCosts();
   } on _Stop {
     return;
   } catch (e, st) {
@@ -577,10 +647,14 @@ Future<void> tapKey(WidgetTester t, Key k) async {
 /// Polls GET [path] until [ok]; a write made in the UI reaches the server through the Outbox a moment later.
 Future<Map<String, dynamic>> pollApi(
     WidgetTester t, Api a, String path, bool Function(Map<String, dynamic>) ok, String what) async {
+  final start = DateTime.now();
   for (var i = 0; i < 50; i++) {
     await t.pump(const Duration(milliseconds: 200));
     final (_, out) = await a.call('GET', path);
-    if (ok(out)) return out;
+    if (ok(out)) {
+      _slow(start, 'pollApi $what');
+      return out;
+    }
   }
   throw TestFailure('$what never reached the API ($path)');
 }
