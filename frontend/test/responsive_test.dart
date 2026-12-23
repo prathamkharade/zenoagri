@@ -2,7 +2,10 @@
 // in Hindi: no overflow, nothing cut off, the main actions reachable. Flutter reports any
 // RenderFlex overflow as an exception, which fails the test.
 import 'dart:io';
+import 'dart:typed_data';
+import 'dart:ui' as ui;
 
+import 'package:app/app/theme/app_theme.dart';
 import 'package:app/core/access/org_access.dart';
 import 'package:app/core/format/area_units.dart';
 import 'package:app/core/format/org_format.dart';
@@ -95,6 +98,7 @@ import 'package:app/shared/widgets/photo_strip.dart';
 import 'package:app/shared/widgets/record_form.dart' as rf;
 import 'package:cupertino_ui/cupertino_ui.dart' show GlobalCupertinoLocalizations;
 import 'package:dio/dio.dart';
+import 'package:flutter/services.dart' show FontLoader;
 import 'package:flutter_dotenv/flutter_dotenv.dart';
 import 'package:flutter_localizations/flutter_localizations.dart' show GlobalWidgetsLocalizations;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -949,7 +953,45 @@ class _Loans extends LoansRepository {
   ]);
 }
 
-Future<void> _pump(WidgetTester t, Size size, Widget page, {double scale = 1, String lang = 'en'}) async {
+/// Dark screenshot tour (M14-B5): `DARK_TOUR=<dir> flutter test test/responsive_test.dart --plain-name dark`
+/// writes one PNG per dark-pass screen, with the app's real fonts, for a person to look through.
+final _tour = Platform.environment['DARK_TOUR'];
+
+Future<void> _loadFonts() async {
+  for (final (family, files) in [
+    ('NotoSans', ['Regular', 'SemiBold', 'Bold']),
+    ('NotoSansDevanagari', ['Regular']),
+  ]) {
+    final loader = FontLoader(family);
+    for (final f in files) {
+      final file = File('assets/fonts/$family-$f.ttf');
+      if (file.existsSync()) loader.addFont(Future.value(ByteData.sublistView(file.readAsBytesSync())));
+    }
+    await loader.load();
+  }
+  // Material icons from the SDK, so icons show in the shots instead of boxes
+  final icons = File('${_flutterRoot()}/bin/cache/artifacts/material_fonts/materialicons-regular.otf');
+  if (icons.existsSync()) {
+    await (FontLoader('MaterialIcons')..addFont(Future.value(ByteData.sublistView(icons.readAsBytesSync())))).load();
+  }
+}
+
+String _flutterRoot() =>
+    Platform.environment['FLUTTER_ROOT'] ?? File(Platform.resolvedExecutable).parent.parent.parent.parent.parent.parent.path;
+
+Future<void> _shoot(WidgetTester t, String name) async {
+  final el = find.byType(MaterialApp).evaluate().first;
+  await t.runAsync(() async {
+    final img = await captureImage(el);
+    final png = await img.toByteData(format: ui.ImageByteFormat.png);
+    final f = File('$_tour/${name.replaceAll(RegExp(r'[^A-Za-z0-9]+'), '_')}.png')..createSync(recursive: true);
+    f.writeAsBytesSync(png!.buffer.asUint8List());
+  });
+}
+
+const _darkSizes = {'phone 360×800', 'desktop 1920×1080'};
+
+Future<void> _pump(WidgetTester t, Size size, Widget page, {double scale = 1, String lang = 'en', bool dark = false}) async {
   t.view.physicalSize = size;
   t.view.devicePixelRatio = 1;
   addTearDown(t.view.reset);
@@ -991,6 +1033,7 @@ Future<void> _pump(WidgetTester t, Size size, Widget page, {double scale = 1, St
         ]),
       ],
       child: MaterialApp(
+        theme: dark ? AppTheme.dark() : null, // light passes keep the default theme they were tuned on
         locale: Locale(lang),
         localizationsDelegates: const [
           AppLocalizations.delegate,
@@ -1017,6 +1060,7 @@ void main() {
   setUpAll(() async {
     dotenv.loadFromString(envString: 'APP_NAME=ZenoAgri\nAPI_BASE_URL=http://localhost:8080');
     await LocalCache.initAt(Directory.systemTemp.createTempSync('resp').path);
+    if (_tour != null) await _loadFonts();
   });
   final pages = <String, Widget Function()>{
     'Today': () => const TodayPage(),
@@ -1202,9 +1246,15 @@ void main() {
   };
   for (final s in _sizes.entries) {
     for (final p in pages.entries) {
-      for (final (scale, lang) in [(1.0, 'en'), (1.5, 'en'), (1.3, 'hi')]) {
-        testWidgets('${p.key} · ${s.key} · text ×$scale · $lang', (t) async {
-          await _pump(t, s.value, p.value(), scale: scale, lang: lang);
+      // M14-B5: a dark-theme pass on a phone and a desktop (colours only, so two sizes cover the layouts)
+      for (final (scale, lang, dark) in [
+        (1.0, 'en', false),
+        (1.5, 'en', false),
+        (1.3, 'hi', false),
+        if (_darkSizes.contains(s.key)) (1.0, 'en', true),
+      ]) {
+        testWidgets('${p.key} · ${s.key} · text ×$scale · $lang${dark ? ' · dark' : ''}', (t) async {
+          await _pump(t, s.value, p.value(), scale: scale, lang: lang, dark: dark);
           if (p.key.startsWith('Books')) await _books(t, p.key.substring(7));
           if (p.key.startsWith('Loans')) await _loans(t, p.key.substring(7));
           if (p.key.startsWith('Procure')) await _procure(t, p.key.substring(9));
@@ -1615,7 +1665,9 @@ void main() {
             await t.ensureVisible(find.byKey(Key(k)));
 
             await t.pumpAndSettle();
-            expect(find.byKey(Key(k)).hitTestable(), findsOneWidget, reason: k);
+            // a stat is a 120-px column: with real fonts (dark tour) its centre lies beside the number
+            final at = k.startsWith('nursery-stat-') ? Alignment.topLeft : Alignment.center;
+            expect(find.byKey(Key(k)).hitTestable(at: at), findsOneWidget, reason: k);
           }
           // a field of the open record form (its ListView builds fields lazily)
           Future<void> reachInForm(String k) async {
@@ -2032,6 +2084,7 @@ void main() {
             expect(find.byKey(const Key('search-field-North orchard terrace block 12')).hitTestable(), findsOneWidget);
           }
           expect(t.takeException(), isNull);
+          if (dark && _tour != null) await _shoot(t, '${p.key} · ${s.key}');
         });
       }
     }

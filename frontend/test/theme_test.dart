@@ -2,6 +2,7 @@ import 'dart:math' as math;
 
 import 'package:app/app/theme/app_theme.dart';
 import 'package:app/app/theme/brand_colors.g.dart';
+import 'package:app/features/farm/presentation/grid_painter.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -39,6 +40,41 @@ void main() {
     final st = t.extension<StatusColors>()!;
     for (final c in [st.ok, st.warn, st.danger, st.info]) {
       expect(contrast(c, s.surface), greaterThanOrEqualTo(4.5), reason: 'status colour $c on dark surface');
+    }
+  });
+
+  // M14-B5: plot-grid markers and their labels/marks, both themes.
+  for (final (name, theme) in [('light', AppTheme.light()), ('dark', AppTheme.dark())]) {
+    test('plot grid colours meet contrast targets ($name)', () {
+      final s = theme.colorScheme;
+      final p = GridPalette(s);
+      for (final by in ColourBy.values) {
+        final c = p.colours(by);
+        for (final m in c.skip(3)) {
+          expect(contrast(GridPalette.inkOn(m), m), greaterThanOrEqualTo(4.5), reason: '$by label on $m');
+          expect(contrast(m, s.surface), greaterThanOrEqualTo(name == 'dark' ? 3 : 1.5), reason: '$by marker $m on surface');
+        }
+        for (final m in c.take(3)) {
+          expect(contrast(GridPalette.inkOn(m), m), greaterThanOrEqualTo(4.5), reason: '$by label on $m');
+        }
+      }
+    });
+  }
+
+  test('dark theme: painters and status colours on every dark surface', () {
+    final t = AppTheme.dark();
+    final s = t.colorScheme;
+    final st = t.extension<StatusColors>()!;
+    for (final bg in [s.surface, s.surfaceContainerLow, s.surfaceContainerHighest]) {
+      for (final c in [st.ok, st.warn, st.danger, st.info]) {
+        expect(contrast(c, bg), greaterThanOrEqualTo(4.5), reason: 'status $c on $bg');
+      }
+      // mini_chart line/axis and the farm-map outline and labels
+      expect(contrast(s.primary, bg), greaterThanOrEqualTo(3), reason: 'chart line');
+      expect(contrast(s.onSurfaceVariant, bg), greaterThanOrEqualTo(4.5), reason: 'chart labels');
+    }
+    for (final c in [s.primaryContainer, s.secondaryContainer, s.tertiaryContainer, s.surfaceContainerHighest]) {
+      expect(contrast(s.onSurface, c), greaterThanOrEqualTo(4.5), reason: 'map area name on $c');
     }
   });
 

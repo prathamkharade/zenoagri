@@ -1117,6 +1117,16 @@ that did not move stay the same (tests); no data, API or permission changes exce
   because the flow outlives the 15-min access token (failed once at "switch livestock off again"); `pumpUntil`
   prints the visible text at once on a timeout (a run killed at the 20-min limit lost its message). Flow green (17 min).
   Next: M14-B5 (dark mode). Open TODOs: none.
+- **M14-B5 done (2026-12-23)**: dark mode. Plot grid: marker colour sets per theme (`GridPalette` light/dark for
+  status, health/yield/recent, variety, flag; dark markers ≥ 3:1 on the dark surface), plant numbers and the
+  dead/sick/blocked marks in black or white by contrast with each marker (`GridPalette.inkOn`, ≥ 4.5:1; was
+  `onPrimary`/`onSurface`). Responsive matrix gained a dark pass (`AppTheme.dark()`, 360×800 + 1920×1080, 352 screens
+  incl. map edit mode, plot, plant, task, lot, sale, worker, books, Record sheet); `DARK_TOUR=<dir>` writes each as a
+  PNG with real fonts and icons — tour reviewed. `test/theme_test.dart`: plot-grid colours both themes, status and
+  painter colours on every dark surface. Found on the way: the farm map's edit hints and auto-layout note sat under
+  the Add button on a phone — they now sit above the map. Checks: theme test, matrix, Flutter 5485 + analyze clean,
+  Android e2e `farm_tasks`. No Go change.
+  Next: M14-B6 (battle test). Open TODOs: none.
 - Before launch (owner): buy the India VPS, follow DEPLOYMENT.md, set
   `DEMO_ENABLED/DEMO_PASSWORD`, make the Play upload key, fill the Play forms from STORE.md.
 - M11 follow-up (2026-12-08): Lighthouse run (results in FRONTEND.md#web-performance): app perf 0 → mobile 58 /

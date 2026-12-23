@@ -22,7 +22,7 @@ Physical phone: `flutter run --dart-define=API_BASE_URL=http://<your-PC-LAN-IP>:
   `showError` (`lib/shared/widgets/`).
 UX defaults baked in: one-field sign-in with code autofill, auto-submit on 6 digits, password optional,
 48dp touch targets (56dp primary actions), 16sp minimum body text, light theme by default (sunlight),
-readable max width, pull-to-refresh, infinite scroll, offline banner, dark mode, system text scaling
+readable max width, pull-to-refresh, infinite scroll, offline banner, dark mode (painters pick light/dark colour sets from `scheme.brightness`; text on a coloured marker is black or white by contrast, `GridPalette.inkOn`), system text scaling
 respected, i18n (en + hi).
 Sign-in is username + password (no self sign-up); the router forces `/change-password` while
 `user.mustChangePassword`; platform admins are asked for a TOTP code when the API answers `totp_required`.

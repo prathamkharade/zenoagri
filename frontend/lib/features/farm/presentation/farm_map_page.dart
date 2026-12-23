@@ -357,6 +357,25 @@ class _FarmMapPageState extends ConsumerState<FarmMapPage> {
             ],
           ),
         ),
+        // hints above the map: below it the Add button covered their ends on a phone
+        if (_edit)
+          Padding(
+            padding: const EdgeInsets.symmetric(horizontal: Tokens.sm),
+            child: Text(
+              _selected == null ? l.mapPickShape : switch (_tool) {
+                _Tool.move => l.toolMoveHint,
+                _Tool.addPoint => l.toolAddPointHint,
+                _Tool.removePoint => l.toolRemovePointHint,
+                _Tool.draw => l.toolDrawHint,
+              },
+              style: Theme.of(context).textTheme.bodySmall,
+            ),
+          ),
+        if (shapes.any((x) => x.auto))
+          Padding(
+            padding: const EdgeInsets.all(Tokens.sm),
+            child: Text(l.autoLayoutNote, style: Theme.of(context).textTheme.bodySmall),
+          ),
         if (shapes.isEmpty)
           Expanded(
             child: Center(
@@ -400,24 +419,6 @@ class _FarmMapPageState extends ConsumerState<FarmMapPage> {
                 );
               },
             ),
-          ),
-        if (_edit)
-          Padding(
-            padding: const EdgeInsets.symmetric(horizontal: Tokens.sm),
-            child: Text(
-              _selected == null ? l.mapPickShape : switch (_tool) {
-                _Tool.move => l.toolMoveHint,
-                _Tool.addPoint => l.toolAddPointHint,
-                _Tool.removePoint => l.toolRemovePointHint,
-                _Tool.draw => l.toolDrawHint,
-              },
-              style: Theme.of(context).textTheme.bodySmall,
-            ),
-          ),
-        if (shapes.any((x) => x.auto))
-          Padding(
-            padding: const EdgeInsets.all(Tokens.sm),
-            child: Text(l.autoLayoutNote, style: Theme.of(context).textTheme.bodySmall),
           ),
       ],
     );

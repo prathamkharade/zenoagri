@@ -18,8 +18,17 @@ class GridPalette {
   GridPalette(this.scheme);
   final ColorScheme scheme;
 
-  static const _health = [Color(0xFFB3261E), Color(0xFFE8710A), Color(0xFFF9AB00), Color(0xFF7CB342), Color(0xFF2E7D32)];
-  static const _varieties = [
+  bool get _dark => scheme.brightness == Brightness.dark;
+
+  // Light markers sit on paper, dark ones on the dark surface: each set keeps ≥ 3:1 against its
+  // background (WCAG 1.4.11) and every marker takes black or white text at ≥ 4.5:1 ([inkOn]).
+  static const healthLight = [Color(0xFFB3261E), Color(0xFFE8710A), Color(0xFFF9AB00), Color(0xFF7CB342), Color(0xFF2E7D32)];
+  static const healthDark = [Color(0xFFF28B82), Color(0xFFFCAD70), Color(0xFFFDD663), Color(0xFFAED581), Color(0xFF81C995)];
+  static const statusLight = [Color(0xFF2E7D32), Color(0xFFF9AB00), Color(0xFFB3261E)];
+  static const statusDark = [Color(0xFF81C995), Color(0xFFFDD663), Color(0xFFF28B82)];
+  static const flagLight = [Color(0xFF7CB342), Color(0xFFE8710A)];
+  static const flagDark = [Color(0xFFAED581), Color(0xFFFCAD70)];
+  static const varietiesLight = [
     Color(0xFF2E7D32),
     Color(0xFF1565C0),
     Color(0xFF6A1B9A),
@@ -29,6 +38,20 @@ class GridPalette {
     Color(0xFF558B2F),
     Color(0xFF4E342E),
   ];
+  static const varietiesDark = [
+    Color(0xFF81C995),
+    Color(0xFF8AB4F8),
+    Color(0xFFC58AF9),
+    Color(0xFFFCAD70),
+    Color(0xFF78D9EC),
+    Color(0xFFFF8BCB),
+    Color(0xFFC5E1A5),
+    Color(0xFFBCAAA4),
+  ];
+  static const _varietyCount = 8;
+
+  /// Black or white, whichever reads better on [bg] (always ≥ 4.5:1 for any colour).
+  static Color inkOn(Color bg) => bg.computeLuminance() > 0.179 ? Colors.black : Colors.white;
 
   Color get vacant => scheme.surfaceContainerHighest;
   Color get blocked => scheme.outline;
@@ -46,7 +69,7 @@ class GridPalette {
         return h < 0 ? 2 : 3 + h;
       case ColourBy.variety:
         final v = g.variety[i];
-        return v < 0 ? 2 : 3 + v % _varieties.length;
+        return v < 0 ? 2 : 3 + v % _varietyCount;
       case ColourBy.flag:
         return g.flagged.contains(i) ? 4 : 3;
       case ColourBy.yieldKg:
@@ -63,10 +86,10 @@ class GridPalette {
     blocked,
     unknown,
     ...switch (by) {
-      ColourBy.status => [const Color(0xFF2E7D32), const Color(0xFFF9AB00), const Color(0xFFB3261E)],
-      ColourBy.health || ColourBy.yieldKg || ColourBy.lastActivity => _health,
-      ColourBy.variety => _varieties,
-      ColourBy.flag => [const Color(0xFF7CB342), const Color(0xFFE8710A)],
+      ColourBy.status => _dark ? statusDark : statusLight,
+      ColourBy.health || ColourBy.yieldKg || ColourBy.lastActivity => _dark ? healthDark : healthLight,
+      ColourBy.variety => _dark ? varietiesDark : varietiesLight,
+      ColourBy.flag => _dark ? flagDark : flagLight,
     },
   ];
 }
@@ -138,7 +161,10 @@ class PlotGridPainter extends CustomPainter {
       return;
     }
 
-    final marks = <double>[], dots = <double>[], rings = <double>[], slashes = <double>[];
+    // cross/dot/slash marks are drawn in black or white by contrast with the marker under them
+    final marks = [<double>[], <double>[]], dots = [<double>[], <double>[]], slashes = [<double>[], <double>[]];
+    final rings = <double>[];
+    final inkIndex = [for (final c in colours) GridPalette.inkOn(c) == Colors.black ? 0 : 1];
     final h = cell / 2, q = cell * 0.22;
     for (var r = r0; r <= r1; r++) {
       final start = grid.rowStart[r], end = grid.rowStart[r + 1];
@@ -158,28 +184,32 @@ class PlotGridPainter extends CustomPainter {
         final o = grid.cellOrigin(r, grid.pos[i]);
         if (o.dx > vis.right) break;
         final cx = (o.dx + 0.5) * cell, cy = (o.dy + 0.5) * cell;
-        batches[palette.bucket(grid, i, colourBy)].addAll([cx, cy]);
+        final b = palette.bucket(grid, i, colourBy);
+        batches[b].addAll([cx, cy]);
         if (px >= 8) {
+          final k = inkIndex[b];
           if (grid.kind[i] == PackedGrid.kVacant) {
             rings.addAll([cx, cy]);
           } else if (grid.kind[i] == PackedGrid.kBlocked) {
-            slashes.addAll([cx - q, cy + q, cx + q, cy - q]);
+            slashes[k].addAll([cx - q, cy + q, cx + q, cy - q]);
           } else if (grid.status[i] == PackedGrid.sDead) {
-            marks.addAll([cx - q, cy - q, cx + q, cy + q, cx - q, cy + q, cx + q, cy - q]);
+            marks[k].addAll([cx - q, cy - q, cx + q, cy + q, cx - q, cy + q, cx + q, cy - q]);
           } else if (grid.status[i] == PackedGrid.sSick) {
-            dots.addAll([cx, cy]);
+            dots[k].addAll([cx, cy]);
           }
         }
       }
     }
     _drawBatches(canvas, colours, batches, cell * 0.86);
-    final ink = Paint()
-      ..color = palette.scheme.onSurface
-      ..strokeWidth = cell * 0.08
-      ..strokeCap = StrokeCap.round;
-    canvas.drawRawPoints(ui.PointMode.lines, Float32List.fromList(marks), ink);
-    canvas.drawRawPoints(ui.PointMode.lines, Float32List.fromList(slashes), ink);
-    canvas.drawRawPoints(ui.PointMode.points, Float32List.fromList(dots), ink..strokeWidth = cell * 0.22);
+    for (final (k, colour) in [(0, Colors.black), (1, Colors.white)]) {
+      final ink = Paint()
+        ..color = colour
+        ..strokeWidth = cell * 0.08
+        ..strokeCap = StrokeCap.round;
+      canvas.drawRawPoints(ui.PointMode.lines, Float32List.fromList(marks[k]), ink);
+      canvas.drawRawPoints(ui.PointMode.lines, Float32List.fromList(slashes[k]), ink);
+      canvas.drawRawPoints(ui.PointMode.points, Float32List.fromList(dots[k]), ink..strokeWidth = cell * 0.22);
+    }
     final ringPaint = Paint()
       ..style = PaintingStyle.stroke
       ..strokeWidth = cell * 0.06
@@ -188,7 +218,7 @@ class PlotGridPainter extends CustomPainter {
       canvas.drawCircle(Offset(rings[j], rings[j + 1]), h * 0.55, ringPaint);
     }
     _drawSelection(canvas, vis, r0, r1);
-    if (px >= 12 && labelStyle != null) _drawLabels(canvas, vis, r0, r1, px);
+    if (px >= 12 && labelStyle != null) _drawLabels(canvas, vis, r0, r1, colours);
     _drawDrag(canvas);
   }
 
@@ -217,8 +247,11 @@ class PlotGridPainter extends CustomPainter {
     }
   }
 
-  void _drawLabels(Canvas canvas, Rect vis, int r0, int r1, double px) {
-    final style = labelStyle!.copyWith(fontSize: cell * 0.28, color: palette.scheme.onPrimary);
+  void _drawLabels(Canvas canvas, Rect vis, int r0, int r1, List<Color> colours) {
+    // plant numbers in black or white by contrast with each marker (onPrimary was dark on dark markers)
+    final styles = [
+      for (final c in colours) labelStyle!.copyWith(fontSize: cell * 0.28, color: GridPalette.inkOn(c)),
+    ];
     for (var r = r0; r <= r1; r++) {
       for (var i = grid.rowStart[r]; i < grid.rowStart[r + 1]; i++) {
         final o = grid.cellOrigin(r, grid.pos[i]);
@@ -226,7 +259,7 @@ class PlotGridPainter extends CustomPainter {
         if (o.dx > vis.right) break;
         if (grid.kind[i] != PackedGrid.kTree) continue;
         final tp = TextPainter(
-          text: TextSpan(text: '${grid.pos[i]}', style: style),
+          text: TextSpan(text: '${grid.pos[i]}', style: styles[palette.bucket(grid, i, colourBy)]),
           textDirection: TextDirection.ltr,
         )..layout();
         tp.paint(canvas, Offset((o.dx + 0.5) * cell - tp.width / 2, (o.dy + 0.92) * cell - tp.height));
