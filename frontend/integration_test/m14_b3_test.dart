@@ -11,10 +11,10 @@ import 'e2e_support.dart';
 
 void main() {
   IntegrationTestWidgetsFlutterBinding.ensureInitialized();
-  testWidgets('M14-B3: Store, Harvest & sales, Buying & transport', (t) => runE2E(t, _flow));
+  testWidgets('M14-B3: Store, Harvest & sales, Buying & transport', (t) => runE2E(t, flow));
 }
 
-Future<void> _flow(WidgetTester t) async {
+Future<void> flow(WidgetTester t) async {
   final run = DateTime.now().millisecondsSinceEpoch % 100000000;
   await startApp();
 

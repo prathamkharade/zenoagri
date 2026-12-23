@@ -96,14 +96,14 @@ tasks:
     dir: frontend
     cmds: [flutter test]
   test:e2e:
-    desc: Device end-to-end (M0–M3+) on the Android emulator with a real API + throwaway DB; ~2.5 min, 10 min hard limit (docs/TESTING.md)
+    desc: Device end-to-end regression (every journey, one build) on the Android emulator with a real API + throwaway DB; E2E_ONLY=<journeys>, E2E_RESUME=1 (docs/TESTING.md)
     cmds: [bash frontend/tool/e2e_android.sh]
   test:e2e:web:
     desc: Browser e2e (slow, 6+ min; CI runs it). Needs infra:up, `task api`, chromedriver --port=4444
     dir: frontend
     cmds:
       - flutter drive --driver=test_driver/integration_test.dart --target=integration_test/app_test.dart -d chrome --web-port 5000
-      - flutter drive --driver=test_driver/integration_test.dart --target=integration_test/e2e_flow_test.dart -d chrome --web-port 5000
+      - flutter drive --driver=test_driver/integration_test.dart --target=integration_test/regression_test.dart --dart-define=E2E_ONLY=flow -d chrome --web-port 5000
   test:load:
     desc: k6 smoke/load test against the local API
     cmds: ['{{.DOCKER}} run --rm -i --network host grafana/k6 run - < infra/k6/smoke.js']

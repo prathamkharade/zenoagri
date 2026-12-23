@@ -67,7 +67,7 @@ unit (`to_base` from `/v1/ref/units`): `orgAreaUnitProvider` (`lib/core/format/a
 labels and for converting typed values (`toM2`). Never hard-code ₹, dd/MM or acres.
 
 ## Browser e2e (integration_test)
-`integration_test/e2e_flow_test.dart` drives the real app in Chrome against a running API (see its header for the
+`integration_test/regression_test.dart` (journeys in `integration_test/journeys/`) drives the real app in Chrome against a running API (see its header for the
 command). Lessons that cost hours: restore `FlutterError.onError`/`PlatformDispatcher.onError` after `bootstrap()`
 (else failures hang instead of reporting); tap a field before `enterText` (web focus); never `pumpAndSettle` (spinners);
 wait out snackbars before tapping bottom buttons; respect the 10/min login rate limit (retry on 429).

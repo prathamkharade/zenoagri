@@ -15,10 +15,10 @@ import 'e2e_support.dart';
 
 void main() {
   IntegrationTestWidgetsFlutterBinding.ensureInitialized();
-  testWidgets('Calculations: batch cost, revenue, profit, weeks and books add up', (t) => runE2E(t, _flow));
+  testWidgets('Calculations: batch cost, revenue, profit, weeks and books add up', (t) => runE2E(t, flow));
 }
 
-Future<void> _flow(WidgetTester t) async {
+Future<void> flow(WidgetTester t) async {
   final run = DateTime.now().millisecondsSinceEpoch % 100000000;
   String day(int ago) => DateTime.now().subtract(Duration(days: ago)).toIso8601String().substring(0, 10);
   await startApp();
@@ -192,9 +192,9 @@ Future<void> _flow(WidgetTester t) async {
   String shown(String k) =>
       (find.descendant(of: card, matching: find.byKey(Key('metric-$k'))).evaluate().single.widget as Text).data!;
   expect(shown('yield_kg'), '100 kg');
-  expect(shown('cost_per_kg'), '6.80');
-  expect(shown('revenue_per_kg'), '21');
-  expect(shown('profit'), '1420');
+  expect(shown('cost_per_kg'), '₹6.80/kg'); // M14-B3: money in the org's currency format
+  expect(shown('revenue_per_kg'), '₹21.00/kg');
+  expect(shown('profit'), '₹1,420');
   while (find.byTooltip('Back').evaluate().isNotEmpty) {
     await t.tap(find.byTooltip('Back').last);
     await settle(t);

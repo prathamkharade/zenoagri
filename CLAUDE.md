@@ -22,7 +22,7 @@ update `docs/APP.md` Progress (done / next / open TODOs) and touched docs → co
 | Why things are the way they are | `docs/ARCHITECTURE.md#decisions` |
 
 ## Commands (Taskfile — works on Windows/WSL/Linux)
-`task infra:up` (Postgres+Mailpit) · `task api` · `task web` · `task test` · `task test:api` (e2e, needs DB) · `task test:e2e` (Android emulator; one batch: `E2E_TEST=m13_b4 bash frontend/tool/e2e_android.sh`, ~1 min) · `task lint` · `task db:pii-report`
+`task infra:up` (Postgres+Mailpit) · `task api` · `task web` · `task test` · `task test:api` (e2e, needs DB) · `task test:e2e` (Android emulator, every journey in one build; one journey: `E2E_ONLY=livestock bash frontend/tool/e2e_android.sh`; after a fix only what failed: `E2E_RESUME=1 …`) · `task lint` · `task db:pii-report`
 Tests: `docs/TESTING.md` says which test to run when and its hard time limit. Re-run only what changed; full suites once per batch. Never run the browser e2e locally by default.
 
 ## Non-negotiable rules

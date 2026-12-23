@@ -12,10 +12,10 @@ import 'e2e_support.dart';
 
 void main() {
   IntegrationTestWidgetsFlutterBinding.ensureInitialized();
-  testWidgets('M14-B2: Today hub and one Record sheet', (t) => runE2E(t, _flow));
+  testWidgets('M14-B2: Today hub and one Record sheet', (t) => runE2E(t, flow));
 }
 
-Future<void> _flow(WidgetTester t) async {
+Future<void> flow(WidgetTester t) async {
   final run = DateTime.now().millisecondsSinceEpoch % 100000000;
   final today = DateTime.now().toIso8601String().substring(0, 10);
   await startApp();

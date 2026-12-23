@@ -5,8 +5,12 @@ import 'dart:ui' show PlatformDispatcher;
 import 'package:app/app/app.dart';
 import 'package:app/bootstrap.dart';
 import 'package:app/core/config/env.dart';
+import 'package:app/core/storage/local_cache.dart';
+import 'package:app/core/storage/secure_store.dart';
+import 'package:app/features/auth/application/auth_controller.dart';
 import 'package:crypto/crypto.dart';
 import 'package:dio/dio.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -158,8 +162,13 @@ class Api {
     }
   }
 
-  /// Platform admin sign-in for API calls (password + a fresh TOTP code).
-  static Future<Api> loginAdmin() async {
+  static Api? _admin;
+
+  /// Platform admin sign-in for API calls (password + a fresh TOTP code). Kept for the whole run: every journey of
+  /// the regression needs it, and a fresh TOTP step costs up to 30 s each time.
+  static Future<Api> loginAdmin() async => _admin ??= await _loginAdminFresh();
+
+  static Future<Api> _loginAdminFresh() async {
     final code = await freshTotp();
     final r = await _patient(
       () => _dio.post<Map<String, dynamic>>(
@@ -168,7 +177,7 @@ class Api {
       ),
     );
     expect(r.statusCode, 200, reason: 'admin login: ${r.data}');
-    return Api._(r.data!['access_token'] as String, loginAdmin);
+    return Api._(r.data!['access_token'] as String, _loginAdminFresh);
   }
 
   /// A sensor posting with its device token (no user session).
@@ -317,8 +326,29 @@ Future<(String, String)> enrolViaUi(WidgetTester t, String code) async {
 }
 
 
+var _started = false;
+
 /// Starts the real app; error handling goes back to the test framework (otherwise a failing expectation hangs).
+/// Called again in the same run (the regression runs journey after journey in one build), it first throws the old
+/// app away: the widget tree, the saved session and the cached data, so the next journey starts at sign-in.
 Future<void> startApp() async {
+  if (_started) {
+    // Sign out through the app (on web the session is an HttpOnly cookie only the server can end).
+    final app = find.byType(App).evaluate();
+    if (app.isNotEmpty) {
+      try {
+        await ProviderScope.containerOf(app.first)
+            .read(authControllerProvider.notifier)
+            .signOut()
+            .timeout(const Duration(seconds: 10));
+      } catch (_) {/* a broken journey may have left no session: the resets below still hold */}
+    }
+    runApp(const SizedBox.shrink());
+    await Future<void>.delayed(const Duration(milliseconds: 100)); // the root attaches: the old tree is unmounted
+    await SecureStore().writeRefresh(null);
+    await LocalCache.clearUserData();
+  }
+  _started = true;
   final onError = FlutterError.onError;
   final onPlatformError = PlatformDispatcher.instance.onError;
   await bootstrap(() => const App());
@@ -401,4 +431,156 @@ Future<void> openStore(WidgetTester t, {Object? ready}) async {
     await t.fling(list.first, const Offset(0, 400), 1000);
     await settle(t);
   }
+}
+
+
+// ---- Journeys: shared setup and navigation (regression_test.dart runs the j_*.dart journeys in one build)
+
+/// A run-unique number for names and codes.
+int runId() => DateTime.now().millisecondsSinceEpoch % 100000000;
+
+/// A fresh org made by the admin through the API, its owner's own password set; [api] is the owner's client.
+class E2EOrg {
+  E2EOrg._(this.code, this.owner, this.api);
+  final String code, owner;
+  final Api api;
+
+  /// POST that must answer 201.
+  Future<Map<String, dynamic>> post(String path, Map<String, dynamic> body) async {
+    final (st, r) = await api.call('POST', path, body);
+    expect(st, 201, reason: '$path $r');
+    return r;
+  }
+
+  Future<Map<String, dynamic>> get(String path) async => (await api.call('GET', path)).$2;
+
+  /// A member with [role] (role name or id), own password set. Returns (username, member id, member body).
+  Future<(String, String)> member(String name, String login, String role) async {
+    var roleId = role;
+    if (!RegExp(r'^[0-9a-f-]{36}$').hasMatch(role)) {
+      final roles = await get('/v1/org/roles');
+      roleId = (roles['items'] as List).cast<Map<String, dynamic>>().firstWhere((r) => r['name'] == role)['id'] as String;
+    }
+    final m = await post('/v1/org/members', {'name': name, 'login': login, 'role_id': roleId, 'age_confirmed': true});
+    final temp = await Api.login('$code.$login', m['temporary_password'] as String);
+    final (st, _) = await temp.call('POST', '/v1/auth/password/change',
+        {'current_password': m['temporary_password'], 'new_password': e2eNewPassword});
+    expect(st, 204);
+    return ('$code.$login', (m['member'] as Map)['id'] as String);
+  }
+
+  /// Farm `Home <run>` › block North › field `Field <run>` › plot P1 (what most journeys stand on).
+  Future<({Map<String, dynamic> farm, Map<String, dynamic> block, Map<String, dynamic> field, Map<String, dynamic> plot})>
+      structure(int run) async {
+    final farm = await post('/v1/farms', {'name': 'Home $run'});
+    final block = await post('/v1/blocks', {'farm_id': farm['id'], 'name': 'North'});
+    final field = await post('/v1/fields', {'block_id': block['id'], 'name': 'Field $run'});
+    final plot = await post('/v1/plots', {'field_id': field['id'], 'name': 'P1'});
+    return (farm: farm, block: block, field: field, plot: plot);
+  }
+
+  /// The id of an activity type by its code (spray, harvest, weeding, ...).
+  Future<String Function(String)> activityTypes() async {
+    final types = await get('/v1/ref/lookups/activity_type');
+    return (code) =>
+        ((types['items'] as List).cast<Map<String, dynamic>>().firstWhere((x) => x['code'] == code))['id'] as String;
+  }
+
+  /// Moves the org to the admin plan [plan] (e.g. `large`: sensors, pump control).
+  Future<void> setPlan(String plan) async {
+    final admin = await Api.loginAdmin();
+    final (_, orgs) = await admin.call('GET', '/v1/admin/orgs?q=$code');
+    final o = (orgs['items'] as List).cast<Map<String, dynamic>>().singleWhere((o) => o['code'] == code);
+    final (_, plans) = await admin.call('GET', '/v1/admin/plans');
+    final p = (plans['items'] as List).cast<Map<String, dynamic>>().singleWhere((p) => p['code'] == plan);
+    final (st, out) = await admin.call('PATCH', '/v1/admin/orgs/${o['id']}', {'plan_id': p['id'], 'version': o['version']});
+    expect(st, 200, reason: '$out');
+  }
+
+  /// Switches modules on (e.g. ['livestock']).
+  Future<void> modulesOn(List<String> modules) async {
+    final org = await get('/v1/org');
+    final (st, out) = await api.call('PATCH', '/v1/org/settings', {'modules_on': modules, 'version': org['version']});
+    expect(st, 200, reason: '$out');
+  }
+}
+
+Future<E2EOrg> newOrg(String prefix) async {
+  final run = runId();
+  final admin = await Api.loginAdmin();
+  final (_, regions) = await admin.call('GET', '/v1/ref/regions?country=IN');
+  final mh = (regions['items'] as List).cast<Map<String, dynamic>>().firstWhere((r) => r['name'] == 'Maharashtra');
+  final code = '$prefix$run';
+  final (st, org) = await admin.call('POST', '/v1/admin/orgs', {
+    'code': code,
+    'name': 'E2E $prefix $run',
+    'country_code': 'IN',
+    'region_id': mh['id'],
+    'owner': {'name': 'Owner', 'login': 'owner'},
+    'age_confirmed': true,
+  });
+  expect(st, 201, reason: '$org');
+  final owner = (org['owner'] as Map).cast<String, dynamic>();
+  final temp = await Api.login(owner['username'] as String, owner['temporary_password'] as String);
+  final (stP, _) = await temp.call('POST', '/v1/auth/password/change',
+      {'current_password': owner['temporary_password'], 'new_password': e2eNewPassword});
+  expect(stP, 204);
+  final a = await Api.login(owner['username'] as String, e2eNewPassword);
+  return E2EOrg._(code, owner['username'] as String, a);
+}
+
+/// Starts the app and signs [username] in through the UI; waits for the bottom bar.
+Future<void> startAs(WidgetTester t, String username) async {
+  await startApp();
+  await signIn(t, username, e2eNewPassword);
+  await pumpUntil(t, find.text('More'));
+  await settle(t);
+}
+
+/// Opens a More entry and waits for [ready] (a Key or a Finder) on the page it opens.
+Future<void> openMore(WidgetTester t, String key, Object ready) async {
+  await goMore(t, key);
+  await pumpUntil(t, ready is Finder ? ready : find.byKey(ready as Key));
+  await settle(t);
+  await noSnackBar(t);
+}
+
+/// A bottom-bar tab (Farm and Work are More entries since M14), with its page stack popped.
+Future<void> goTab(WidgetTester t, String tab) async {
+  if (tab == 'Farm' || tab == 'Work') return goMore(t, tab == 'Farm' ? 'more-farm' : 'more-work');
+  await popAll(t);
+  await noSnackBar(t); // a snackbar sits over the bottom bar
+  FocusManager.instance.primaryFocus?.unfocus(); // and so does the keyboard left by the last form
+  await t.pump(const Duration(seconds: 1));
+  await settle(t);
+  await t.tap(find.text(tab).last);
+  await settle(t);
+  await popAll(t); // each tab keeps its own page stack
+}
+
+/// Lazy lists: scroll the page's vertical list until [f] is built and on screen.
+Future<void> scrollTo(WidgetTester t, Finder f) async {
+  final vertical = find.byWidgetPredicate((w) => w is Scrollable && w.axisDirection == AxisDirection.down);
+  if (f.evaluate().isEmpty) await t.scrollUntilVisible(f, 200, scrollable: vertical.last);
+  await t.ensureVisible(f);
+  await settle(t);
+}
+
+Future<void> tapKey(WidgetTester t, Key k) async {
+  await pumpUntil(t, find.byKey(k));
+  await t.ensureVisible(find.byKey(k));
+  await settle(t);
+  await t.tap(find.byKey(k));
+  await settle(t);
+}
+
+/// Polls GET [path] until [ok]; a write made in the UI reaches the server through the Outbox a moment later.
+Future<Map<String, dynamic>> pollApi(
+    WidgetTester t, Api a, String path, bool Function(Map<String, dynamic>) ok, String what) async {
+  for (var i = 0; i < 50; i++) {
+    await t.pump(const Duration(milliseconds: 200));
+    final (_, out) = await a.call('GET', path);
+    if (ok(out)) return out;
+  }
+  throw TestFailure('$what never reached the API ($path)');
 }

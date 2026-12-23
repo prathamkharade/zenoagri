@@ -51,7 +51,7 @@ jobs:
       - run: flutter build web --release --wasm --no-web-resources-cdn --dart-define=ENV=prod
       - run: bash tool/size_budget.sh   # M11 size budget (docs/FRONTEND.md#web-performance)
 
-  # Browser end-to-end (M0–M10c, same flow as the Android e2e): real app in Chrome against the real API and Postgres.
+  # Browser end-to-end (the `flow` journeys of regression_test.dart, as on Android): real app in Chrome against the real API and Postgres.
   # Hard limit per docs/TESTING.md: a hung Chrome run is stopped instead of eating the 6 h default.
   e2e-web:
     runs-on: ubuntu-latest
@@ -93,7 +93,7 @@ jobs:
         run: |
           flutter pub get
           "$CHROMEWEBDRIVER/chromedriver" --port=4444 &
-          flutter drive --driver=test_driver/integration_test.dart --target=integration_test/e2e_flow_test.dart \
+          flutter drive --driver=test_driver/integration_test.dart --target=integration_test/regression_test.dart --dart-define=E2E_ONLY=flow \
             -d chrome --web-port 5000 --web-browser-flag=--headless=new \
             --dart-define=ENV=dev --dart-define=E2E_ADMIN_USER=e2eadmin \
             --dart-define=E2E_ADMIN_PASSWORD="$E2E_ADMIN_PASSWORD" --dart-define=E2E_TOTP_SECRET="$E2E_TOTP_SECRET"

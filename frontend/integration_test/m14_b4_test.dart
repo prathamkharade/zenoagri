@@ -16,7 +16,7 @@ import 'e2e_support.dart';
 
 void main() {
   IntegrationTestWidgetsFlutterBinding.ensureInitialized();
-  testWidgets('M14-B4: Money entries, offline attendance, one-farm map', (t) => runE2E(t, _flow));
+  testWidgets('M14-B4: Money entries, offline attendance, one-farm map', (t) => runE2E(t, flow));
 }
 
 /// Every request fails as a connection error while installed: the app is offline.
@@ -24,7 +24,7 @@ final _offline = InterceptorsWrapper(
   onRequest: (o, h) => h.reject(DioException(requestOptions: o, type: DioExceptionType.connectionError)),
 );
 
-Future<void> _flow(WidgetTester t) async {
+Future<void> flow(WidgetTester t) async {
   final run = DateTime.now().millisecondsSinceEpoch % 100000000;
   await startApp();
 

@@ -5,14 +5,14 @@
 | Go unit | `testing` + testify | `backend/**/_test.go` (secure, listquery, notify…) | `task test:api:unit` |
 | API end-to-end | Fiber `app.Test` + real Postgres | `backend/internal/server/*_test.go` (one flow per milestone) | `task test:api` (needs `task infra:up`) |
 | Flutter unit/widget | flutter_test + mocktail | `frontend/test/` | `task test:web` |
-| Device end-to-end | integration_test on the Android emulator + real API | `frontend/integration_test/e2e_flow_test.dart` | `task test:e2e` = `bash frontend/tool/e2e_android.sh` |
-| Browser end-to-end | same test in Chrome | same file | CI only (job `e2e-web`); locally only if a web-only bug needs it |
+| Device end-to-end | integration_test on the Android emulator + real API | `frontend/integration_test/regression_test.dart` (journeys in `journeys/`, milestone files `m*_test.dart`) | `task test:e2e` = `bash frontend/tool/e2e_android.sh` |
+| Browser end-to-end | the `flow` journeys in Chrome | same file, `E2E_ONLY=flow` | CI only (job `e2e-web`); locally only if a web-only bug needs it |
 | Load | k6 (Docker, no install) | `infra/k6/smoke.js` | `task test:load` |
 | Static / vulns | go vet, govulncheck, flutter analyze, gitleaks | CI | `task lint` |
 | Security headers | securityheaders.com, SSL Labs | prod URL | manual, per release |
 | Accessibility | TalkBack/VoiceOver, keyboard on web, `meetsGuideline` in widget tests | – | per feature |
 
-Rules: every bug fix gets a failing test first; every new endpoint gets a line in the e2e flow — enforced: when the whole `internal/server` package runs
+Rules: every bug fix gets a failing test first; every new endpoint gets a line in an e2e journey — enforced: when the whole `internal/server` package runs
 against a database, `coverage_test.go` fails if any API route was never called (list deliberate gaps in its
 `notCovered` map with a reason; full report with `ROUTE_COVERAGE_OUT=<file>`); CI must be green
 to deploy. Mock HTTP in Flutter tests by overriding `dioProvider` in `ProviderScope(overrides: [...])`.
@@ -32,7 +32,8 @@ to deploy. Mock HTTP in Flutter tests by overriding `dioProvider` in `ProviderSc
 
 ## Which test to run, and how long it may take
 Every run has a hard time limit. If a run is not finished inside its limit, stop it and look at the last
-`E2E STEP:` line in the log; never let a test run on.
+`E2E STEP:` line in the log; never let a test run on. A regression run is not stopped by one failing journey
+(`E2E JOURNEY FAIL`): let it finish, it lists every broken journey.
 
 | Test | When | Command | Normal time | Hard limit |
 |---|---|---|---|---|
@@ -41,22 +42,52 @@ Every run has a hard time limit. If a run is not finished inside its limit, stop
 | Flutter unit/widget | every Flutter change | `flutter test test/<file>` · all: `flutter test` | < 1 min | 3 min |
 | API end-to-end (all milestones) | backend changes, end of milestone | `TEST_DATABASE_URL=… go test -count=1 -p 1 ./...` (DB: Postgres 18; M10 sensors: `-run TestSensorsFlow ./internal/server/`, ~6 s; M10b automation: `-run TestAutomationFlow`, ~5 s; M10c-B8 Ask your farm / vendor clouds / timed stops: `-run TestIntegrationsAIB8`, ~4 s, fake Claude + vendor servers; live OWM: `OPENWEATHER_API_KEY=… go test -run OWMLive ./internal/weather`) | ~65 s | 5 min |
 | Device end-to-end, one milestone | end of each batch (M13-B4 on) | `E2E_TEST=m13_b5 bash frontend/tool/e2e_android.sh` (`integration_test/m13_b<n>_test.dart`: own farm by API, owner signs in, only that batch's steps; m13_b4 trips, m13_b5 nursery + weather damage, m13_b6 bills + solar + market prices, m13_b7 visitor register, m13_b8 books reports + account ledger + journal reversal + manual market price, m14_b2 Today cards + one of each Record entry found in its list; `E2E_TEST=calc`: one batch with known numbers end to end, FIFO through a transfer, unpriced energy at the org rate, planned work excluded, sale discount + return, Insights card cost/kg · revenue/kg · profit, weeks = batch cost, books balanced — run after changing any cost/revenue/stock/ledger formula) | ~1 min + build | 20 min |
-| Device end-to-end, long regression (M0–M13-B3) | before a release / when shared flows change — not per fix | `bash frontend/tool/e2e_android.sh` (`E2E_TEST=all` also runs every milestone file) | ~15–20 min | 20 min (built into the script, `E2E_TIMEOUT`) |
+| Device end-to-end, one journey | a fix in one area, a failed journey | `E2E_ONLY=livestock bash frontend/tool/e2e_android.sh` (names below; several: `E2E_ONLY=insights,roles`) | 1–5 min + build | 20 min |
+| Device end-to-end, regression (every journey) | before a release / when shared flows change — not per fix | `bash frontend/tool/e2e_android.sh`; after fixing what failed, `E2E_RESUME=1 bash frontend/tool/e2e_android.sh` runs only the journeys not yet passed | see the journey table | 60 min (`E2E_TIMEOUT`) |
 | Frame timing on a device (profile mode) | grid/map rendering changed, before a release | `flutter drive --profile -d emulator-5554 --driver=test_driver/perf_driver.dart --target=integration_test/perf_grid_test.dart` (emulator must be running) | ~3 min | 8 min |
 | Browser end-to-end | CI | (CI) | 6+ min, slow | don't run locally by default |
 
 ### Device end-to-end on the Android emulator (the main UI check)
 
 **Run only what changed.** After a fix, re-run the one failing test (`go test -run TestX ./internal/server/`,
-`flutter test test/responsive_test.dart --plain-name "Trips"`, `E2E_TEST=m13_b4 …`); full suites once at the end of a
-batch, the long device regression only before a release. New batches add their own `integration_test/m<n>_b<k>_test.dart`
-(copy `m13_b4_test.dart`: setup by API, shared helpers in `integration_test/e2e_support.dart`) instead of growing
-`e2e_flow_test.dart`.
+`flutter test test/responsive_test.dart --plain-name "Trips"`, `E2E_ONLY=<journey> …`); full suites once at the end of a
+batch, the whole device regression only before a release.
+
+**Journeys.** `integration_test/regression_test.dart` runs every journey in one build (one APK, one install). Each
+journey makes its own org through the API (`newOrg` in `e2e_support.dart`), signs its user in through the UI and
+never relies on another journey, so any one can run alone and a failure stays inside it. A failing journey prints
+`E2E JOURNEY FAIL <name> after step "..."` and the run goes on with the next one from a fresh app (signed out, cache
+cleared). Names that passed collect in `frontend/build/e2e/passed.txt`; `E2E_RESUME=1` skips them, so after a fix
+only the open journeys run again (then once more without it before a release, to see nothing else broke).
+
+| Journey (`E2E_ONLY=`) | File | Covers |
+|---|---|---|
+| `admin` | `journeys/j01_admin.dart` | admin TOTP sign-in, enrol two farms (UI), forced password change, roles/members + cross-org 404, catalogue approval, lookup add/rename |
+| `farm_tasks` | `j02_farm_tasks.dart` | add farm (UI), + Record a task, Today overdue, tick done, Work list |
+| `stock_spray` | `j03_stock_spray.dart` | Store item, purchase approval + receive, FIFO spray input, PHI blocks harvest (API + UI), PPE prompt |
+| `money_workers` | `j04_money_workers.dart` | worker, advance / paid back ledger, attendance |
+| `harvest_sales` | `j05_harvest_sales.dart` | harvest lot, scan code → trace, QR label, sale, sale-line trace |
+| `machines_weather` | `j06_machines_weather.dart` | tractor, hours reading opens service, breakdown, rain, asset page, meter chart |
+| `insights` | `j07_insights.dart` | cost/kg, missing-area reason, low-stock alert ack, global search |
+| `cover_records` | `j08_cover_records.dart` | cover plan + away moves the task, incident, risk |
+| `sensors_pump` | `j09_sensors_pump.dart` | soil sensor token + dry alert, pump interlocks (block, confirm, auto stop, audit), device pages |
+| `settings_pages` | `j10_settings_pages.dart` | role rename, digest off, threshold, budget, Work board + task rename, crop batch page |
+| `livestock` | `j11_livestock.dart` | the whole M12 livestock walk, module on/off |
+| `books_loans` | `j12_books_loans.dart` | Ask not set up, trial balance, journal, year close/reopen, loan + prepayment, insurance |
+| `procurement` | `j13_procurement.dart` | RFQ to three suppliers, award lowest landed cost → PO, partial/late receipts score |
+| `roles` | `j14_roles.dart` | field worker / viewer / accountant on the phone |
+| `m13_b4` … `m14_b4`, `calc` | `m*_test.dart`, `calc_test.dart` | the batch files (row above); each also runs alone with `E2E_TEST=<name>` |
+
+Groups: `E2E_ONLY=flow` (the 14 journeys above, what CI runs in Chrome), `E2E_ONLY=milestones` (batch files + calc).
+A new batch adds `integration_test/m<n>_b<k>_test.dart` (copy `m13_b4_test.dart`: setup by API, public `flow`) and
+one line in the `journeys` map of `regression_test.dart`; a new area gets a journey file, never a longer old one.
+
 `frontend/tool/e2e_android.sh` does everything and cleans up after itself (also on failure): a throwaway
 Postgres 18 (Docker; on Windows inside WSL, port 55433), the Go API on :8080 with a fresh super admin + TOTP,
-boots the emulator headless, runs `integration_test/e2e_flow_test.dart`, prints each `E2E STEP`, and stops
-everything. Logs: `frontend/build/e2e/` (`e2e_android.log`, `api.log`, `emulator.log`). Extra flutter args pass
-through, e.g. `--dart-define=E2E_STOP_AFTER="farm UI: add farm"`.
+boots the emulator headless, runs the regression (or `E2E_TEST=<file>`), prints each `E2E STEP` and
+`E2E JOURNEY PASS/FAIL` line with its seconds, and stops everything. Logs: `frontend/build/e2e/` (`e2e_android.log`,
+`api.log`, `emulator.log`, `passed.txt`). Extra flutter args pass through, e.g.
+`--dart-define=E2E_STOP_AFTER="farm UI: add farm"`.
 
 Emulator: **Android 11 (API 30), AOSP ATD image** (Google's image for automated tests: fast boot, low RAM),
 Pixel 3a screen, 2 GB RAM, i.e. an older budget phone like many farmers use. One-time setup (Windows, Git Bash;
