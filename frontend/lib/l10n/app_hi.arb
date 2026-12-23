@@ -225,6 +225,7 @@
   "att_off": "अवकाश",
   "saveAttendance": "हाज़िरी सेव करें",
   "attendanceSaved": "हाज़िरी सेव हुई",
+  "takeAttendance": "हाज़िरी लें",
   "savedOffline": "इस फ़ोन पर सेव हुआ; ऑनलाइन होने पर भेजा जाएगा",
   "notesNoPersonal": "नोट (स्वास्थ्य, पहचान या बैंक विवरण नहीं)",
   "paymentMethod": "कैसे दिया",

@@ -277,6 +277,7 @@
   "att_off": "Off",
   "saveAttendance": "Save attendance",
   "attendanceSaved": "Attendance saved",
+  "takeAttendance": "Take attendance",
   "savedOffline": "Saved on this phone; it will sync when online",
   "notesNoPersonal": "Notes (no health, ID or bank details)",
   "paymentMethod": "Paid how",

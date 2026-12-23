@@ -43,8 +43,11 @@ Future<void> pumpUntil(WidgetTester t, Finder f, {Duration timeout = const Durat
       })
       .join('; ');
   final focus = FocusManager.instance.primaryFocus?.toString() ?? 'none';
+  final texts = find.byType(Text).evaluate().map((e) => (e.widget as Text).data).whereType<String>().take(40).join(' | ');
+  // Printed at once too: a run the script kills at its time limit never shows the failure message.
+  debugPrint('E2E SCREEN (waiting for $f): $texts');
   throw TestFailure(
-    'Timed out waiting for $f\n  inputs: [$inputs]\n  menu items: [$menu]\n  pickers: [$pickers]\n  focus: $focus',
+    'Timed out waiting for $f\n  texts: $texts\n  inputs: [$inputs]\n  menu items: [$menu]\n  pickers: [$pickers]\n  focus: $focus',
   );
 }
 
@@ -138,8 +141,11 @@ Future<String> freshTotp() async {
 
 // ---- API helper for steps without a screen yet
 class Api {
-  Api._(this.token);
-  final String token;
+  Api._(this.token, [this._relogin]);
+  String token;
+
+  /// Signs in again: the access token lives 15 min (ACCESS_TOKEN_TTL) and the flow runs longer (M14-B4).
+  final Future<Api> Function()? _relogin;
   static final _dio = Dio(BaseOptions(baseUrl: Env.apiBaseUrl, validateStatus: (_) => true));
 
   /// The API allows 10 sign-in requests per minute per IP (a security control the test respects):
@@ -162,7 +168,7 @@ class Api {
       ),
     );
     expect(r.statusCode, 200, reason: 'admin login: ${r.data}');
-    return Api._(r.data!['access_token'] as String);
+    return Api._(r.data!['access_token'] as String, loginAdmin);
   }
 
   /// A sensor posting with its device token (no user session).
@@ -195,17 +201,22 @@ class Api {
       () => _dio.post<Map<String, dynamic>>('/v1/auth/login', data: {'username': username, 'password': password}),
     );
     expect(r.statusCode, 200, reason: 'login $username: ${r.data}');
-    return Api._(r.data!['access_token'] as String);
+    return Api._(r.data!['access_token'] as String, () => login(username, password));
   }
 
   Future<(int, Map<String, dynamic>)> call(String method, String path, [Object? body]) async {
-    final r = await _patient(
+    Future<Response<Map<String, dynamic>>> send() => _patient(
       () => _dio.request<Map<String, dynamic>>(
         path,
         data: body,
         options: Options(method: method, headers: {'Authorization': 'Bearer $token'}),
       ),
     );
+    var r = await send();
+    if (r.statusCode == 401 && _relogin != null && !path.startsWith('/v1/auth/')) {
+      token = (await _relogin()).token; // expired access token: sign in again, retry once
+      r = await send();
+    }
     return (r.statusCode!, r.data ?? const <String, dynamic>{});
   }
 }
@@ -353,6 +364,22 @@ Future<void> goMore(WidgetTester t, String key) async {
   await popAll(t);
   await revealMore(t, key);
   await t.tap(find.byKey(Key(key)));
+  await settle(t);
+}
+
+/// M14-B4: open More › Farm › Crop batches (`batches`) or Nursery (`nursery`). A one-farm account lands on the map,
+/// whose menu has the same entries; with more farms the list shows them as chips.
+Future<void> openFarmEntry(WidgetTester t, String entry) async {
+  await goMore(t, 'more-farm');
+  await pumpUntil(t, find.byWidgetPredicate((w) => w.key == Key('farm-$entry') || w.key == const Key('map-menu')));
+  await settle(t);
+  if (find.byKey(Key('farm-$entry')).evaluate().isNotEmpty) {
+    await t.tap(find.byKey(Key('farm-$entry')));
+  } else {
+    await t.tap(find.byKey(const Key('map-menu')));
+    await settle(t);
+    await t.tap(find.byKey(Key('map-$entry')));
+  }
   await settle(t);
 }
 

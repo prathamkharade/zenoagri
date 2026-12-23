@@ -143,9 +143,7 @@ Future<void> _flow(WidgetTester t) async {
   // ===== M13-B5 nursery: 500 sown → 430 germinated → 30 culled → 400 transplanted into the crop batch, all typed
   // on the phone; the batch page shows 86 % germination, 93.02 % survival and the cost per seedling (₹100 / 400).
   step('nursery UI: germinated, culled, transplanted into the crop batch');
-  await goMore(t, 'more-work');
-  await settle(t);
-  await tabNamed('Nursery');
+  await openFarmEntry(t, 'nursery');
   await tapKey(Key('nursery-${nb['code']}'));
   await pumpUntil(t, find.byKey(const Key('nursery-detail')));
   await record('germinated', qty: 430);
@@ -202,14 +200,7 @@ Future<void> _flow(WidgetTester t) async {
   final (_, dmg) = await a.call('GET', '/v1/incident-impacts?incident_id=${inc['id']}');
   expect((dmg['items'] as List).length, 2);
 
-  await goMore(t, 'more-work');
-  await settle(t);
-  // the Work branch kept its stack: back from the nursery page to the tabs
-  while (find.byKey(const Key('nursery-detail')).evaluate().isNotEmpty) {
-    await t.pageBack();
-    await settle(t);
-  }
-  await tabNamed('Crop batches');
+  await openFarmEntry(t, 'batches');
   await tapKey(Key('batch-${cb['id']}'));
   await pumpUntil(t, find.byKey(const Key('batch-from-nursery')));
   for (var i = 0; i < 10 && find.byKey(Key('damage-field-${north['id']}')).evaluate().isEmpty; i++) {

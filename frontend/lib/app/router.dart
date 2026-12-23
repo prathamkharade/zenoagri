@@ -185,6 +185,10 @@ final routerProvider = Provider<GoRouter>((ref) {
                     builder: (_, _) => DeferredPage(money.loadLibrary, () => money.AttendancePage()),
                   ),
                   GoRoute(
+                    path: 'budgets',
+                    builder: (_, _) => DeferredPage(money.loadLibrary, () => money.BudgetsPage()),
+                  ),
+                  GoRoute(
                     path: 'books',
                     builder: (_, _) => DeferredPage(books.loadLibrary, () => books.BooksPage()),
                     routes: [
@@ -232,8 +236,17 @@ final routerProvider = Provider<GoRouter>((ref) {
                 routes: [
                   GoRoute(
                     path: 'farm',
-                    builder: (_, _) => DeferredPage(farms.loadLibrary, () => farms.FarmsPage()),
+                    builder: (_, s) =>
+                        DeferredPage(farms.loadLibrary, () => farms.FarmsPage(all: s.uri.queryParameters['all'] == '1')),
                     routes: [
+                      GoRoute(
+                        path: 'batches',
+                        builder: (_, _) => DeferredPage(work.loadLibrary, () => work.CropBatchesPage()),
+                      ),
+                      GoRoute(
+                        path: 'nursery',
+                        builder: (_, _) => DeferredPage(work.loadLibrary, () => work.NurseryListPage()),
+                      ),
                       GoRoute(
                         path: 'plot/:plotId',
                         builder: (_, s) => DeferredPage(

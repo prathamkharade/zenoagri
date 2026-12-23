@@ -24,8 +24,8 @@ final _expenseCategoriesProvider = FutureProvider.autoDispose.family<List<MoneyL
 String _ymd(DateTime d) =>
     '${d.year.toString().padLeft(4, '0')}-${d.month.toString().padLeft(2, '0')}-${d.day.toString().padLeft(2, '0')}';
 
-/// Money tab: workers with their balance (tap → ledger with Give / Received / Pay wages),
-/// the day's attendance roster, and expenses. Tabs the role cannot view are left out.
+/// Money tab: Workers (balance, Take attendance) · Expenses · Payments · Dues, with Attendance, Budgets, Loans and
+/// Books as labelled entries above the tabs (M14-B4). Tabs the role cannot view are left out.
 class MoneyPage extends ConsumerStatefulWidget {
   const MoneyPage({super.key});
 
@@ -33,7 +33,7 @@ class MoneyPage extends ConsumerStatefulWidget {
   ConsumerState<MoneyPage> createState() => _MoneyPageState();
 }
 
-enum _Tab { workers, attendance, expenses, payments, budgets, dues }
+enum _Tab { workers, expenses, payments, dues }
 
 class _MoneyPageState extends ConsumerState<MoneyPage> with TickerProviderStateMixin {
   TabController? _tc;
@@ -50,10 +50,8 @@ class _MoneyPageState extends ConsumerState<MoneyPage> with TickerProviderStateM
     final l = AppLocalizations.of(context);
     final tabs = [
       if (ref.watch(canProvider('people.view'))) _Tab.workers,
-      if (ref.watch(canProvider('attendance.create'))) _Tab.attendance,
       if (ref.watch(canProvider('expenses.view'))) _Tab.expenses,
       if (ref.watch(canProvider('payments.view')) && ref.watch(seeMoneyProvider)) _Tab.payments,
-      if (ref.watch(canProvider('budgets.view')) && ref.watch(seeMoneyProvider)) _Tab.budgets,
       if ((ref.watch(canProvider('payments.view')) || ref.watch(canProvider('sales.view'))) && ref.watch(seeMoneyProvider))
         _Tab.dues,
     ];
@@ -74,34 +72,11 @@ class _MoneyPageState extends ConsumerState<MoneyPage> with TickerProviderStateM
         icon: Icons.payments_outlined,
         label: l.addPayment,
       ),
-      _Tab.budgets when ref.watch(canProvider('budgets.create')) => AdaptiveFab(
-        key: const Key('money-add-budget'),
-        onPressed: () => addBudget(context, ref),
-        icon: Icons.add,
-        label: l.addBudget,
-      ),
       _ => null,
     };
     return Scaffold(
       appBar: AppBar(
         title: Text(l.money),
-        actions: [
-          if ((ref.watch(canProvider('loans.view')) || ref.watch(canProvider('finance_records.view'))) &&
-              ref.watch(seeMoneyProvider))
-            IconButton(
-              key: const Key('money-loans'),
-              tooltip: l.ln_title,
-              icon: const Icon(Icons.account_balance_outlined),
-              onPressed: () => context.push('/money/loans'),
-            ),
-          if (ref.watch(canProvider('ledger.view')) && ref.watch(seeMoneyProvider))
-            IconButton(
-              key: const Key('money-books'),
-              tooltip: l.bk_books,
-              icon: const Icon(Icons.menu_book_outlined),
-              onPressed: () => context.push('/money/books'),
-            ),
-        ],
         bottom: tabs.isEmpty
             ? null
             : TabBar(
@@ -112,10 +87,8 @@ class _MoneyPageState extends ConsumerState<MoneyPage> with TickerProviderStateM
                     Tab(
                       text: switch (t) {
                         _Tab.workers => l.workers,
-                        _Tab.attendance => l.attendance,
                         _Tab.expenses => l.expenses,
                         _Tab.payments => l.payments,
-                        _Tab.budgets => l.budgets,
                         _Tab.dues => l.dues,
                       },
                     ),
@@ -123,22 +96,27 @@ class _MoneyPageState extends ConsumerState<MoneyPage> with TickerProviderStateM
               ),
       ),
       floatingActionButton: fab,
-      body: tabs.isEmpty
-          ? EmptyState(icon: Icons.lock_outline, title: l.money)
-          : TabBarView(
+      body: Column(
+        children: [
+          const MoneyEntries(),
+          Expanded(
+            child: tabs.isEmpty
+                ? (MoneyEntries.any(ref) ? const SizedBox.shrink() : EmptyState(icon: Icons.lock_outline, title: l.money))
+                : TabBarView(
               controller: _tc,
               children: [
                 for (final t in tabs)
                   switch (t) {
                     _Tab.workers => const _WorkersList(),
-                    _Tab.attendance => const _AttendanceRoster(),
                     _Tab.expenses => const _ExpensesList(),
                     _Tab.payments => const PaymentsList(),
-                    _Tab.budgets => const BudgetsList(),
                     _Tab.dues => const DuesView(),
                   },
               ],
             ),
+          ),
+        ],
+      ),
     );
   }
 
@@ -172,6 +150,81 @@ Future<void> addExpense(BuildContext context, WidgetRef ref) async {
   }
 }
 
+/// Attendance, Budgets, Loans and Books as labelled entries at the top of Money (M14-B4), each its own screen.
+class MoneyEntries extends ConsumerWidget {
+  const MoneyEntries({super.key});
+
+  static List<({String key, IconData icon, String path})> _items(WidgetRef ref) {
+    final money = ref.watch(seeMoneyProvider);
+    return [
+      if (ref.watch(canProvider('attendance.create'))) (key: 'money-attendance', icon: Icons.fact_check_outlined, path: '/money/attendance'),
+      if (ref.watch(canProvider('budgets.view')) && money) (key: 'money-budgets', icon: Icons.savings_outlined, path: '/money/budgets'),
+      if ((ref.watch(canProvider('loans.view')) || ref.watch(canProvider('finance_records.view'))) && money)
+        (key: 'money-loans', icon: Icons.account_balance_outlined, path: '/money/loans'),
+      if (ref.watch(canProvider('ledger.view')) && money) (key: 'money-books', icon: Icons.menu_book_outlined, path: '/money/books'),
+    ];
+  }
+
+  static bool any(WidgetRef ref) => _items(ref).isNotEmpty;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final l = AppLocalizations.of(context);
+    final items = _items(ref);
+    if (items.isEmpty) return const SizedBox.shrink();
+    return ContentWidth(
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(Tokens.sm, Tokens.sm, Tokens.sm, 0),
+        child: _row(
+          context,
+          [
+            for (final i in items)
+              ActionChip(
+                key: Key(i.key),
+                avatar: Icon(i.icon),
+                label: Text(switch (i.key) {
+                  'money-attendance' => l.attendance,
+                  'money-budgets' => l.budgets,
+                  'money-loans' => l.ln_title,
+                  _ => l.bk_books,
+                }),
+                onPressed: () => context.push(i.path),
+              ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  /// Short screens (landscape phones): one row that scrolls sideways, so the tab's list keeps its height.
+  static Widget _row(BuildContext context, List<Widget> chips) {
+    if (MediaQuery.sizeOf(context).height >= 480) {
+      return Wrap(spacing: Tokens.sm, runSpacing: Tokens.xs, children: chips);
+    }
+    return SingleChildScrollView(
+      scrollDirection: Axis.horizontal,
+      child: Row(children: [for (final c in chips) Padding(padding: const EdgeInsets.only(right: Tokens.sm), child: c)]),
+    );
+  }
+}
+
+/// Budgets on their own screen (Money › Budgets).
+class BudgetsPage extends ConsumerWidget {
+  const BudgetsPage({super.key});
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final l = AppLocalizations.of(context);
+    return Scaffold(
+      appBar: AppBar(title: Text(l.budgets)),
+      floatingActionButton: !ref.watch(canProvider('budgets.create'))
+          ? null
+          : AdaptiveFab(key: const Key('money-add-budget'), onPressed: () => addBudget(context, ref), icon: Icons.add, label: l.addBudget),
+      body: const BudgetsList(),
+    );
+  }
+}
+
 /// Attendance for the whole crew on one screen (Today › Record); the same roster as the Money tab.
 class AttendancePage extends StatelessWidget {
   const AttendancePage({super.key});
@@ -194,9 +247,24 @@ class _WorkersList extends ConsumerWidget {
         state: state,
         onRefresh: ctrl.refresh,
         onLoadMore: ctrl.loadMore,
-        header: SearchFilterBar(
-          hint: l.search,
-          onSearch: (q) => ctrl.setQuery(state.query.copyWith(q: q, sort: q.isEmpty ? 'name' : 'relevance')),
+        header: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            SearchFilterBar(
+              hint: l.search,
+              onSearch: (q) => ctrl.setQuery(state.query.copyWith(q: q, sort: q.isEmpty ? 'name' : 'relevance')),
+            ),
+            if (ref.watch(canProvider('attendance.create')))
+              Padding(
+                padding: const EdgeInsets.symmetric(horizontal: Tokens.sm),
+                child: FilledButton.tonalIcon(
+                  key: const Key('workers-take-attendance'),
+                  onPressed: () => context.push('/money/attendance'),
+                  icon: const Icon(Icons.fact_check_outlined),
+                  label: Text(l.takeAttendance),
+                ),
+              ),
+          ],
         ),
         empty: EmptyState(icon: Icons.groups_outlined, title: l.noWorkers),
         itemBuilder: (c, r) => Card(

@@ -266,6 +266,16 @@ class _FarmMapPageState extends ConsumerState<FarmMapPage> {
                 ],
               ),
             ),
+          if (!_edit)
+            PopupMenuButton<String>(
+              key: const Key('map-menu'),
+              onSelected: (path) => context.push(path),
+              itemBuilder: (_) => [
+                PopupMenuItem(key: const Key('map-batches'), value: '/more/farm/batches', child: Text(l.cropBatches)),
+                PopupMenuItem(key: const Key('map-nursery'), value: '/more/farm/nursery', child: Text(l.nursery)),
+                PopupMenuItem(key: const Key('map-all-farms'), value: '/more/farm?all=1', child: Text(l.allFarms)),
+              ],
+            ),
         ],
         bottom: !_edit
             ? null

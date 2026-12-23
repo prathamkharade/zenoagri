@@ -1021,16 +1021,19 @@ void main() {
   final pages = <String, Widget Function()>{
     'Today': () => const TodayPage(),
     'Work': () => const WorkPage(),
+    'Crop batches (M14-B4)': () => const CropBatchesPage(),
+    'Nursery (M14-B4)': () => const NurseryListPage(),
     'Stock': () => const StockPage(),
     'Store (M14-B3)': () => const StockPage(only: ['items', 'purchases']),
     'Approvals': () => const ApprovalsPage(),
     'Money': () => const MoneyPage(),
-    'Attendance': () => const MoneyPage(),
+    'Attendance': () => const AttendancePage(),
+    'Budgets (M14-B4)': () => const BudgetsPage(),
     'Expenses': () => const MoneyPage(),
     'Worker': () => const WorkerPage(personId: 'w1'),
     'Record': () => const RecordForm(table: 'activities'),
     'Sign in': () => const SignInPage(),
-    'Farms': () => const FarmsPage(),
+    'Farms': () => const FarmsPage(all: true), // the list (one farm would open its map)
     'Farm map': () => const FarmMapPage(farmId: 'f1'),
     'Farm map: edit layout': () => const FarmMapPage(farmId: 'f1'),
     'Plot grid': () => const PlotGridPage(plotId: 'p1', title: 'North orchard › F1 › P1'),
@@ -1078,7 +1081,7 @@ void main() {
     'Purchase form': () => const PurchaseFormPage(purchaseId: 'p1'),
     'Approval rules + rule dialog': () => const ApprovalRulesPage(),
     'Money: payments': () => const MoneyPage(),
-    'Money: budgets + budget dialog': () => const MoneyPage(),
+    'Money: budgets + budget dialog': () => const BudgetsPage(),
     'Money: dues': () => const MoneyPage(),
     'Payment form': () => const PaymentFormPage(paymentId: 'pay1'),
     'Sale form': () => const SaleFormPage(),
@@ -1094,7 +1097,7 @@ void main() {
     'Batch page + stage dialog': () => const BatchPage(batchId: 'b1'),
     'Batch form': () => const BatchForm(),
     // M13-B5: nursery batches and weather damage
-    'Work: nursery': () => const WorkPage(),
+    'Work: nursery': () => const NurseryListPage(), // More › Farm › Nursery since M14-B4
     'Nursery page': () => const NurseryPage(batchId: 'nb1'),
     'Incident page': () => const IncidentPage(incidentId: 'in1'),
     // M13-B8: the record forms behind the nursery and damage sheets
@@ -1335,12 +1338,10 @@ void main() {
             await t.ensureVisible(find.byKey(const Key('settings-save')));
             expect(find.byKey(const Key('settings-save')).hitTestable(), findsOneWidget);
           }
-          if (p.key == 'Attendance' || p.key == 'Expenses') {
-            await t.ensureVisible(find.byType(Tab).at(p.key == 'Attendance' ? 1 : 2)); // the tab bar scrolls on small phones
+          if (p.key == 'Expenses') {
+            await t.ensureVisible(find.byType(Tab).at(1)); // the tab bar scrolls on small phones
             await t.pumpAndSettle();
-            await t.ensureVisible(find.byType(Tab).at(p.key == 'Attendance' ? 1 : 2));
-            await t.pumpAndSettle();
-            await t.tap(find.byType(Tab).at(p.key == 'Attendance' ? 1 : 2));
+            await t.tap(find.byType(Tab).at(1));
             await t.pumpAndSettle();
           }
           if (p.key == 'Sales') {
@@ -1647,7 +1648,7 @@ void main() {
               await t.pumpAndSettle();
               await reach('calendar-next');
             case 'Work: schedules':
-              await tab(3);
+              await tab(2);
               await reach('work-new-schedule');
             case 'Task page':
               for (final k in ['task-title', 'task-status', 'task-save', 'line-labour-lb1', 'photo-add']) {
@@ -1665,7 +1666,6 @@ void main() {
               await reach('stage-stage');
               await reach('stage-save');
             case 'Work: nursery':
-              await tab(4);
               await reach('nursery-NUR26-0042');
               await reach('work-new-nursery');
             case 'Nursery page':
@@ -1768,17 +1768,16 @@ void main() {
                 await reach(k);
               }
             case 'Money: payments':
-              await tab(3);
+              await tab(2);
               await reach('payment-pay1');
 
               await reach('money-add-payment');
             case 'Money: budgets + budget dialog':
-              await tab(4);
               await tapKey('money-add-budget');
               await reach('budget-amount');
               await reach('budget-save');
             case 'Money: dues':
-              await tab(5);
+              await tab(3);
               expect(find.byKey(const Key('dues-list')), findsOneWidget);
             case 'Payment form':
               for (final k in ['payment-party', 'payment-amount', 'alloc-p1', 'alloc-s1', 'payment-save']) {

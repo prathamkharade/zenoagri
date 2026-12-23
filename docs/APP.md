@@ -83,11 +83,14 @@ A tab shows only when the role can view one of its parts (`tabViewCodes`); Today
 - Store `/store`: stock items (balances, issue, adjust, transfer, low stock), purchases (`/store/item/:id`,
   `/store/purchase`, `/store/po/:id`, `/store/rules`): only these two tabs (`StockPage(only: …)`); Items needs
   `stock.view`, so a purchases-only role (accountant) sees just Purchases, without a tab bar.
-- Money `/money`: workers, attendance, expenses, payments, budgets, dues; books and loans (`/money/books`, `/money/loans`).
+- Money `/money`: tabs Workers (with "Take attendance") · Expenses · Payments · Dues; above them labelled entries
+  (`MoneyEntries`) Attendance `/money/attendance` (`attendance.create`), Budgets `/money/budgets`, Loans & finance
+  `/money/loans`, Books `/money/books` (each with its view code and `see_money`).
 - Animals `/livestock` (only when livestock is on).
 - More `/more`: one row per entry, each opening its own screen (`moreEntries` in `settings_page.dart`) —
-  Farm `/more/farm` (farms → map → plot grid → plant) · Work `/more/work` (tasks, schedules, observations, batches,
-  nursery) · Harvest & sales `/more/sales` (lots, sales, scan, recall) · Insights `/more/insights` · Ask your farm
+  Farm `/more/farm` (farms → map → plot grid → plant; a one-farm account opens its map directly, `?all=1` shows the
+  list; Crop batches `/more/farm/batches` and Nursery `/more/farm/nursery` as chips on the list and in the map's
+  menu) · Work `/more/work` (tasks, observations, schedules) · Harvest & sales `/more/sales` (lots, sales, scan, recall) · Insights `/more/insights` · Ask your farm
   `/more/ask` · Weather `/more/weather` · Machines & meters `/more/machines` · Records & cover `/more/records` ·
   Visitor register `/more/visitors` · Files `/more/files`; heading **Buying & transport**: Purchase requests,
   RFQs & quotes, Trips, Vendors & parties, Market prices (`/more/buying/{requests,rfqs,trips,parties,prices}`, each
@@ -1096,6 +1099,24 @@ that did not move stay the same (tests); no data, API or permission changes exce
   stale list (Insights now reloads it on open); the flow's accountant step expected no + Record (it has sale,
   expense, payment since B2).
   Next: M14-B4 (Money + Farm/Work in More). Open TODOs: none.
+- **M14-B4 done (2026-12-23)**: Money tabs trimmed to Workers · Expenses · Payments · Dues; Attendance, Budgets,
+  Loans & finance and Books are labelled chips above the tabs (`MoneyEntries`; the bare app-bar icons are gone;
+  keys `money-{attendance,budgets,loans,books}`), Budgets got its own screen `/money/budgets` (`BudgetsPage`);
+  Workers has "Take attendance" (`workers-take-attendance` → the same whole-crew roster, offline through the Outbox).
+  More › Farm on a one-farm account replaces itself with that farm's map (back → More); the map's menu has Crop
+  batches, Nursery and All farms (`/more/farm?all=1`). Crop batches and Nursery left Work for
+  `/more/farm/{batches,nursery}` (`CropBatchesPage`, `NurseryListPage`; detail paths stay `/more/work/{batch,
+  nursery}/:id`); Work = Tasks · Observations · Schedules. Checks: `test/m14_b4_test.dart` (Money tabs/entries per
+  role and `see_money`, one-farm jump and back, `?all=1`, two farms), responsive matrix with Attendance, Budgets,
+  Crop batches and Nursery screens, Android e2e `m14_b4` (crew attendance offline → replay, Loans/Books from their
+  entries, one-farm map in one tap, map menu) + m13_b5 + flow (steps moved to `openFarmEntry`), Flutter 5130 +
+  analyze clean, Go tests + vet + govulncheck. No Go change.
+  Found on the way: the one-farm jump uses `pushReplacement` (`replace` reused the page key inside the shell
+  branch and left a blank page on the phone); on short screens (< 480 px high) the Money entries are one row that
+  scrolls sideways (two wrapped rows hid the list in phone landscape); the e2e `Api` client signs in again on a 401,
+  because the flow outlives the 15-min access token (failed once at "switch livestock off again"); `pumpUntil`
+  prints the visible text at once on a timeout (a run killed at the 20-min limit lost its message). Flow green (17 min).
+  Next: M14-B5 (dark mode). Open TODOs: none.
 - Before launch (owner): buy the India VPS, follow DEPLOYMENT.md, set
   `DEMO_ENABLED/DEMO_PASSWORD`, make the Play upload key, fill the Play forms from STORE.md.
 - M11 follow-up (2026-12-08): Lighthouse run (results in FRONTEND.md#web-performance): app perf 0 → mobile 58 /

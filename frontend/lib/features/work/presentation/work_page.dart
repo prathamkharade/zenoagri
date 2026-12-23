@@ -22,8 +22,8 @@ import 'work_labels.dart';
 
 enum TaskView { list, board, calendar }
 
-/// Work tab: tasks (list / board / calendar), scouting observations, crop batches, schedules and nursery batches
-/// (APP.md Screens; nursery M13-B5).
+/// More › Work: tasks (list / board / calendar), scouting observations and schedules (APP.md Screens). Crop batches
+/// and nursery batches live under More › Farm since M14-B4 ([CropBatchesPage], [NurseryListPage]).
 class WorkPage extends ConsumerStatefulWidget {
   const WorkPage({super.key});
   @override
@@ -31,7 +31,7 @@ class WorkPage extends ConsumerStatefulWidget {
 }
 
 class _WorkPageState extends ConsumerState<WorkPage> with TickerProviderStateMixin {
-  late final TabController _tc = TabController(length: 5, vsync: this)..addListener(() => setState(() {}));
+  late final TabController _tc = TabController(length: 3, vsync: this)..addListener(() => setState(() {}));
   TaskView _view = TaskView.list;
 
   @override
@@ -52,33 +52,14 @@ class _WorkPageState extends ConsumerState<WorkPage> with TickerProviderStateMix
     ref.invalidate(todayProvider);
   }
 
-  Future<void> _newNursery() async {
-    final id = await newNurseryBatch(context, ref);
-    ref.invalidate(entityListProvider('/v1/nursery-batches'));
-    if (id != null && mounted) await context.push('/more/work/nursery/$id');
-    if (mounted) ref.invalidate(entityListProvider('/v1/nursery-batches'));
-  }
-
   Widget? _fab(AppLocalizations l) {
     final canRecord = ref.watch(canProvider('activities.create')) || ref.watch(canProvider('observations.create'));
     return switch (_tc.index) {
-      2 when ref.watch(canProvider('crops.create')) => AdaptiveFab(
-        key: const Key('work-new-batch'),
-        onPressed: () => Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => const BatchForm(), fullscreenDialog: true)),
-        icon: Icons.add,
-        label: l.newBatch,
-      ),
-      3 when ref.watch(canProvider('activities.create')) => AdaptiveFab(
+      2 when ref.watch(canProvider('activities.create')) => AdaptiveFab(
         key: const Key('work-new-schedule'),
         onPressed: () => Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => const ScheduleForm(), fullscreenDialog: true)),
         icon: Icons.add,
         label: l.newSchedule,
-      ),
-      4 when ref.watch(canProvider('crops.create')) => AdaptiveFab(
-        key: const Key('work-new-nursery'),
-        onPressed: _newNursery,
-        icon: Icons.add,
-        label: l.nursery_new,
       ),
       0 || 1 when canRecord => AdaptiveFab(
         key: const Key('work-record'),
@@ -107,9 +88,7 @@ class _WorkPageState extends ConsumerState<WorkPage> with TickerProviderStateMix
           tabs: [
             Tab(text: l.tasks),
             Tab(text: l.observations),
-            Tab(text: l.cropBatches),
             Tab(key: const Key('tab-schedules'), text: l.schedules),
-            Tab(key: const Key('tab-nursery'), text: l.nursery),
           ],
         ),
       ),
@@ -166,19 +145,6 @@ class _WorkPageState extends ConsumerState<WorkPage> with TickerProviderStateMix
             ),
           ),
           _WorkList(
-            table: 'crop_batches',
-            empty: EmptyState(icon: Icons.grass_outlined, title: l.noBatches),
-            item: (c, r) => Card(
-              child: ListTile(
-                key: Key('batch-${r.id}'),
-                leading: const Icon(Icons.grass_outlined),
-                title: Text(r.title.isEmpty ? '—' : r.title),
-                subtitle: Text('${r.json['start_date'] ?? ''} · ${batchStatusLabel(l, r.status)}'),
-                onTap: () => c.push('/more/work/batch/${r.id}'),
-              ),
-            ),
-          ),
-          _WorkList(
             table: 'schedules',
             empty: EmptyState(icon: Icons.event_repeat_outlined, title: l.noSchedules, message: l.noSchedulesBody),
             item: (c, r) => Card(
@@ -196,30 +162,6 @@ class _WorkPageState extends ConsumerState<WorkPage> with TickerProviderStateMix
                 onTap: !ref.watch(canProvider('activities.edit'))
                     ? null
                     : () => Navigator.of(c).push(MaterialPageRoute<void>(builder: (_) => ScheduleForm(row: r), fullscreenDialog: true)),
-              ),
-            ),
-          ),
-          EntityList(
-            path: '/v1/nursery-batches',
-            empty: EmptyState(icon: Icons.spa_outlined, title: l.nursery_none, message: l.nursery_noneBody),
-            item: (c, r) => Card(
-              child: ListTile(
-                key: Key('nursery-${r.s('code')}'),
-                leading: const Icon(Icons.spa_outlined),
-                title: Text('${r.s('code')} · ${r.s('crop_name')}', overflow: TextOverflow.ellipsis),
-                subtitle: Text(
-                  [
-                    r.s('sown_on'),
-                    if (r.json['germination_pct'] is num) l.nursery_germinationPct('${r.json['germination_pct']}'),
-                    '${l.nursery_alive}: ${r.s('alive')}',
-                    if (r.s('status') == 'closed') l.nursery_closed,
-                  ].join(' · '),
-                  overflow: TextOverflow.ellipsis,
-                ),
-                onTap: () async {
-                  await c.push('/more/work/nursery/${r.id}');
-                  ref.invalidate(entityListProvider('/v1/nursery-batches'));
-                },
               ),
             ),
           ),
@@ -250,6 +192,88 @@ class _WorkList extends ConsumerWidget {
         ),
         empty: empty,
         itemBuilder: item,
+      ),
+    );
+  }
+}
+
+/// More › Farm › Crop batches (was a Work tab until M14-B4).
+class CropBatchesPage extends ConsumerWidget {
+  const CropBatchesPage({super.key});
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final l = AppLocalizations.of(context);
+    return Scaffold(
+      appBar: AppBar(title: Text(l.cropBatches)),
+      floatingActionButton: !ref.watch(canProvider('crops.create'))
+          ? null
+          : AdaptiveFab(
+              key: const Key('work-new-batch'),
+              onPressed: () =>
+                  Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => const BatchForm(), fullscreenDialog: true)),
+              icon: Icons.add,
+              label: l.newBatch,
+            ),
+      body: _WorkList(
+        table: 'crop_batches',
+        empty: EmptyState(icon: Icons.grass_outlined, title: l.noBatches),
+        item: (c, r) => Card(
+          child: ListTile(
+            key: Key('batch-${r.id}'),
+            leading: const Icon(Icons.grass_outlined),
+            title: Text(r.title.isEmpty ? '—' : r.title),
+            subtitle: Text('${r.json['start_date'] ?? ''} · ${batchStatusLabel(l, r.status)}'),
+            onTap: () => c.push('/more/work/batch/${r.id}'),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// More › Farm › Nursery (was a Work tab until M14-B4).
+class NurseryListPage extends ConsumerWidget {
+  const NurseryListPage({super.key});
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final l = AppLocalizations.of(context);
+    Future<void> create() async {
+      final id = await newNurseryBatch(context, ref);
+      ref.invalidate(entityListProvider('/v1/nursery-batches'));
+      if (id != null && context.mounted) await context.push('/more/work/nursery/$id');
+      if (context.mounted) ref.invalidate(entityListProvider('/v1/nursery-batches'));
+    }
+
+    return Scaffold(
+      appBar: AppBar(title: Text(l.nursery)),
+      floatingActionButton: !ref.watch(canProvider('crops.create'))
+          ? null
+          : AdaptiveFab(key: const Key('work-new-nursery'), onPressed: create, icon: Icons.add, label: l.nursery_new),
+      body: EntityList(
+        path: '/v1/nursery-batches',
+        empty: EmptyState(icon: Icons.spa_outlined, title: l.nursery_none, message: l.nursery_noneBody),
+        item: (c, r) => Card(
+          child: ListTile(
+            key: Key('nursery-${r.s('code')}'),
+            leading: const Icon(Icons.spa_outlined),
+            title: Text('${r.s('code')} · ${r.s('crop_name')}', overflow: TextOverflow.ellipsis),
+            subtitle: Text(
+              [
+                r.s('sown_on'),
+                if (r.json['germination_pct'] is num) l.nursery_germinationPct('${r.json['germination_pct']}'),
+                '${l.nursery_alive}: ${r.s('alive')}',
+                if (r.s('status') == 'closed') l.nursery_closed,
+              ].join(' · '),
+              overflow: TextOverflow.ellipsis,
+            ),
+            onTap: () async {
+              await c.push('/more/work/nursery/${r.id}');
+              ref.invalidate(entityListProvider('/v1/nursery-batches'));
+            },
+          ),
+        ),
       ),
     );
   }

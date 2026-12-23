@@ -1276,9 +1276,8 @@ Future<void> _flow(WidgetTester t) async {
     await t.tap(find.byKey(const Key('task-save')));
     await pollApi('/v1/activities/${coverTask['id']}', (o) => o['title'] == 'Cover renamed $run', 'task rename');
 
-    step('work UI: crop batch page');
-    await goTab('Work');
-    await t.tap(find.text('Crop batches').last);
+    step('farm UI: crop batch page (More › Farm since M14-B4)');
+    await openFarmEntry(t, 'batches');
     await pumpUntil(t, find.byType(ListTile));
     await settle(t);
     await scrollTo(find.byKey(Key('batch-${batch['id']}')));
