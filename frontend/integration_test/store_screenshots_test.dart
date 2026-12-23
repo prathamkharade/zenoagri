@@ -17,12 +17,14 @@ const _demoPassword = String.fromEnvironment('E2E_DEMO_PASSWORD');
 
 /// (file name, route, rows to tap in turn after the route): the order is the order on the store listing.
 const _shots = [
+  ('01_today', '/', <String>[]),
   ('02_work', '/more/work', <String>[]),
   ('03_harvest_lots', '/more/sales', <String>[]),
   ('04_money', '/money', <String>[]),
   ('05_books', '/money/books', <String>[]),
   ('06_animals', '/livestock', <String>[]),
   ('07_insights', '/more/insights', <String>[]),
+  ('08_store', '/store', <String>[]),
 ];
 
 void main() {

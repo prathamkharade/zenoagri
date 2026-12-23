@@ -1127,6 +1127,13 @@ that did not move stay the same (tests); no data, API or permission changes exce
   the Add button on a phone — they now sit above the map. Checks: theme test, matrix, Flutter 5485 + analyze clean,
   Android e2e `farm_tasks`. No Go change.
   Next: M14-B6 (battle test). Open TODOs: none.
+- **M14-B6 done (2026-12-23)**: battle test. Full Android regression ×3 (23/23 each), Go suite incl. API e2e and
+  role matrix, Flutter 5485 incl. responsive matrix + dark pass, analyze/vet/govulncheck clean. Hindi: every key
+  present (only UPI/GSTIN identical, correct). New `integration_test/farmer_day_test.dart` on the demo farm
+  (runner resets the demo for it): Today → Record harvest → Record sale → Money › Workers › Pay wages, **21.9 s**
+  end to end. Play Store screenshots retaken with the new bar (+ `01_today`, `08_store`). `docs/FRONTEND.md`
+  navigation section, TESTING rows for farmer day and screenshots. No Go change. M14 done.
+  Next: owner's pre-launch list below. Open TODOs: none.
 - Before launch (owner): buy the India VPS, follow DEPLOYMENT.md, set
   `DEMO_ENABLED/DEMO_PASSWORD`, make the Play upload key, fill the Play forms from STORE.md.
 - M11 follow-up (2026-12-08): Lighthouse run (results in FRONTEND.md#web-performance): app perf 0 → mobile 58 /

@@ -16,7 +16,13 @@ Physical phone: `flutter run --dart-define=API_BASE_URL=http://<your-PC-LAN-IP>:
   `bootstrap.dart`). `test/theme_test.dart` checks contrast (AA min, AAA body text) — keep it green.
 - Spacing/radius/breakpoints: `Tokens` in the same file. Never hard-code colours/sizes in widgets.
 - Navigation tabs: `destinations` in `lib/app/router.dart`. `AppShell` turns them into a bottom bar (phone),
-  rail (tablet) or extended rail (desktop) automatically.
+  rail (tablet) or extended rail (desktop) automatically. Since M14 the tabs are **Today** (tasks, weather, alerts,
+  one **+ Record** sheet for every daily entry) · **Store** (Items · Purchases) · **Money** (Workers · Expenses ·
+  Payments · Dues; Attendance, Budgets, Loans, Books as labelled entries) · **Animals** (livestock on) · **More**
+  (one row per entry: Farm, Work, Harvest & sales, …, then "Buying & transport" and "Settings" headings). A tab
+  shows only when the role can view one of its parts (`tabViewCodes`). New screens go under `/store/…`, `/money/…`
+  or `/more/<entry>/…`; every pre-M14 path is a redirect (`test/m14_b1_test.dart` checks each one and every server `FixPath`), so
+  never delete one. Full screen list: `docs/APP.md#screens--navigation`.
 - Splash colour/text for web: `web/index.html` (pure CSS, shows instantly).
 - Shared UX building blocks: `PagedListView`, `SearchFilterBar`, `EmptyState`, `ErrorState`, `ContentWidth`,
   `showError` (`lib/shared/widgets/`).

@@ -99,8 +99,8 @@ ADMIN_PW=e2e-admin-password-123
 SECRET=$(printf '%s' "$ADMIN_PW" | "$API_BIN" create-admin e2eadmin super_admin | sed -nE 's/.*secret=([A-Z2-7]+).*/\1/p')
 [ -n "$SECRET" ] || { echo "create-admin gave no TOTP secret" >&2; exit 1; }
 EXTRA_DEFINES=()
-if [ "${E2E_TEST:-}" = store_screenshots ]; then
-  say "Demo farm (for store screenshots)"
+if [ "${E2E_TEST:-}" = store_screenshots ] || [ "${E2E_TEST:-}" = farmer_day ]; then
+  say "Demo farm (store screenshots, farmer day)"
   DEMO_PW=e2e-demo-password-123
   DEMO_PASSWORD="$DEMO_PW" "$API_BIN" demo-reset
   EXTRA_DEFINES=(--dart-define=E2E_DEMO_PASSWORD="$DEMO_PW")
@@ -113,7 +113,7 @@ timeout "$BOOT_TIMEOUT" "$ADB" wait-for-device shell 'while [ "$(getprop sys.boo
 "$ADB" shell pm clear com.zenoagri.app >/dev/null 2>&1 || true
 
 SHOTS_DIR=$ROOT/docs/store/screenshots
-if [ "${E2E_TEST:-}" = store_screenshots ]; then
+if [ "${E2E_TEST:-}" = store_screenshots ] || [ "${E2E_TEST:-}" = farmer_day ]; then
   # Play: 9:16 phone screenshots, 1080 px wide or more (recommended for promotion). Reset in cleanup.
   "$ADB" shell wm size 1080x1920 && "$ADB" shell wm density 420
   mkdir -p "$SHOTS_DIR"; : > "$LOG"   # no stale markers from an earlier run
@@ -144,7 +144,7 @@ timeout "$TEST_TIMEOUT" flutter test $TARGET -d emulator-5554 \
   --dart-define=ENV=dev --dart-define=API_BASE_URL=http://10.0.2.2:8080 \
   --dart-define=E2E_ADMIN_USER=e2eadmin --dart-define=E2E_ADMIN_PASSWORD="$ADMIN_PW" \
   --dart-define=E2E_TOTP_SECRET="$SECRET" "${EXTRA_DEFINES[@]}" "${JOURNEY_DEFINES[@]}" "$@" 2>&1 | tee "$LOG" \
-  | grep --line-buffered -E "E2E STEP|E2E SCREEN|E2E SHOT|E2E JOURNEY|E2E SUMMARY|E2E TIME|E2E SLOW|E2E COST|E2E failed|Built |All tests passed|Some tests failed"
+  | grep --line-buffered -E "E2E STEP|E2E SCREEN|E2E SHOT|E2E FARMER|E2E JOURNEY|E2E SUMMARY|E2E TIME|E2E SLOW|E2E COST|E2E failed|Built |All tests passed|Some tests failed"
 rc=${PIPESTATUS[0]}
 set -e
 if [ "$E2E_TEST" = regression ]; then
