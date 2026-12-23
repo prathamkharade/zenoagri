@@ -53,9 +53,7 @@ Future<void> booksLoansJourney(WidgetTester t) async {
   // ===== M13-B1: the books. Every money record of this run is already posted; the owner reads the trial balance,
   // writes a manual journal, closes the year and sees a back-dated expense refused, then reopens it.
   step('books UI: trial balance of everything this run did is balanced');
-  await goTab(t, 'Money');
-  await pumpUntil(t, find.byKey(const Key('money-books')));
-  await t.tap(find.byKey(const Key('money-books')));
+  await goMore(t, 'more-books');
   await pumpUntil(t, find.byKey(const Key('books-difference')));
   expect(find.descendant(of: find.byKey(const Key('books-difference')), matching: find.text('Balanced')), findsOneWidget);
   final (_, tbApi) = await a.call('GET', '/v1/ledger/reports/trial-balance');
@@ -119,8 +117,7 @@ Future<void> booksLoansJourney(WidgetTester t) async {
   // ===== M13-B2: a loan through the UI — new lender, the schedule, money received, a prepayment that
   // re-schedules — and an insurance record. The books stay balanced with interest and principal apart.
   step('loans UI: add a loan with a new lender');
-  await pumpUntil(t, find.byKey(const Key('money-loans')));
-  await t.tap(find.byKey(const Key('money-loans')));
+  await goMoneyTab(t, 'loans');
   await pumpUntil(t, find.byKey(const Key('loans-add')));
   await t.tap(find.byKey(const Key('loans-add')));
   await pumpUntil(t, find.byKey(const Key('party-new')));
@@ -179,8 +176,7 @@ Future<void> booksLoansJourney(WidgetTester t) async {
   await settle(t);
 
   step('loans UI: an insurance record');
-  await pumpUntil(t, find.byKey(const Key('loans-tab-finance')));
-  await t.tap(find.byKey(const Key('loans-tab-finance')));
+  await tapKey(t, const Key('money-tab-finance')); // M15: Insurance & schemes is a Money tab
   await pumpUntil(t, find.byKey(const Key('finance-add')));
   await settle(t); // the FAB animates in with the tab change
   await t.tap(find.byKey(const Key('finance-add')));
@@ -198,7 +194,5 @@ Future<void> booksLoansJourney(WidgetTester t) async {
   await t.tap(find.byKey(const Key('finance-save')));
   await pollApi(t, a, '/v1/finance-records?q=$run', (o) => (o['items'] as List).length == 1, 'finance record saved');
   await pumpUntil(t, find.text('Crop cover $run'));
-  await t.pageBack();
-  await settle(t);
-  await goTab(t, 'Today');
+  await goTab(t, 'Today'); // M15: a Money tab, nothing to go back from
 }

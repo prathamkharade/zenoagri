@@ -17,9 +17,10 @@ Physical phone: `flutter run --dart-define=API_BASE_URL=http://<your-PC-LAN-IP>:
 - Spacing/radius/breakpoints: `Tokens` in the same file. Never hard-code colours/sizes in widgets.
 - Navigation tabs: `destinations` in `lib/app/router.dart`. `AppShell` turns them into a bottom bar (phone),
   rail (tablet) or extended rail (desktop) automatically. Since M14 the tabs are **Today** (tasks, weather, alerts,
-  one **+ Record** sheet for every daily entry) · **Store** (Items · Purchases) · **Money** (Workers · Expenses ·
-  Payments · Dues; Attendance, Budgets, Loans, Books as labelled entries) · **Animals** (livestock on) · **More**
-  (one row per entry: Farm, Work, Harvest & sales, …, then "Buying & transport" and "Settings" headings). A tab
+  one **+ Record** sheet for every daily entry) · **Store** (Items · Purchases) · **Money** (M15: only tabs — Workers ·
+  Expenses · Payments · Dues · Budgets · Loans · Insurance & schemes; `?tab=` opens one) · **Animals** (livestock on) ·
+  **More** (one row per entry: Farm, Work, Harvest & sales, Books, …, Team (incl. Attendance), Approvals, then "Buying &
+  transport" and "Settings" headings). A tab
   shows only when the role can view one of its parts (`tabViewCodes`). New screens go under `/store/…`, `/money/…`
   or `/more/<entry>/…`; every pre-M14 path is a redirect (`test/m14_b1_test.dart` checks each one and every server `FixPath`), so
   never delete one. Full screen list: `docs/APP.md#screens--navigation`.
@@ -49,7 +50,7 @@ After changing the master, regenerate all sizes with Pillow (LANCZOS) at the sam
 lacks (from `GET /v1/org/access`, cached offline). Unknown (loading/offline, no copy) = shown; the server enforces
 everything anyway, so a hidden button is convenience, never security. Tests override `orgAccessProvider`.
 Shell tabs follow `tabViewCodes` → `visibleTabsProvider` (Farm needs structure.view, Work activities.view, Money any of
-people.view / attendance.create / expenses.view; Today and Settings always); More items check their module's `.view`.
+people.view / expenses.view / payments.view / budgets.view / loans.view / finance_records.view (M15: not attendance.create); Today and Settings always); More items check their module's `.view`.
 Optional modules (M12: livestock → Animals tab, branch 5) are listed in `/v1/org/access` `modules_off` while switched
 off; `OrgAccess.can` then refuses their codes even for owners, and their tab shows only once the codes are known.
 `tabOrder` puts branch 5 before Settings. The switch is in Settings → Farm settings ("Things we do on this farm").
@@ -82,7 +83,8 @@ wait out snackbars before tapping bottom buttons; respect the 10/min login rate 
 `/admin` (`lib/features/admin`, deferred): Farms (enrol, plan, expiry, suspend, reset owner password), Catalogue
 (review queue, approve/reject/merge, registration status), Lookups (filter + list chips; add, rename, deactivate,
 merge), Plans. Long pickers (36 states) are type-to-filter `DropdownMenu`s.
-Platform staff land there after sign-in; farmers are redirected away. Tabs follow the platform role; the server
+Settings tab (M15, `admin_settings.dart`): own account, theme, change password, sign out here/everywhere and the demo
+farm card; there is no link to the farmers' More page. Platform staff land there after sign-in; farmers are redirected away. Tabs follow the platform role; the server
 enforces it. Staff-only screens are English-only (farmer-facing strings stay in en + hi).
 
 ## Web performance (fast first load)

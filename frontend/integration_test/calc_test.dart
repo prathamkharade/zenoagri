@@ -202,12 +202,7 @@ Future<void> flow(WidgetTester t) async {
 
   // ===== the books: every posting above (purchases, issue, expense, sale, discount, return) still balances
   step('books UI: trial balance balanced');
-  await t.tap(find.text('Money').last);
-  await settle(t);
-  await pumpUntil(t, find.byKey(const Key('money-books')));
-  await t.ensureVisible(find.byKey(const Key('money-books')));
-  await settle(t);
-  await t.tap(find.byKey(const Key('money-books')));
+  await goMore(t, 'more-books');
   await pumpUntil(t, find.byKey(const Key('books-difference')));
   expect(
     find.descendant(of: find.byKey(const Key('books-difference')), matching: find.text('Balanced')),

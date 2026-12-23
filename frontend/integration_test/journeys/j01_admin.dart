@@ -21,7 +21,8 @@ Future<void> adminJourney(WidgetTester t) async {
   final (ownerA, tempA) = await enrolViaUi(t, codeA);
   expect(ownerA, '$codeA.owner');
   final (ownerB, tempB) = await enrolViaUi(t, codeB);
-  await t.tap(find.byTooltip('Settings'));
+  await tapKey(t, const Key('admin-tab-settings')); // M15: the admin's own Settings tab, no gear to More
+  await pumpUntil(t, find.byKey(const Key('demo-card'))); // moved here from Farms (on or off, the card shows)
   await signOutFromSettings(t);
 
   step('owner forced password change');

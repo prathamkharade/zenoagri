@@ -19,6 +19,7 @@ const legacyPrefixes = <(String, String)>[
   ('/farm/field', '/more/farm'), // old servers linked a field edit screen that never existed
   ('/farm', '/more/farm'),
   ('/work', '/more/work'),
+  ('/money/books', '/more/books'), // M15: Books left Money for its own More row
 ];
 
 /// The new location for an old [uri], or null when it is already current.

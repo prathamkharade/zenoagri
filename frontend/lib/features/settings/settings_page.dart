@@ -53,7 +53,7 @@ class SettingsPage extends ConsumerWidget {
             ListTile(leading: const Icon(Icons.admin_panel_settings_outlined), title: Text(l.adminPanel), onTap: () => context.go('/admin')),
           if (member) ...[
             for (final e in moreEntries)
-              if (e.visible(can))
+              if (e.visible(can, seeMoney: ref.watch(seeMoneyProvider)))
                 if (e.path == null)
                   _Header(e.label(l))
                 else
@@ -186,7 +186,7 @@ class SettingsPage extends ConsumerWidget {
 /// One row of the More tab (M14): each opens its own screen. A row with no [path] is a heading, shown when any
 /// row under it is. Order and paths are the navigation contract (tests check every old Settings item is here).
 class MoreEntry {
-  const MoreEntry(this.key, this.icon, this.label, this.path, this.codes);
+  const MoreEntry(this.key, this.icon, this.label, this.path, this.codes, {this.money = false});
   final String key;
   final IconData icon;
   final String Function(AppLocalizations) label;
@@ -195,7 +195,11 @@ class MoreEntry {
   /// Any one of these codes shows the row; empty = everyone in a farm. A heading lists the codes of its rows.
   final List<String> codes;
 
-  bool visible(bool Function(String) can) => codes.isEmpty || codes.any(can);
+  /// Also needs see_money (amounts are the whole screen).
+  final bool money;
+
+  bool visible(bool Function(String) can, {bool seeMoney = true}) =>
+      (!money || seeMoney) && (codes.isEmpty || codes.any(can));
 }
 
 const _buyingCodes = ['purchases.view', 'trips.view', 'parties.view', 'market.view'];
@@ -203,6 +207,7 @@ final moreEntries = <MoreEntry>[
   MoreEntry('more-farm', Icons.agriculture_outlined, (l) => l.farm, '/more/farm', const ['structure.view']),
   MoreEntry('more-work', Icons.task_alt_outlined, (l) => l.work, '/more/work', const ['activities.view']),
   MoreEntry('more-harvest', Icons.shopping_basket_outlined, (l) => l.harvestSales, '/more/sales', const ['harvest.view', 'sales.view']),
+  MoreEntry('more-books', Icons.menu_book_outlined, (l) => l.bk_books, '/more/books', const ['ledger.view'], money: true),
   MoreEntry('more-insights', Icons.insights_outlined, (l) => l.insights, '/more/insights', const ['reports.view', 'alerts.view']),
   MoreEntry('more-ask', Icons.smart_toy_outlined, (l) => l.askFarm, '/more/ask', const ['reports.view']),
   MoreEntry('more-weather', Icons.cloud_outlined, (l) => l.weather, '/more/weather', const ['weather.view']),
@@ -212,6 +217,8 @@ final moreEntries = <MoreEntry>[
       const ['cover.view', 'knowledge.view', 'documents.view', 'risks.view', 'waste.view']),
   MoreEntry('more-gate', Icons.door_front_door_outlined, (l) => l.vis_title, '/more/visitors', const ['visitors.view']),
   MoreEntry('more-files', Icons.perm_media_outlined, (l) => l.files, '/more/files', const []),
+  MoreEntry('more-team', Icons.manage_accounts_outlined, (l) => l.team, '/more/team', const ['members.view', 'roles.view', 'attendance.create']),
+  MoreEntry('more-approvals', Icons.verified_outlined, (l) => l.approvals, '/more/approvals', const ['approvals.view']),
   MoreEntry('more-h-buying', Icons.local_shipping_outlined, (l) => l.nav_buying, null, _buyingCodes),
   MoreEntry('more-requests', Icons.playlist_add_check, (l) => l.nav_purchaseRequests, '/more/buying/requests', const ['purchases.view']),
   MoreEntry('more-rfqs', Icons.request_quote_outlined, (l) => l.nav_rfqsQuotes, '/more/buying/rfqs', const ['purchases.view']),
@@ -219,8 +226,6 @@ final moreEntries = <MoreEntry>[
   MoreEntry('more-parties', Icons.handshake_outlined, (l) => l.nav_vendorsParties, '/more/buying/parties', const ['parties.view']),
   MoreEntry('more-prices', Icons.trending_up, (l) => l.mp_tab, '/more/buying/prices', const ['market.view']),
   MoreEntry('more-h-settings', Icons.settings_outlined, (l) => l.settings, null, const []),
-  MoreEntry('more-team', Icons.manage_accounts_outlined, (l) => l.team, '/more/team', const ['members.view', 'roles.view']),
-  MoreEntry('more-approvals', Icons.verified_outlined, (l) => l.approvals, '/more/approvals', const ['approvals.view']),
   MoreEntry('more-alert-settings', Icons.rule_outlined, (l) => l.alertsCosts, '/more/alerts', const ['alerts.view']),
   MoreEntry('more-notifications', Icons.notifications_outlined, (l) => l.notifications, '/more/notifications', const []),
 ];

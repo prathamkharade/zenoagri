@@ -55,8 +55,8 @@ Future<void> rolesJourney(WidgetTester t) async {
   });
   expect(stOther, 201, reason: '$otherTask');
   await switchUser(fwUser);
-  expect(await tabs(), ['Today', 'Money', 'Animals', 'More'],
-      reason: 'Money = attendance; Farm and Work are in More; livestock is on again (previous step); no stock');
+  expect(await tabs(), ['Today', 'Animals', 'More'],
+      reason: 'attendance is in More › Team (M15), so no Money; Farm and Work are in More; livestock on; no stock');
   await goTab(t, 'Work');
   await pumpUntil(t, find.text('Kiran weeds $run'));
   expect(find.text('Not Kiran $run'), findsNothing, reason: 'visibility=assigned: only their own tasks');
@@ -96,8 +96,7 @@ Future<void> rolesJourney(WidgetTester t) async {
   expect((await acct.call('POST', '/v1/activities', {'field_id': field['id'], 'type': typeId('weeding'), 'title': 'x'})).$1,
       403);
   expect((await acct.call('GET', '/v1/expenses')).$1, 200);
-  await goTab(t, 'Money');
-  await pumpUntil(t, find.byKey(const Key('money-books')));
+  await goMore(t, 'more-books'); // M15: Books is a More row
   expect((await acct.call('GET', '/v1/ledger/reports/trial-balance')).$1, 200, reason: 'accountant reads the books');
 
 }

@@ -1,9 +1,13 @@
 // Admin panel at every screen size (phones to laptop) with normal and large text: every tab, the farm detail,
 // the enrol dialog and the lookups tab with as many lists as the real seed (25+). A layout overflow fails the
 // test; key controls must be on screen and tappable. English only (the admin panel is not translated).
+import 'dart:io';
+
 import 'package:app/core/pagination/paged.dart';
+import 'package:app/core/storage/local_cache.dart';
 import 'package:app/features/admin/data/admin_repository.dart';
 import 'package:app/features/admin/presentation/admin_page.dart';
+import 'package:app/features/admin/presentation/admin_settings.dart';
 import 'package:app/features/auth/application/auth_controller.dart';
 import 'package:dio/dio.dart';
 import 'package:flutter_dotenv/flutter_dotenv.dart';
@@ -48,6 +52,8 @@ final _lists = [
 
 class _Repo extends AdminRepository {
   _Repo() : super(Dio());
+  @override
+  Future<Map<String, dynamic>> demoStatus() async => {'enabled': true, 'code': 'demo', 'built_at': '2026-12-08T21:30:00Z'};
   @override
   Future<Map<String, dynamic>> legal() async => {
     'values': {'operator_name': '$_long Private Limited', 'prices_terms': '$_long. ' * 6},
@@ -267,8 +273,32 @@ void main() {
       await _tab(t, 'Plans');
       expect(find.textContaining('Standard (100 acres'), findsOneWidget);
     },
+    'Settings (M15)': (t) async {
+      await _tab(t, 'Settings');
+      final list = find.descendant(of: find.byType(AdminSettingsTab), matching: find.byType(Scrollable)).first;
+      Future<void> see(String key, String reason) async {
+        await t.scrollUntilVisible(find.byKey(Key(key)), 80, scrollable: list);
+        await t.ensureVisible(find.byKey(Key(key)));
+        await t.pumpAndSettle();
+        _onScreen(find.byKey(Key(key)), reason);
+      }
+
+      await see('demo-reset', 'demo reset (moved from Farms)');
+      await see('admin-change-password', 'change password');
+      await t.tap(find.byKey(const Key('admin-change-password')));
+      await t.pumpAndSettle();
+      await t.ensureVisible(find.byKey(const Key('admin-pw-save')));
+      await t.pumpAndSettle();
+      _onScreen(find.byKey(const Key('admin-pw-save')), 'change password button');
+      await t.tap(find.text('Cancel'));
+      await t.pumpAndSettle();
+      await see('admin-sign-out-everywhere', 'sign out everywhere');
+    },
   };
-  setUpAll(() => dotenv.loadFromString(envString: 'PRIVACY_URL=https://x/privacy.html'));
+  setUpAll(() async {
+    dotenv.loadFromString(envString: 'PRIVACY_URL=https://x/privacy.html');
+    await LocalCache.initAt(Directory.systemTemp.createTempSync('admin-resp').path);
+  });
   for (final s in _sizes.entries) {
     for (final c in cases.entries) {
       for (final scale in [1.0, 1.5]) {

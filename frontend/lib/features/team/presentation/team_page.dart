@@ -9,6 +9,7 @@ import '../../../core/network/api_exception.dart';
 import '../../../l10n/gen/app_localizations.dart';
 import '../../../shared/widgets/adaptive_fab.dart';
 import '../../../shared/widgets/paged_list_view.dart';
+import '../../money/presentation/money_page.dart';
 import '../application/team_controllers.dart';
 import '../data/team_repository.dart';
 
@@ -17,8 +18,8 @@ void _snack(BuildContext context, String text) =>
 
 void _error(BuildContext context, Object e) => _snack(context, ApiException.from(e).message);
 
-/// More → People & access: members (add with a one-time password, role, title, enable/disable,
-/// reset password, remove) and roles (permission matrix). Tabs the role cannot view are left out.
+/// More → Team: members (add with a one-time password, role, title, enable/disable, reset password, remove), roles
+/// (permission matrix) and the crew's attendance (M15, before in Money). Tabs the role cannot view are left out.
 class TeamPage extends ConsumerStatefulWidget {
   const TeamPage({super.key});
 
@@ -42,6 +43,7 @@ class _TeamPageState extends ConsumerState<TeamPage> with TickerProviderStateMix
     final tabs = [
       if (ref.watch(canProvider('members.view'))) 'members',
       if (ref.watch(canProvider('roles.view'))) 'roles',
+      if (ref.watch(canProvider('attendance.create'))) 'attendance',
     ];
     if (_tc == null || tabs.length != _len) {
       _tc?.dispose();
@@ -71,7 +73,18 @@ class _TeamPageState extends ConsumerState<TeamPage> with TickerProviderStateMix
             ? null
             : TabBar(
                 controller: _tc,
-                tabs: [for (final t in tabs) Tab(text: t == 'members' ? l.members : l.roles)],
+                isScrollable: tabs.length > 2,
+                tabs: [
+                  for (final t in tabs)
+                    Tab(
+                      key: Key('team-tab-$t'),
+                      text: switch (t) {
+                        'members' => l.members,
+                        'roles' => l.roles,
+                        _ => l.attendance,
+                      },
+                    ),
+                ],
               ),
       ),
       floatingActionButton: fab,
@@ -79,7 +92,14 @@ class _TeamPageState extends ConsumerState<TeamPage> with TickerProviderStateMix
           ? EmptyState(icon: Icons.lock_outline, title: l.team)
           : TabBarView(
               controller: _tc,
-              children: [for (final t in tabs) t == 'members' ? const _MembersList() : const _RolesList()],
+              children: [
+                for (final t in tabs)
+                  switch (t) {
+                    'members' => const _MembersList(),
+                    'roles' => const _RolesList(),
+                    _ => const AttendanceRoster(),
+                  },
+              ],
             ),
     );
   }

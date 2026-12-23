@@ -14,7 +14,7 @@ import '../data/ledger_repository.dart';
 import 'books_widgets.dart';
 import 'journal.dart';
 
-/// Money → Books (M13-B1): reports (trial balance, profit and loss, balance sheet, cash and bank book), the
+/// More → Books (M13-B1; in Money until M15): reports (trial balance, profit and loss, balance sheet, cash and bank book), the
 /// journal (every posted entry; manual journals added here), the chart of accounts and fiscal periods.
 /// Needs ledger.view and see_money.
 class BooksPage extends ConsumerStatefulWidget {
@@ -233,7 +233,7 @@ class _ReportsState extends ConsumerState<_Reports> {
   }
 
   void _open(Json a) => context.push(
-    '/money/books/account/${a['account_id']}?from=${widget.from}&to=${widget.to}&name=${Uri.encodeComponent('${a['code']} ${a['name']}')}',
+    '/more/books/account/${a['account_id']}?from=${widget.from}&to=${widget.to}&name=${Uri.encodeComponent('${a['code']} ${a['name']}')}',
   );
 
   Widget _diff(BuildContext context, num diff) {
@@ -428,7 +428,7 @@ Future<void> _accountActions(BuildContext context, WidgetRef ref, Json a) async 
     case 'ledger':
       final now = DateTime.now();
       await context.push(
-        '/money/books/account/${a['id']}?from=${ymd(fyStart(now))}&to=${ymd(now)}&name=${Uri.encodeComponent('${a['code']} ${a['name']}')}',
+        '/more/books/account/${a['id']}?from=${ymd(fyStart(now))}&to=${ymd(now)}&name=${Uri.encodeComponent('${a['code']} ${a['name']}')}',
       );
     case 'edit':
       await _accountDialog(context, ref, a);

@@ -628,6 +628,12 @@ Future<void> goTab(WidgetTester t, String tab) async {
   await popAll(t); // each tab keeps its own page stack
 }
 
+/// M15: a Money tab (`workers`, `expenses`, `payments`, `dues`, `budgets`, `loans`, `finance`); the tab bar scrolls.
+Future<void> goMoneyTab(WidgetTester t, String tab) async {
+  await goTab(t, 'Money');
+  await tapKey(t, Key('money-tab-$tab'));
+}
+
 /// Lazy lists: scroll the page's vertical list until [f] is built and on screen.
 Future<void> scrollTo(WidgetTester t, Finder f) async {
   final vertical = find.byWidgetPredicate((w) => w is Scrollable && w.axisDirection == AxisDirection.down);

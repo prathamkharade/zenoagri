@@ -75,7 +75,7 @@ final seeMoneyProvider = Provider<bool>((ref) => ref.watch(orgAccessProvider).va
 /// Codes that open each shell tab (any one is enough). Today and More are always shown.
 const tabViewCodes = <int, List<String>>{
   1: ['stock.view', 'purchases.view'],
-  2: ['people.view', 'attendance.create', 'expenses.view', 'payments.view'],
+  2: ['people.view', 'expenses.view', 'payments.view', 'budgets.view', 'loans.view', 'finance_records.view'],
   4: ['livestock.view'],
 };
 

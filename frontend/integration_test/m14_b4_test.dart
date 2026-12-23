@@ -78,13 +78,14 @@ Future<void> flow(WidgetTester t) async {
     await popAll(t);
   }
 
-  // ===== Money: four tabs, labelled entries
-  step('Money: Workers · Expenses · Payments · Dues, with Attendance / Budgets / Loans / Books entries');
+  // ===== Money: only tabs (M15)
+  step('Money: Workers · Expenses · Payments · Dues · Budgets · Loans · Insurance & schemes, nothing above them');
   await goMoney();
-  await pumpUntil(t, find.byKey(const Key('money-books')));
-  expect([for (final w in t.widgetList<Tab>(find.byType(Tab))) w.text], ['Workers', 'Expenses', 'Payments', 'Dues']);
-  for (final k in ['money-attendance', 'money-budgets', 'money-loans']) {
-    expect(find.byKey(Key(k)), findsOneWidget, reason: k);
+  await pumpUntil(t, find.byKey(const Key('money-tab-finance')));
+  expect([for (final w in t.widgetList<Tab>(find.byType(Tab))) w.text],
+      ['Workers', 'Expenses', 'Payments', 'Dues', 'Budgets', 'Loans', 'Insurance & schemes']);
+  for (final k in ['money-attendance', 'money-budgets', 'money-loans', 'money-books']) {
+    expect(find.byKey(Key(k)), findsNothing, reason: k);
   }
 
   step('Workers › Take attendance: whole crew marked offline, one save, replayed online');
@@ -120,14 +121,18 @@ Future<void> flow(WidgetTester t) async {
     expect(ok, isTrue, reason: 'attendance ${e.value} for ${e.key} after the replay');
   }
 
-  step('Money › Loans & finance and Books open from their labelled entries');
-  await goMoney();
-  await tapKey(const Key('money-loans'));
+  step('Money › Budgets / Loans / Insurance & schemes tabs; More › Books; More › Team › Attendance');
+  await goMoneyTab(t, 'budgets');
+  await pumpUntil(t, find.byKey(const Key('money-add-budget')));
+  await goMoneyTab(t, 'loans');
   await pumpUntil(t, find.byKey(const Key('loans-add')));
-  expect(find.text('Loans & finance'), findsWidgets);
-  await goMoney();
-  await tapKey(const Key('money-books'));
+  await goMoneyTab(t, 'finance');
+  await pumpUntil(t, find.byKey(const Key('finance-add')));
+  await goMore(t, 'more-books');
   await pumpUntil(t, find.byKey(const Key('books-tab-reports')));
+  await goMore(t, 'more-team');
+  await tapKey(const Key('team-tab-attendance'));
+  await pumpUntil(t, find.byKey(Key('att-Chandu $run-absent')));
 
   // ===== Farm: one farm → its map in one tap; Crop batches and Nursery from the map's menu
   step('More › Farm: one farm opens its map directly');

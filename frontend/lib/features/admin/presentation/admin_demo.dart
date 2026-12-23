@@ -5,7 +5,7 @@ import '../../../core/network/api_exception.dart';
 import '../application/admin_controllers.dart';
 import '../data/admin_repository.dart';
 
-/// Admin → Farms: the demo farm card (store reviewers and sales demos sign in as demo.reviewer / demo.worker).
+/// Admin → Settings (Farms until M15): the demo farm card (store reviewers and sales demos sign in as demo.reviewer / demo.worker).
 /// Shows when it was last rebuilt; super_admin can rebuild it now (everything changed on the demo is wiped).
 class DemoCard extends ConsumerStatefulWidget {
   const DemoCard({super.key, required this.canReset});

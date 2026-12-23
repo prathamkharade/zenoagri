@@ -215,7 +215,7 @@ void main() {
     final worker = make(const OrgAccess(codes: {'activities.view', 'attendance.create'}));
     addTearDown(worker.dispose);
     await worker.read(orgAccessProvider.future);
-    expect(worker.read(visibleTabsProvider), [0, 2, 3], reason: 'no stock.view → no Store tab; Work is in More');
+    expect(worker.read(visibleTabsProvider), [0, 3], reason: 'no stock.view → no Store; attendance alone opens no Money tab (M15: it is in More › Team)');
     final viewer = make(const OrgAccess(codes: {'stock.view'}));
     addTearDown(viewer.dispose);
     await viewer.read(orgAccessProvider.future);
@@ -240,7 +240,7 @@ void main() {
     await _pump(t, const TeamPage(), team: team);
     expect(find.text('Asha Owner'), findsOneWidget);
     expect(find.textContaining('Supervisor · Head · farm1.ravi · Disabled'), findsOneWidget);
-    expect(find.byType(Tab), findsNWidgets(2));
+    expect(find.byType(Tab), findsNWidgets(3), reason: 'Members · Roles · Attendance (M15)');
     await t.tap(find.byKey(const Key('team-add-member')));
     await t.pumpAndSettle();
     await t.enterText(find.byKey(const Key('member-name')), 'Mohan');

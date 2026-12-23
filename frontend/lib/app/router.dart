@@ -31,7 +31,6 @@ import '../features/livestock/presentation/group_page.dart' deferred as group_pa
 import '../features/livestock/presentation/livestock_page.dart' deferred as livestock;
 import '../features/livestock/presentation/production.dart' deferred as production;
 import '../features/loans/presentation/loan_page.dart' deferred as loan;
-import '../features/loans/presentation/loans_page.dart' deferred as loans;
 import '../features/media/media_page.dart' deferred as media;
 import '../features/money/presentation/money_page.dart' deferred as money;
 import '../features/money/presentation/payment_form_page.dart' deferred as payment_form;
@@ -171,7 +170,7 @@ final routerProvider = Provider<GoRouter>((ref) {
             routes: [
               GoRoute(
                 path: '/money',
-                builder: (_, _) => DeferredPage(money.loadLibrary, () => money.MoneyPage()),
+                builder: (_, s) => DeferredPage(money.loadLibrary, () => money.MoneyPage(initialTab: s.uri.queryParameters['tab'])),
                 routes: [
                   GoRoute(
                     path: 'payment',
@@ -184,31 +183,11 @@ final routerProvider = Provider<GoRouter>((ref) {
                     path: 'attendance',
                     builder: (_, _) => DeferredPage(money.loadLibrary, () => money.AttendancePage()),
                   ),
-                  GoRoute(
-                    path: 'budgets',
-                    builder: (_, _) => DeferredPage(money.loadLibrary, () => money.BudgetsPage()),
-                  ),
-                  GoRoute(
-                    path: 'books',
-                    builder: (_, _) => DeferredPage(books.loadLibrary, () => books.BooksPage()),
-                    routes: [
-                      GoRoute(
-                        path: 'account/:id',
-                        builder: (_, s) => DeferredPage(
-                          account_ledger.loadLibrary,
-                          () => account_ledger.AccountLedgerPage(
-                            accountId: s.pathParameters['id']!,
-                            name: s.uri.queryParameters['name'],
-                            from: s.uri.queryParameters['from'],
-                            to: s.uri.queryParameters['to'],
-                          ),
-                        ),
-                      ),
-                    ],
-                  ),
+                  // M15: Budgets and Loans are Money tabs; the loan page stays here.
+                  GoRoute(path: 'budgets', redirect: (_, _) => '/money?tab=budgets'),
                   GoRoute(
                     path: 'loans',
-                    builder: (_, _) => DeferredPage(loans.loadLibrary, () => loans.LoansPage()),
+                    redirect: (_, s) => s.fullPath == '/money/loans' ? '/money?tab=loans' : null,
                     routes: [
                       GoRoute(
                         path: ':id',
@@ -485,6 +464,24 @@ final routerProvider = Provider<GoRouter>((ref) {
                     ),
                   ),
                   GoRoute(path: 'ask', builder: (_, _) => DeferredPage(ask.loadLibrary, () => ask.AskPage())),
+                  GoRoute(
+                    path: 'books',
+                    builder: (_, _) => DeferredPage(books.loadLibrary, () => books.BooksPage()),
+                    routes: [
+                      GoRoute(
+                        path: 'account/:id',
+                        builder: (_, s) => DeferredPage(
+                          account_ledger.loadLibrary,
+                          () => account_ledger.AccountLedgerPage(
+                            accountId: s.pathParameters['id']!,
+                            name: s.uri.queryParameters['name'],
+                            from: s.uri.queryParameters['from'],
+                            to: s.uri.queryParameters['to'],
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
                   GoRoute(
                     path: 'team',
                     builder: (_, _) => DeferredPage(team.loadLibrary, () => team.TeamPage()),

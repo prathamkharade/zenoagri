@@ -10,101 +10,39 @@ import '../../ledger/presentation/books_widgets.dart';
 import '../data/loans_repository.dart';
 import 'loan_forms.dart';
 
-/// Money → Loans & finance (M13-B2): the farm's loans (tap → schedule, receive / repay) and finance records
-/// (insurance, subsidies, schemes, tax dues). Needs see_money and loans.view or finance_records.view.
-class LoansPage extends ConsumerStatefulWidget {
-  const LoansPage({super.key});
-
-  @override
-  ConsumerState<LoansPage> createState() => _LoansPageState();
+/// Money › Loans and Money › Insurance & schemes tabs (M15; before: one "Loans & finance" screen, M13-B2): the
+/// farm's loans (tap → schedule, receive / repay) and finance records (insurance, subsidies, schemes, tax dues).
+/// Needs see_money and loans.view / finance_records.view.
+Widget? loanFab(BuildContext context, WidgetRef ref) {
+  if (!ref.watch(canProvider('loans.create'))) return null;
+  return AdaptiveFab(
+    key: const Key('loans-add'),
+    onPressed: () async {
+      final row = await showLoanForm(context, ref, null);
+      if (row != null && context.mounted) {
+        ref.invalidate(loanListProvider);
+        await context.push('/money/loans/${row['id']}');
+      }
+    },
+    icon: Icons.add,
+    label: AppLocalizations.of(context).ln_addLoan,
+  );
 }
 
-enum _Tab { loans, finance }
-
-class _LoansPageState extends ConsumerState<LoansPage> with TickerProviderStateMixin {
-  TabController? _tc;
-  List<_Tab> _tabs = const [];
-
-  @override
-  void dispose() {
-    _tc?.dispose();
-    super.dispose();
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final l = AppLocalizations.of(context);
-    final tabs = [
-      if (ref.watch(canProvider('loans.view'))) _Tab.loans,
-      if (ref.watch(canProvider('finance_records.view'))) _Tab.finance,
-    ];
-    if (_tc == null || tabs.length != _tabs.length) {
-      _tc?.dispose();
-      _tc = TabController(length: tabs.length, vsync: this)..addListener(() => setState(() {}));
-      _tabs = tabs;
-    }
-    final current = tabs.isEmpty ? null : tabs[_tc!.index.clamp(0, tabs.length - 1)];
-    final fab = switch (current) {
-      _Tab.loans when ref.watch(canProvider('loans.create')) => AdaptiveFab(
-        key: const Key('loans-add'),
-        onPressed: () async {
-          final row = await showLoanForm(context, ref, null);
-          if (row != null && context.mounted) {
-            ref.invalidate(loanListProvider);
-            await context.push('/money/loans/${row['id']}');
-          }
-        },
-        icon: Icons.add,
-        label: l.ln_addLoan,
-      ),
-      _Tab.finance when ref.watch(canProvider('finance_records.create')) => AdaptiveFab(
-        key: const Key('finance-add'),
-        onPressed: () async {
-          if (await showFinanceForm(context, ref, null)) ref.invalidate(financeListProvider);
-        },
-        icon: Icons.add,
-        label: l.ln_addRecord,
-      ),
-      _ => null,
-    };
-    return Scaffold(
-      appBar: AppBar(
-        title: Text(l.ln_title),
-        bottom: tabs.length < 2
-            ? null
-            : TabBar(
-                controller: _tc,
-                tabs: [
-                  for (final t in tabs)
-                    Tab(
-                      key: Key('loans-tab-${t.name}'),
-                      text: switch (t) {
-                        _Tab.loans => l.ln_loans,
-                        _Tab.finance => l.ln_finance,
-                      },
-                    ),
-                ],
-              ),
-      ),
-      floatingActionButton: fab,
-      body: tabs.isEmpty
-          ? EmptyState(icon: Icons.lock_outline, title: l.ln_title)
-          : TabBarView(
-              controller: _tc,
-              children: [
-                for (final t in tabs)
-                  switch (t) {
-                    _Tab.loans => const _LoanList(),
-                    _Tab.finance => const _FinanceList(),
-                  },
-              ],
-            ),
-    );
-  }
+Widget? financeFab(BuildContext context, WidgetRef ref) {
+  if (!ref.watch(canProvider('finance_records.create'))) return null;
+  return AdaptiveFab(
+    key: const Key('finance-add'),
+    onPressed: () async {
+      if (await showFinanceForm(context, ref, null)) ref.invalidate(financeListProvider);
+    },
+    icon: Icons.add,
+    label: AppLocalizations.of(context).ln_addRecord,
+  );
 }
 
-class _LoanList extends ConsumerWidget {
-  const _LoanList();
+class LoanList extends ConsumerWidget {
+  const LoanList({super.key});
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
@@ -140,8 +78,8 @@ class _LoanList extends ConsumerWidget {
   }
 }
 
-class _FinanceList extends ConsumerWidget {
-  const _FinanceList();
+class FinanceList extends ConsumerWidget {
+  const FinanceList({super.key});
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {

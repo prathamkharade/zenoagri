@@ -83,27 +83,30 @@ A tab shows only when the role can view one of its parts (`tabViewCodes`); Today
 - Store `/store`: stock items (balances, issue, adjust, transfer, low stock), purchases (`/store/item/:id`,
   `/store/purchase`, `/store/po/:id`, `/store/rules`): only these two tabs (`StockPage(only: …)`); Items needs
   `stock.view`, so a purchases-only role (accountant) sees just Purchases, without a tab bar.
-- Money `/money`: tabs Workers (with "Take attendance") · Expenses · Payments · Dues; above them labelled entries
-  (`MoneyEntries`) Attendance `/money/attendance` (`attendance.create`), Budgets `/money/budgets`, Loans & finance
-  `/money/loans`, Books `/money/books` (each with its view code and `see_money`).
+- Money `/money` (M15: only tabs, nothing above them; `?tab=<name>` opens one): Workers (with "Take attendance" →
+  `/money/attendance`) · Expenses · Payments · Dues · Budgets (`budgets.view`) · Loans (`loans.view`, loan page
+  `/money/loans/:id`) · Insurance & schemes (`finance_records.view`); the last three also need `see_money`. Old
+  `/money/budgets` and `/money/loans` redirect to their tab, `/money/books…` to `/more/books…`.
 - Animals `/livestock` (only when livestock is on).
 - More `/more`: one row per entry, each opening its own screen (`moreEntries` in `settings_page.dart`) —
   Farm `/more/farm` (farms → map → plot grid → plant; a one-farm account opens its map directly, `?all=1` shows the
   list; Crop batches `/more/farm/batches` and Nursery `/more/farm/nursery` as chips on the list and in the map's
   menu) · Work `/more/work` (tasks, observations, schedules) · Harvest & sales `/more/sales` (lots, sales, scan, recall) · Insights `/more/insights` · Ask your farm
   `/more/ask` · Weather `/more/weather` · Machines & meters `/more/machines` · Records & cover `/more/records` ·
-  Visitor register `/more/visitors` · Files `/more/files`; heading **Buying & transport**: Purchase requests,
+  Visitor register `/more/visitors` · Files `/more/files` · Books `/more/books` (`ledger.view` + `see_money`, M15) ·
+  Team `/more/team` (tabs Members · Roles · Attendance, the last with `attendance.create`) · Approvals
+  `/more/approvals`; heading **Buying & transport**: Purchase requests,
   RFQs & quotes, Trips, Vendors & parties, Market prices (`/more/buying/{requests,rfqs,trips,parties,prices}`, each
   its own one-list screen, no tab bar, the list's name as title; forms
-  and detail pages `/more/buying/{request,rfq-form,rfq/:id,trip-form,trip/:id}`); heading **Settings**: Team, Approvals,
-  Alerts & costs, Notifications, Farm settings, theme, language, privacy consents, download my data, privacy policy,
+  and detail pages `/more/buying/{request,rfq-form,rfq/:id,trip-form,trip/:id}`); heading **Settings**: Alerts & costs, Notifications, Farm settings, theme, language, privacy consents, download my data, privacy policy,
   terms, licences, sign out (here / everywhere), delete account. Admin panel row at the top for platform staff.
 - Old paths (`/farm/...`, `/work/...`, `/settings/...`, `/stock`, `/settings/people`, `.../edit`) redirect via
   `app/legacy_routes.dart`; `test/m14_b1_test.dart` checks every old path, every server `FixPath`/search path and
   every old Settings item.
 - Admin shell (platform roles only, `/admin`): Farms (enrol, plan, limits, suspend, reset owner password),
   Catalogue (search, edit, approve queue, merge duplicates), Lookup lists, Countries & units, Plans, Admin
-  users, Audit log.
+  users, Audit log, and (M15, every platform role) Settings: own account, theme, change password, sign out here /
+  everywhere, the demo farm card (super_admin/support; reset super_admin only). No link to the farmers' More page.
 Large-farm display rule: always aggregate first (farm → block → field tiles with KPIs and badges) and render
 plant-level detail only for the visible plot. Grids switch to a heat-map level of detail when cells are
 smaller than 4 px. Nothing relies on colour alone.
@@ -158,6 +161,7 @@ Full rules: RULES.md §15. Vulnerability reports: `SECURITY.md` (GitHub private 
 | M12 | Livestock, herd, dairy, poultry, grazing/fodder (framework 13–14), in batches B1–B6 below ("Start M12-B<n>") | each batch: its check + `task test` + `task lint` + Android e2e; B6 = full regression ×3 |
 | M13 | Business & site: double-entry ledger, loans + finance records, procurement (RFQ/quotes/PO/GRN/vendor scores), trips + cold chain, nursery batches, weather damage, electricity bills, solar ROI, market prices, visitor register — batches B1–B8 below ("Start M13-B<n>") | each batch: its check + `task test` + `task lint` + Android e2e; B8 = full regression ×3 |
 | M14 | Simpler daily journey: new navigation (Today · Store · Money · Animals · More; Farm, Work, Sales and buying inside More as separate entries), one Record sheet for every daily entry, dark-mode fixes — batches B1–B6 below ("Start M14-B<n>"); no feature removed | each batch: its check + `task test` + `task lint` + its Android e2e + screen matrix; B6 = full regression ×3 |
+| M15 | Tidier Money and More (no batches): Money only tabs (Workers · Expenses · Payments · Dues · Budgets · Loans · Insurance & schemes), attendance a Team tab, Books / Team / Approvals own More rows; admin panel Settings tab (own account, demo card) instead of the gear to the farmers' More page | `task test` + `task lint` + affected Android journeys + screen matrices |
 
 ### M10c backlog plan (decided 2026-12-07; "Start M10c-B<n>")
 Decisions (user, 2026-12-07): **FCM push** built fully, tested against a fake FCM server, off until a service
@@ -1133,6 +1137,16 @@ that did not move stay the same (tests); no data, API or permission changes exce
   (runner resets the demo for it): Today → Record harvest → Record sale → Money › Workers › Pay wages, **21.9 s**
   end to end. Play Store screenshots retaken with the new bar (+ `01_today`, `08_store`). `docs/FRONTEND.md`
   navigation section, TESTING rows for farmer day and screenshots. No Go change. M14 done.
+  Next: owner's pre-launch list below. Open TODOs: none.
+- **M15 done (2026-12-23)**: tidier Money and More, no batches. Money has only tabs: Workers · Expenses · Payments ·
+  Dues · Budgets · Loans · Insurance & schemes (`MoneyPage(initialTab:)`, `?tab=`); the Attendance / Budgets /
+  Loans & finance / Books buttons are gone (Workers › Take attendance stays). Attendance is a More › Team tab (Team
+  row also shows for `attendance.create`); Books, Team and Approvals are More rows above the Settings heading
+  (`MoreEntry.money` hides Books without see_money). The Money bar tab no longer opens for `attendance.create` alone.
+  Old `/money/budgets`, `/money/loans` redirect to their tab, `/money/books…` to `/more/books…`. Admin panel: the gear
+  (→ farmers' More page) is replaced by a Settings tab (`admin_settings.dart`: account, theme, change password, sign
+  out here/everywhere, demo card moved from Farms). Tests: new `test/m15_test.dart`, m14_b4/team/responsive/admin
+  matrix updated; device journeys use `goMoneyTab` / `more-books`. Checks: Flutter 5511 + analyze, go vet/govulncheck, all 23 Android journeys green. No Go change.
   Next: owner's pre-launch list below. Open TODOs: none.
 - Before launch (owner): buy the India VPS, follow DEPLOYMENT.md, set
   `DEMO_ENABLED/DEMO_PASSWORD`, make the Play upload key, fill the Play forms from STORE.md.

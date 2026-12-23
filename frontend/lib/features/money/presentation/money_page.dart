@@ -8,6 +8,7 @@ import '../../../core/pagination/paged.dart';
 import '../../../l10n/gen/app_localizations.dart';
 import '../../../shared/widgets/adaptive_fab.dart';
 import '../../../shared/widgets/paged_list_view.dart';
+import '../../loans/presentation/loans_page.dart';
 import '../application/money_controllers.dart';
 import '../data/money_repository.dart';
 import 'money_more.dart';
@@ -24,16 +25,18 @@ final _expenseCategoriesProvider = FutureProvider.autoDispose.family<List<MoneyL
 String _ymd(DateTime d) =>
     '${d.year.toString().padLeft(4, '0')}-${d.month.toString().padLeft(2, '0')}-${d.day.toString().padLeft(2, '0')}';
 
-/// Money tab: Workers (balance, Take attendance) · Expenses · Payments · Dues, with Attendance, Budgets, Loans and
-/// Books as labelled entries above the tabs (M14-B4). Tabs the role cannot view are left out.
+/// Money tab (M15): Workers (balance, Take attendance) · Expenses · Payments · Dues · Budgets · Loans · Insurance &
+/// schemes, nothing above the tabs (attendance lives in More › Team, Books in More › Books). Tabs the role cannot
+/// view are left out. [initialTab] (`?tab=`, an enum name) opens one: old `/money/budgets` and `/money/loans` use it.
 class MoneyPage extends ConsumerStatefulWidget {
-  const MoneyPage({super.key});
+  const MoneyPage({super.key, this.initialTab});
+  final String? initialTab;
 
   @override
   ConsumerState<MoneyPage> createState() => _MoneyPageState();
 }
 
-enum _Tab { workers, expenses, payments, dues }
+enum _Tab { workers, expenses, payments, dues, budgets, loans, finance }
 
 class _MoneyPageState extends ConsumerState<MoneyPage> with TickerProviderStateMixin {
   TabController? _tc;
@@ -45,19 +48,34 @@ class _MoneyPageState extends ConsumerState<MoneyPage> with TickerProviderStateM
     super.dispose();
   }
 
+  /// The shell keeps this page alive: a later `/money?tab=…` link switches the tab.
+  @override
+  void didUpdateWidget(MoneyPage old) {
+    super.didUpdateWidget(old);
+    final i = _tabs.indexWhere((t) => t.name == widget.initialTab);
+    if (widget.initialTab != old.initialTab && i >= 0) _tc?.index = i;
+  }
+
   @override
   Widget build(BuildContext context) {
     final l = AppLocalizations.of(context);
+    final money = ref.watch(seeMoneyProvider);
     final tabs = [
       if (ref.watch(canProvider('people.view'))) _Tab.workers,
       if (ref.watch(canProvider('expenses.view'))) _Tab.expenses,
       if (ref.watch(canProvider('payments.view')) && ref.watch(seeMoneyProvider)) _Tab.payments,
       if ((ref.watch(canProvider('payments.view')) || ref.watch(canProvider('sales.view'))) && ref.watch(seeMoneyProvider))
         _Tab.dues,
+      if (ref.watch(canProvider('budgets.view')) && money) _Tab.budgets,
+      if (ref.watch(canProvider('loans.view')) && money) _Tab.loans,
+      if (ref.watch(canProvider('finance_records.view')) && money) _Tab.finance,
     ];
     if (_tc == null || tabs.length != _tabs.length) {
+      final want = tabs.indexWhere((t) => t.name == widget.initialTab);
+      final keep = _tc == null ? -1 : tabs.indexOf(_tabs[_tc!.index.clamp(0, _tabs.length - 1)]);
       _tc?.dispose();
-      _tc = TabController(length: tabs.length, vsync: this)..addListener(() => setState(() {}));
+      _tc = TabController(length: tabs.length, vsync: this, initialIndex: _tc == null ? (want < 0 ? 0 : want) : (keep < 0 ? 0 : keep))
+        ..addListener(() => setState(() {}));
       _tabs = tabs;
     }
     final current = tabs.isEmpty ? null : tabs[_tc!.index.clamp(0, tabs.length - 1)];
@@ -72,6 +90,10 @@ class _MoneyPageState extends ConsumerState<MoneyPage> with TickerProviderStateM
         icon: Icons.payments_outlined,
         label: l.addPayment,
       ),
+      _Tab.budgets when ref.watch(canProvider('budgets.create')) =>
+        AdaptiveFab(key: const Key('money-add-budget'), onPressed: () => addBudget(context, ref), icon: Icons.add, label: l.addBudget),
+      _Tab.loans => loanFab(context, ref),
+      _Tab.finance => financeFab(context, ref),
       _ => null,
     };
     return Scaffold(
@@ -85,24 +107,24 @@ class _MoneyPageState extends ConsumerState<MoneyPage> with TickerProviderStateM
                 tabs: [
                   for (final t in tabs)
                     Tab(
+                      key: Key('money-tab-${t.name}'),
                       text: switch (t) {
                         _Tab.workers => l.workers,
                         _Tab.expenses => l.expenses,
                         _Tab.payments => l.payments,
                         _Tab.dues => l.dues,
+                        _Tab.budgets => l.budgets,
+                        _Tab.loans => l.ln_loans,
+                        _Tab.finance => l.ln_finance,
                       },
                     ),
                 ],
               ),
       ),
       floatingActionButton: fab,
-      body: Column(
-        children: [
-          const MoneyEntries(),
-          Expanded(
-            child: tabs.isEmpty
-                ? (MoneyEntries.any(ref) ? const SizedBox.shrink() : EmptyState(icon: Icons.lock_outline, title: l.money))
-                : TabBarView(
+      body: tabs.isEmpty
+          ? EmptyState(icon: Icons.lock_outline, title: l.money)
+          : TabBarView(
               controller: _tc,
               children: [
                 for (final t in tabs)
@@ -111,12 +133,12 @@ class _MoneyPageState extends ConsumerState<MoneyPage> with TickerProviderStateM
                     _Tab.expenses => const _ExpensesList(),
                     _Tab.payments => const PaymentsList(),
                     _Tab.dues => const DuesView(),
+                    _Tab.budgets => const BudgetsList(),
+                    _Tab.loans => const LoanList(),
+                    _Tab.finance => const FinanceList(),
                   },
               ],
             ),
-          ),
-        ],
-      ),
     );
   }
 
@@ -150,88 +172,14 @@ Future<void> addExpense(BuildContext context, WidgetRef ref) async {
   }
 }
 
-/// Attendance, Budgets, Loans and Books as labelled entries at the top of Money (M14-B4), each its own screen.
-class MoneyEntries extends ConsumerWidget {
-  const MoneyEntries({super.key});
-
-  static List<({String key, IconData icon, String path})> _items(WidgetRef ref) {
-    final money = ref.watch(seeMoneyProvider);
-    return [
-      if (ref.watch(canProvider('attendance.create'))) (key: 'money-attendance', icon: Icons.fact_check_outlined, path: '/money/attendance'),
-      if (ref.watch(canProvider('budgets.view')) && money) (key: 'money-budgets', icon: Icons.savings_outlined, path: '/money/budgets'),
-      if ((ref.watch(canProvider('loans.view')) || ref.watch(canProvider('finance_records.view'))) && money)
-        (key: 'money-loans', icon: Icons.account_balance_outlined, path: '/money/loans'),
-      if (ref.watch(canProvider('ledger.view')) && money) (key: 'money-books', icon: Icons.menu_book_outlined, path: '/money/books'),
-    ];
-  }
-
-  static bool any(WidgetRef ref) => _items(ref).isNotEmpty;
-
-  @override
-  Widget build(BuildContext context, WidgetRef ref) {
-    final l = AppLocalizations.of(context);
-    final items = _items(ref);
-    if (items.isEmpty) return const SizedBox.shrink();
-    return ContentWidth(
-      child: Padding(
-        padding: const EdgeInsets.fromLTRB(Tokens.sm, Tokens.sm, Tokens.sm, 0),
-        child: _row(
-          context,
-          [
-            for (final i in items)
-              ActionChip(
-                key: Key(i.key),
-                avatar: Icon(i.icon),
-                label: Text(switch (i.key) {
-                  'money-attendance' => l.attendance,
-                  'money-budgets' => l.budgets,
-                  'money-loans' => l.ln_title,
-                  _ => l.bk_books,
-                }),
-                onPressed: () => context.push(i.path),
-              ),
-          ],
-        ),
-      ),
-    );
-  }
-
-  /// Short screens (landscape phones): one row that scrolls sideways, so the tab's list keeps its height.
-  static Widget _row(BuildContext context, List<Widget> chips) {
-    if (MediaQuery.sizeOf(context).height >= 480) {
-      return Wrap(spacing: Tokens.sm, runSpacing: Tokens.xs, children: chips);
-    }
-    return SingleChildScrollView(
-      scrollDirection: Axis.horizontal,
-      child: Row(children: [for (final c in chips) Padding(padding: const EdgeInsets.only(right: Tokens.sm), child: c)]),
-    );
-  }
-}
-
-/// Budgets on their own screen (Money › Budgets).
-class BudgetsPage extends ConsumerWidget {
-  const BudgetsPage({super.key});
-
-  @override
-  Widget build(BuildContext context, WidgetRef ref) {
-    final l = AppLocalizations.of(context);
-    return Scaffold(
-      appBar: AppBar(title: Text(l.budgets)),
-      floatingActionButton: !ref.watch(canProvider('budgets.create'))
-          ? null
-          : AdaptiveFab(key: const Key('money-add-budget'), onPressed: () => addBudget(context, ref), icon: Icons.add, label: l.addBudget),
-      body: const BudgetsList(),
-    );
-  }
-}
-
-/// Attendance for the whole crew on one screen (Today › Record); the same roster as the Money tab.
+/// Attendance for the whole crew on one screen (Today › Record, Money › Workers › Take attendance); the same roster
+/// as More › Team › Attendance.
 class AttendancePage extends StatelessWidget {
   const AttendancePage({super.key});
 
   @override
   Widget build(BuildContext context) =>
-      Scaffold(appBar: AppBar(title: Text(AppLocalizations.of(context).attendance)), body: const _AttendanceRoster());
+      Scaffold(appBar: AppBar(title: Text(AppLocalizations.of(context).attendance)), body: const AttendanceRoster());
 }
 
 class _WorkersList extends ConsumerWidget {
@@ -291,14 +239,14 @@ class _WorkersList extends ConsumerWidget {
 
 /// One day's roster: every active worker with a status choice; saved in one request
 /// (through the Outbox, so it works offline). Re-saving a day updates it.
-class _AttendanceRoster extends ConsumerStatefulWidget {
-  const _AttendanceRoster();
+class AttendanceRoster extends ConsumerStatefulWidget {
+  const AttendanceRoster({super.key});
 
   @override
-  ConsumerState<_AttendanceRoster> createState() => _AttendanceRosterState();
+  ConsumerState<AttendanceRoster> createState() => _AttendanceRosterState();
 }
 
-class _AttendanceRosterState extends ConsumerState<_AttendanceRoster> {
+class _AttendanceRosterState extends ConsumerState<AttendanceRoster> {
   DateTime _day = DateTime.now();
   final Map<String, String> _marks = {};
   List<MoneyRow>? _people;

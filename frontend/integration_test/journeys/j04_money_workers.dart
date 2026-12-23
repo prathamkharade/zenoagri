@@ -49,9 +49,7 @@ Future<void> moneyWorkersJourney(WidgetTester t) async {
 
   step('money UI: attendance');
   await t.tap(find.byTooltip('Back'));
-  await pumpUntil(t, find.text('Attendance'));
-  await settle(t);
-  await t.tap(find.text('Attendance'));
+  await tapKey(t, const Key('workers-take-attendance')); // M15: no Attendance button above the tabs
   await pumpUntil(t, find.byKey(Key('att-Ramesh $run-present')));
   await settle(t);
   await t.tap(find.byKey(Key('att-Ramesh $run-present')));

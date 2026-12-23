@@ -50,7 +50,6 @@ import 'package:app/features/livestock/presentation/livestock_specs.dart' show a
 import 'package:app/features/livestock/presentation/production.dart';
 import 'package:app/features/loans/data/loans_repository.dart' hide Json;
 import 'package:app/features/loans/presentation/loan_page.dart';
-import 'package:app/features/loans/presentation/loans_page.dart';
 import 'package:app/features/media/media_page.dart';
 import 'package:app/features/money/data/money_repository.dart';
 import 'package:app/features/money/presentation/money_page.dart';
@@ -1072,7 +1071,7 @@ void main() {
     'Approvals': () => const ApprovalsPage(),
     'Money': () => const MoneyPage(),
     'Attendance': () => const AttendancePage(),
-    'Budgets (M14-B4)': () => const BudgetsPage(),
+    'Money: budgets tab (M15)': () => const MoneyPage(initialTab: 'budgets'),
     'Expenses': () => const MoneyPage(),
     'Worker': () => const WorkerPage(personId: 'w1'),
     'Record': () => const RecordForm(table: 'activities'),
@@ -1125,7 +1124,7 @@ void main() {
     'Purchase form': () => const PurchaseFormPage(purchaseId: 'p1'),
     'Approval rules + rule dialog': () => const ApprovalRulesPage(),
     'Money: payments': () => const MoneyPage(),
-    'Money: budgets + budget dialog': () => const BudgetsPage(),
+    'Money: budgets + budget dialog': () => const MoneyPage(initialTab: 'budgets'),
     'Money: dues': () => const MoneyPage(),
     'Payment form': () => const PaymentFormPage(paymentId: 'pay1'),
     'Sale form': () => const SaleFormPage(),
@@ -1213,11 +1212,11 @@ void main() {
     'Books: add period': () => const BooksPage(),
     'Account ledger': () => const AccountLedgerPage(accountId: 'a2', name: '1400 $_acctLong'),
     // M13-B2: loans and finance records — lists, the loan page and every form
-    'Loans: list': () => const LoansPage(),
-    'Loans: loan form': () => const LoansPage(),
-    'Loans: new lender': () => const LoansPage(),
-    'Loans: finance': () => const LoansPage(),
-    'Loans: finance form': () => const LoansPage(),
+    'Loans: list': () => const MoneyPage(initialTab: 'loans'),
+    'Loans: loan form': () => const MoneyPage(initialTab: 'loans'),
+    'Loans: new lender': () => const MoneyPage(initialTab: 'loans'),
+    'Loans: finance': () => const MoneyPage(initialTab: 'finance'),
+    'Loans: finance form': () => const MoneyPage(initialTab: 'finance'),
     'Loans: loan page': () => const LoanPage(loanId: 'ln1'),
     'Loans: repay': () => const LoanPage(loanId: 'ln1'),
     'Loans: receive': () => const LoanPage(loanId: 'ln1'),
@@ -2468,11 +2467,9 @@ Future<void> _loans(WidgetTester t, String what) async {
       await tap(find.byKey(const Key('loan-preview')));
       await reach(find.byKey(const Key('loan-save')));
     case 'finance':
-      await tap(find.byKey(const Key('loans-tab-finance')));
       expect(find.byKey(const Key('finance-f0')), findsOneWidget);
       expect(find.byKey(const Key('finance-add')).hitTestable(), findsOneWidget);
     case 'finance form':
-      await tap(find.byKey(const Key('loans-tab-finance')));
       await tap(find.byKey(const Key('finance-f0')));
       await reach(find.byKey(const Key('finance-save')));
     case 'loan page':

@@ -1,6 +1,5 @@
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:go_router/go_router.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../../app/theme/app_theme.dart';
@@ -10,9 +9,9 @@ import '../../../shared/widgets/paged_list_view.dart';
 import '../../auth/application/auth_controller.dart';
 import '../application/admin_controllers.dart';
 import '../data/admin_repository.dart';
-import 'admin_demo.dart';
 import 'admin_legal.dart';
 import 'admin_ref.dart';
+import 'admin_settings.dart';
 
 /// Platform admin panel (/admin). Staff-only and English-only: farmers never see it.
 /// Each tab is shown only to the platform roles the server allows for it.
@@ -42,6 +41,11 @@ class AdminPage extends ConsumerWidget {
           const Tab(icon: Icon(Icons.gavel_outlined), text: 'Legal pages'),
           LegalTab(canEdit: role == 'super_admin'),
         ),
+      if (ops || catalog)
+        (
+          const Tab(key: Key('admin-tab-settings'), icon: Icon(Icons.settings_outlined), text: 'Settings'),
+          AdminSettingsTab(ops: ops, superAdmin: role == 'super_admin'),
+        ),
     ];
     if (tabs.isEmpty) return const Scaffold(body: Center(child: Text('Platform staff only')));
     return DefaultTabController(
@@ -49,13 +53,6 @@ class AdminPage extends ConsumerWidget {
       child: Scaffold(
         appBar: AppBar(
           title: const Text('Admin panel'),
-          actions: [
-            IconButton(
-              tooltip: 'Settings',
-              icon: const Icon(Icons.settings_outlined),
-              onPressed: () => context.go('/more'),
-            ),
-          ],
           bottom: TabBar(isScrollable: true, tabs: [for (final t in tabs) t.$1]),
         ),
         body: TabBarView(children: [for (final t in tabs) t.$2]),
@@ -112,7 +109,6 @@ class _FarmsTab extends ConsumerWidget {
       ),
       body: Column(
         children: [
-          DemoCard(canReset: superAdmin),
           _SearchField(onChanged: (q) => n.setQuery(s.query.copyWith(q: q))),
           Expanded(
             child: PagedListView<AdminOrg>(

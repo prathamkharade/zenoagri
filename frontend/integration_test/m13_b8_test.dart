@@ -85,9 +85,7 @@ Future<void> flow(WidgetTester t) async {
 
   // ===== reports: the fuel expense is the year's loss; cash in hand = 10,000 − 1,500
   step('books UI: profit and loss, balance sheet and cash book');
-  await t.tap(find.text('Money').last);
-  await settle(t);
-  await tapKey(const Key('money-books'));
+  await goMore(t, 'more-books');
   await pumpUntil(t, find.byKey(const Key('books-difference')));
   expect(
     find.descendant(of: find.byKey(const Key('books-difference')), matching: find.text('Balanced')),

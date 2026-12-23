@@ -21,7 +21,7 @@ const _shots = [
   ('02_work', '/more/work', <String>[]),
   ('03_harvest_lots', '/more/sales', <String>[]),
   ('04_money', '/money', <String>[]),
-  ('05_books', '/money/books', <String>[]),
+  ('05_books', '/more/books', <String>[]),
   ('06_animals', '/livestock', <String>[]),
   ('07_insights', '/more/insights', <String>[]),
   ('08_store', '/store', <String>[]),

@@ -76,35 +76,27 @@ Widget _money(Set<String> codes, {bool seeMoney = true}) => ProviderScope(
 List<String> _tabs(WidgetTester t) => [for (final w in t.widgetList<Tab>(find.byType(Tab))) w.text!];
 
 void main() {
-  testWidgets('Money (owner): four tabs, four labelled entries, no bare icons', (t) async {
-    await t.pumpWidget(_money(_owner));
+  testWidgets('Money (owner, M15): seven tabs, no entries above them', (t) async {
+    await t.pumpWidget(_money({..._owner, 'finance_records.view'}));
     await t.pumpAndSettle();
-    expect(_tabs(t), ['Workers', 'Expenses', 'Payments', 'Dues']);
+    expect(_tabs(t), ['Workers', 'Expenses', 'Payments', 'Dues', 'Budgets', 'Loans', 'Insurance & schemes']);
     for (final k in ['money-attendance', 'money-budgets', 'money-loans', 'money-books']) {
-      expect(find.byKey(Key(k)), findsOneWidget, reason: k);
+      expect(find.byKey(Key(k)), findsNothing, reason: '$k moved (M15)');
     }
-    expect(find.text('Attendance'), findsOneWidget);
-    expect(find.text('Budgets'), findsOneWidget);
-    expect(find.text('Loans & finance'), findsOneWidget);
-    expect(find.text('Books'), findsOneWidget);
-    expect(find.byType(IconButton), findsNothing, reason: 'Loans and Books are no longer unlabelled app-bar icons');
-    expect(find.byKey(const Key('workers-take-attendance')), findsOneWidget);
+    expect(find.byType(ActionChip), findsNothing);
+    expect(find.byType(IconButton), findsNothing);
+    expect(find.byKey(const Key('workers-take-attendance')), findsOneWidget, reason: 'Take attendance stays');
   });
 
-  testWidgets('Money without see_money: only Attendance among the entries', (t) async {
-    await t.pumpWidget(_money(_owner, seeMoney: false));
+  testWidgets('Money without see_money: no amount tabs', (t) async {
+    await t.pumpWidget(_money({..._owner, 'finance_records.view'}, seeMoney: false));
     await t.pumpAndSettle();
-    expect(find.byKey(const Key('money-attendance')), findsOneWidget);
-    for (final k in ['money-budgets', 'money-loans', 'money-books']) {
-      expect(find.byKey(Key(k)), findsNothing, reason: k);
-    }
     expect(_tabs(t), ['Workers', 'Expenses']);
   });
 
-  testWidgets('Money for a role without attendance.create: no attendance entry nor button', (t) async {
+  testWidgets('Money for a role without attendance.create: no Take attendance button', (t) async {
     await t.pumpWidget(_money(_owner.difference({'attendance.create'})));
     await t.pumpAndSettle();
-    expect(find.byKey(const Key('money-attendance')), findsNothing);
     expect(find.byKey(const Key('workers-take-attendance')), findsNothing);
   });
 
