@@ -9,11 +9,17 @@ import 'app/session_scope.dart';
 import 'core/config/env.dart';
 import 'core/storage/local_cache.dart';
 
+/// The web engine takes a URL strategy once per page load; the browser e2e starts the app again for every journey.
+var _urlStrategySet = false;
+
 /// Everything that must happen before the first frame. Keep it minimal:
 /// every millisecond here delays first paint (especially on web).
 Future<void> bootstrap(Widget Function() app) async {
   WidgetsFlutterBinding.ensureInitialized();
-  usePathUrlStrategy(); // /farm instead of /#/farm (server rewrites to index.html)
+  if (!_urlStrategySet) {
+    _urlStrategySet = true;
+    usePathUrlStrategy(); // /farm instead of /#/farm (server rewrites to index.html)
+  }
 
   await Future.wait([Env.load(), LocalCache.init()]);
 
