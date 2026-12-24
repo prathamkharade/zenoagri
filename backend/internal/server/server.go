@@ -28,8 +28,8 @@ import (
 	"app/internal/demo"
 	"app/internal/insights"
 	"app/internal/ledger"
-	"app/internal/market"
 	"app/internal/legal"
+	"app/internal/market"
 	"app/internal/media"
 	"app/internal/money"
 	"app/internal/orgs"
@@ -298,7 +298,7 @@ func NewWorker(d *kit.Deps, email notify.EmailSender, sms notify.SMSSender) *job
 	w.Every(15*time.Minute, "push.digest", push.Digest(d.DB, sender != nil))
 	w.Every(10*time.Minute, "jobs.maintenance", jobs.Maintenance(d.DB))
 	w.Every(time.Hour, "orgs.purge", orgs.PurgeDue(d)) // farms whose owner asked for deletion, after the grace period
-	if d.Cfg.DemoEnabled { // once a day after 03:00 India time (demo.Due)
+	if d.Cfg.DemoEnabled {                             // once a day after 03:00 India time (demo.Due)
 		w.Every(time.Hour, "demo.reset", func(ctx context.Context) error {
 			if due, err := demo.Due(ctx, d, time.Now()); err != nil || !due {
 				return err

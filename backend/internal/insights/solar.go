@@ -90,7 +90,7 @@ func SolarROI(in SolarIn) SolarOut {
 		m.SelfUsed = math.Max(m.Generated-m.Exported, 0)
 		gen += m.Generated
 		if in.Tariff != nil && (m.Exported == 0 || in.ExportRate != nil) {
-			s := m.SelfUsed * *in.Tariff - m.OM
+			s := m.SelfUsed**in.Tariff - m.OM
 			if in.ExportRate != nil {
 				s += m.Exported * *in.ExportRate
 			}
