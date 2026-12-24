@@ -1148,6 +1148,13 @@ that did not move stay the same (tests); no data, API or permission changes exce
   out here/everywhere, demo card moved from Farms). Tests: new `test/m15_test.dart`, m14_b4/team/responsive/admin
   matrix updated; device journeys use `goMoneyTab` / `more-books`. Checks: Flutter 5511 + analyze, go vet/govulncheck, all 23 Android journeys green. No Go change.
   Next: owner's pre-launch list below. Open TODOs: none.
+- **Search, filters and exact places (2026-12-24)**: migration 0041. Fixed: Vendors & parties asked for a sort it does not
+  have; every relevance search (`q` + `sort=relevance`) was a 500 (empty sort column in the SELECT); member search was
+  refused. One shared bar (`ListTools`, FRONTEND.md) puts search and filter chips on every long list; `TestAppLists` +
+  `list_tools_test.dart` hold app queries and endpoints together (`testdata/app_lists.json`). Machines, meters, sensors,
+  soil tests, irrigation, incidents, waste and ecology records take farm → block → field → plot (`PlacePicker`,
+  `platform/place`); a fitted meter follows its machine; service/repair tasks are raised at the machine's place.
+  Deliberately without: approvals and alerts (short inboxes).
 - **Farm map after the first real-farm demo (2026-12-24)**: the owner could not delete, reshape or move anything.
   Now: hold a shape (or select it in Edit layout) → Edit details / Move or change shape / Delete with a 10 s Undo
   (`POST /v1/<table>/:id/restore`); farms too (farm list menu, map menu). New areas open "Tap corners"; roads, canals

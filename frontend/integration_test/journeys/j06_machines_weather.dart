@@ -6,12 +6,24 @@ import 'package:material_ui/material_ui.dart';
 
 import '../e2e_support.dart';
 
+/// Waits until a row has left the list (search or filter applied).
+Future<void> pumpGone(WidgetTester t, Finder f) async {
+  for (var i = 0; i < 100 && f.evaluate().isNotEmpty; i++) {
+    await t.pump(const Duration(milliseconds: 100));
+  }
+  expect(f, findsNothing);
+}
+
 Future<void> machinesWeatherJourney(WidgetTester t) async {
   final run = runId();
   step('setup: org with a farm (API)');
   final o = await newOrg('e2emach');
   final a = o.api;
-  await o.post('/v1/farms', {'name': 'Home $run'});
+  final farm = await o.post('/v1/farms', {'name': 'Home $run'});
+  final block = await o.post('/v1/blocks', {'farm_id': farm['id'], 'name': 'North'});
+  final field = await o.post('/v1/fields', {'block_id': block['id'], 'name': 'Mango'});
+  await o.post('/v1/parties', {'kind': 'supplier', 'name': 'Agro Mart'});
+  await o.post('/v1/parties', {'kind': 'buyer', 'name': 'City Fruits'});
   await startAs(t, o.owner);
 
   Future<void> openMachines() => openMore(t, 'more-assets', const Key('assets-add'));
@@ -29,6 +41,52 @@ Future<void> machinesWeatherJourney(WidgetTester t) async {
   final tractor = (assetList['items'] as List).single as Map;
   expect(tractor['hour_meter'], 240);
   expect(tractor['farm_id'], isNotNull);
+
+  step('machines UI: a pump on one field, found by search and by place');
+  await t.tap(find.byKey(const Key('assets-add')));
+  await pumpUntil(t, find.byKey(const Key('asset-field_id')));
+  await settle(t);
+  await typeInto(t, find.byKey(const Key('asset-name')), 'Pump $run');
+  await scrollTo(t, find.byKey(const Key('asset-field_id')));
+  await t.tap(find.byKey(const Key('asset-field_id')));
+  await settle(t);
+  await t.tap(find.text('North › Mango').last);
+  await settle(t);
+  await t.tap(find.byKey(const Key('assets-save')));
+  await pumpUntil(t, find.byKey(Key('asset-Pump $run')));
+  final pump = ((await o.get('/v1/assets?q=pump'))['items'] as List).single as Map;
+  expect([pump['block_id'], pump['field_id']], [block['id'], field['id']]);
+  await t.enterText(find.byKey(const Key('list-search')), 'tractor');
+  await pumpGone(t, find.byKey(Key('asset-Pump $run')));
+  expect(find.byKey(Key('asset-Tractor $run')), findsOneWidget);
+  await t.enterText(find.byKey(const Key('list-search')), '');
+  await pumpUntil(t, find.byKey(Key('asset-Pump $run')));
+  await settle(t);
+  await t.tap(find.byKey(const Key('filter-place')));
+  await pumpUntil(t, find.byKey(const Key('filter-block_id')));
+  await settle(t);
+  await t.tap(find.byKey(const Key('filter-block_id')));
+  await settle(t);
+  await t.tap(find.text('North').last);
+  await settle(t);
+  await t.tap(find.byKey(const Key('filter-place-show')));
+  await pumpGone(t, find.byKey(Key('asset-Tractor $run')));
+  expect(find.byKey(Key('asset-Pump $run')), findsOneWidget);
+
+  step('vendors & parties: opens, search and type filter');
+  await openMore(t, 'more-parties', find.text('Agro Mart'));
+  await t.enterText(find.byKey(const Key('list-search')), 'fruits');
+  await pumpGone(t, find.text('Agro Mart'));
+  expect(find.text('City Fruits'), findsOneWidget);
+  await t.enterText(find.byKey(const Key('list-search')), '');
+  await pumpUntil(t, find.text('Agro Mart'));
+  await settle(t);
+  await t.tap(find.byKey(const Key('filter-kind')));
+  await pumpUntil(t, find.byKey(const Key('filter-opt-supplier')));
+  await settle(t);
+  await t.tap(find.byKey(const Key('filter-opt-supplier')));
+  await pumpGone(t, find.text('City Fruits'));
+  expect(find.text('Agro Mart'), findsOneWidget);
 
   step('API oil-change plan + hours meter');
   final plan = await o.post('/v1/maintenance-plans', {
@@ -64,7 +122,7 @@ Future<void> machinesWeatherJourney(WidgetTester t) async {
 
   step('machines UI: service due + report breakdown');
   await openMachines();
-  await pumpUntil(t, find.text('Service due'));
+  await pumpUntil(t, find.widgetWithText(ListTile, 'Service due')); // the filter chip has the same words
   await t.tap(find.byKey(Key('asset-Tractor $run')));
   await pumpUntil(t, find.byKey(const Key('asset-breakdown')));
   await settle(t);

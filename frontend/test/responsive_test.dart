@@ -539,7 +539,7 @@ class _Assets extends AssetsRepository {
   Future<List<AssetOption>> sensorModels() async =>
       const [AssetOption('sm1', 'Generic · Drip line pressure + inline EC/pH with a long vendor model name')];
   @override
-  Future<Map<String, dynamic>> createDevice(String modelId, String extId, String name) async =>
+  Future<Map<String, dynamic>> createDevice(String modelId, String extId, String name, [Map<String, dynamic> place = const {}]) async =>
       {'id': 'd9', 'token': 'dv_${'x' * 32}'};
   @override
   Future<Map<String, dynamic>> deviceCommands(String deviceId) async => {
@@ -1456,6 +1456,15 @@ void main() {
               await t.enterText(find.byKey(const Key('sensor-name')), 'Drip line 1');
               await t.tap(find.byKey(const Key('sensor-save')));
               await t.pumpAndSettle();
+              expect(find.byKey(const Key('farm-missing')), findsOneWidget, reason: 'two farms: one must be chosen');
+              await t.ensureVisible(find.byKey(const Key('sensor-farm_id')));
+              await t.pumpAndSettle();
+              await t.tap(find.byKey(const Key('sensor-farm_id')));
+              await t.pumpAndSettle();
+              await t.tap(find.text('Second farm').last);
+              await t.pumpAndSettle();
+              await t.tap(find.byKey(const Key('sensor-save')));
+              await t.pumpAndSettle();
               for (final k in ['sensor-token', 'sensor-token-done']) {
                 await t.ensureVisible(find.byKey(Key(k)));
                 await t.pumpAndSettle();
@@ -1502,6 +1511,8 @@ void main() {
             await t.ensureVisible(find.byType(Tab).at(reading ? 1 : 2));
             await t.pumpAndSettle();
             await t.tap(find.byType(Tab).at(reading ? 1 : 2));
+            await t.pumpAndSettle();
+            if (reading) await t.ensureVisible(find.byKey(const Key('meter-reading-$_long pump electricity meter')));
             await t.pumpAndSettle();
             await t.tap(find.byKey(reading ? const Key('meter-reading-$_long pump electricity meter') : const Key('weather-add')));
             await t.pumpAndSettle();
@@ -2366,6 +2377,14 @@ class _Entity extends EntityApi {
   @override
   Future<rf.FieldOptions> options(String path, String Function(Map<String, dynamic>) label, {String id = 'id'}) async =>
       const [('o1', _long)];
+  @override
+  Future<List<Map<String, dynamic>>> rows(String path) async => switch (Uri.parse(path).path) {
+    '/v1/farms' => [{'id': 'fm1', 'name': _long}, {'id': 'fm2', 'name': 'Second farm'}],
+    '/v1/blocks' => [{'id': 'bl1', 'name': _long}],
+    '/v1/fields' => [{'id': 'fl1', 'block_id': 'bl1', 'name': _long}],
+    '/v1/plots' => [{'id': 'pl1', 'field_id': 'fl1', 'name': _long}],
+    _ => const [],
+  };
   @override
   Future<rf.FieldOptions> lookups(String list, String lang) async => const [('l1', _long)];
   @override

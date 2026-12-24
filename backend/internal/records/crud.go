@@ -25,6 +25,7 @@ import (
 	"app/internal/platform/kit"
 	"app/internal/platform/listquery"
 	"app/internal/platform/perm"
+	"app/internal/platform/place"
 	"app/internal/platform/secure"
 )
 
@@ -69,10 +70,11 @@ type entity struct {
 	createOnly          []string // may not change after create
 	todayCol            string   // date defaulted to the org's today on create
 	place               bool     // optional farm_id/field_id (farm derived from field), scope-filtered
+	exact               bool     // with place: also block_id/plot_id (migration 0041)
 	sorts, filters      map[string]listquery.Field
 	defSort             string
 	search              bool   // has a `search` tsvector
-	fuzzy               string // trigram column for ?q
+	fuzzy               string // text ?q looks in (trigram column, or an expression when search is off)
 	money               []string
 	extra               string // jsonb_build_object(...) merged into every row
 	assigned            bool   // visibility=assigned → own rows (created_by)
@@ -307,6 +309,8 @@ func decode(c fiber.Ctx, q db.Querier, f field, raw json.RawMessage) (any, strin
 var (
 	farmField  = field{name: "farm_id", k: kRef, table: "farms"}
 	fieldField = field{name: "field_id", k: kRef, table: "fields"}
+	blockField = field{name: "block_id", k: kRef, table: "blocks"}
+	plotField  = field{name: "plot_id", k: kRef, table: "plots"}
 )
 
 // values validates a request body against the spec.
@@ -336,6 +340,9 @@ func (e *entity) values(c fiber.Ctx, q db.Querier, keys *secure.Keyring, body ma
 	fields := e.fields
 	if e.place {
 		fields = append(slices.Clone(fields), farmField, fieldField)
+	}
+	if e.exact {
+		fields = append(fields, blockField, plotField)
 	}
 	for _, fd := range fields {
 		raw, ok := body[fd.name]
@@ -372,6 +379,11 @@ func (e *entity) values(c fiber.Ctx, q db.Querier, keys *secure.Keyring, body ma
 			f[r] = "required"
 		}
 	}
+	if e.exact && len(f) == 0 {
+		if err := exactPlace(c, q, v); err != nil {
+			return nil, err
+		}
+	}
 	if e.place {
 		if fid, ok := v["field_id"].(uuid.UUID); ok {
 			var farm uuid.UUID
@@ -386,7 +398,7 @@ func (e *entity) values(c fiber.Ctx, q db.Querier, keys *secure.Keyring, body ma
 		if a := perm.FromCtx(c); a != nil && !a.IsOwner && a.Scope != nil && len(f) == 0 {
 			_, farmSet := v["farm_id"]
 			if creating || farmSet {
-				ok, err := inScope(c, q, a, v["farm_id"], v["field_id"])
+				ok, err := inScope(c, q, a, v["farm_id"], v["block_id"], v["field_id"])
 				if err != nil {
 					return nil, err
 				}
@@ -408,8 +420,53 @@ func (e *entity) values(c fiber.Ctx, q db.Querier, keys *secure.Keyring, body ma
 	return v, nil
 }
 
+// exactPlace makes block/field/plot consistent: the most specific id sent wins, the levels above come from it and the
+// ones below are cleared. A farm sent alone moves the record to that whole farm.
+func exactPlace(c fiber.Ctx, q db.Querier, v map[string]any) error {
+	id := func(k string) *uuid.UUID {
+		if x, ok := v[k].(uuid.UUID); ok {
+			return &x
+		}
+		return nil
+	}
+	sent := false
+	for _, k := range []string{"farm_id", "block_id", "field_id", "plot_id"} {
+		_, ok := v[k]
+		sent = sent || ok
+	}
+	if !sent {
+		return nil
+	}
+	p, err := place.Resolve(c, q, httpx.OrgID(c), id("block_id"), id("field_id"), id("plot_id"))
+	if err != nil {
+		return err
+	}
+	v["block_id"], v["field_id"], v["plot_id"] = nil, nil, nil
+	if p != nil {
+		v["farm_id"], v["block_id"] = p.Farm, *p.Block
+		if p.Field != nil {
+			v["field_id"] = *p.Field
+		}
+		if p.Plot != nil {
+			v["plot_id"] = *p.Plot
+		}
+	}
+	return nil
+}
+
+func (e *entity) scopeCols() perm.ScopeCols {
+	cols := perm.ScopeCols{Farm: "t.farm_id", Field: "t.field_id"}
+	if e.exact {
+		cols.Block = "t.block_id"
+	}
+	return cols
+}
+
 func (e *entity) sel() string {
 	s := `to_jsonb(t) - 'org_id' - 'search'`
+	if e.exact {
+		s += ` || jsonb_build_object('place_name', place_name(t.farm_id, t.block_id, t.field_id, t.plot_id))`
+	}
 	if e.phone {
 		s += ` - 'phone_enc' || jsonb_build_object('phone_enc', encode(t.phone_enc, 'base64'))`
 	}
@@ -459,7 +516,7 @@ func (e *entity) cond(c fiber.Ctx) (string, []any) {
 		cond += " AND t.created_by = $" + itoa(len(args))
 	}
 	if e.place {
-		if s, sargs := perm.ScopeSQL(a, perm.ScopeCols{Farm: "t.farm_id", Field: "t.field_id"}, len(args)+1); s != "" {
+		if s, sargs := perm.ScopeSQL(a, e.scopeCols(), len(args)+1); s != "" {
 			cond += " AND " + s
 			args = append(args, sargs...)
 		}
@@ -493,12 +550,17 @@ func send(c fiber.Ctx, status int, j json.RawMessage) error {
 
 func (m *Module) list(e *entity) fiber.Handler {
 	spec := listquery.Spec{Filters: e.filters, Sorts: e.sorts, DefaultSort: e.defSort, IDColumn: "t.id"}
+	spec.FuzzyColumn = e.fuzzy
 	if e.search {
-		spec.SearchColumn, spec.FuzzyColumn = "t.search", e.fuzzy
+		spec.SearchColumn = "t.search"
 	}
 	if e.place {
 		spec.Filters = mergeFilters(spec.Filters, map[string]listquery.Field{"farm_id": {Column: "t.farm_id", Type: listquery.UUID},
 			"field_id": {Column: "t.field_id", Type: listquery.UUID}})
+	}
+	if e.exact {
+		spec.Filters = mergeFilters(spec.Filters, map[string]listquery.Field{"block_id": {Column: "t.block_id", Type: listquery.UUID},
+			"plot_id": {Column: "t.plot_id", Type: listquery.UUID}})
 	}
 	return func(c fiber.Ctx) error {
 		q, err := listquery.Parse(c.Query, spec)
@@ -643,13 +705,15 @@ func sortedKeys(v map[string]any) []string {
 
 // inScope: the field (or, without a field, the farm) is inside the member's scope. No place = org-wide = not
 // inside any scope.
-func inScope(c fiber.Ctx, q db.Querier, a *perm.Access, farm, field any) (bool, error) {
+func inScope(c fiber.Ctx, q db.Querier, a *perm.Access, farm, block, field any) (bool, error) {
 	var sql string
 	var id any
 	var cols perm.ScopeCols
 	switch {
 	case field != nil:
 		sql, id, cols = `SELECT EXISTS(SELECT 1 FROM fields t WHERE t.id=$1 AND `, field, perm.ScopeCols{Farm: "t.farm_id", Block: "t.block_id", Field: "t.id"}
+	case block != nil:
+		sql, id, cols = `SELECT EXISTS(SELECT 1 FROM blocks t WHERE t.id=$1 AND `, block, perm.ScopeCols{Farm: "t.farm_id", Block: "t.id"}
 	case farm != nil:
 		sql, id, cols = `SELECT EXISTS(SELECT 1 FROM farms t WHERE t.id=$1 AND `, farm, perm.ScopeCols{Farm: "t.id"}
 	default:

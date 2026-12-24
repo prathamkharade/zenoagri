@@ -12,6 +12,7 @@ import (
 	"app/internal/platform/db"
 	"app/internal/platform/httpx"
 	"app/internal/platform/listquery"
+	"app/internal/platform/place"
 )
 
 // Soil and water lab tests on a field/plot (soil) or a water source feature (water). results is
@@ -105,7 +106,8 @@ func (m *Module) checkTest(c fiber.Ctx, in *labTestIn, creating bool) (map[strin
 const testSel = `to_jsonb(t) - 'org_id' || jsonb_build_object('target_name', CASE t.target_type
 	WHEN 'field' THEN (SELECT name FROM fields WHERE id=t.target_id) WHEN 'plot' THEN (SELECT name FROM plots WHERE id=t.target_id)
 	ELSE (SELECT name FROM features WHERE id=t.target_id) END,
-	'lab_name', (SELECT name FROM parties WHERE id=t.lab_party_id))`
+	'lab_name', (SELECT name FROM parties WHERE id=t.lab_party_id))
+	|| (target_info(t.farm_id, t.target_type, t.target_id) - 'target_name')`
 const testFrom = ` FROM lab_tests t`
 
 func (m *Module) fetchTest(c fiber.Ctx, q db.Querier, id uuid.UUID) (json.RawMessage, error) {
@@ -113,9 +115,10 @@ func (m *Module) fetchTest(c fiber.Ctx, q db.Querier, id uuid.UUID) (json.RawMes
 }
 
 var testSpec = listquery.Spec{
-	Filters: map[string]listquery.Field{"kind": {Column: "t.kind", Type: listquery.Text}, "farm_id": {Column: "t.farm_id", Type: listquery.UUID},
+	Filters: place.TargetFilters(map[string]listquery.Field{"kind": {Column: "t.kind", Type: listquery.Text}, "farm_id": {Column: "t.farm_id", Type: listquery.UUID},
 		"target_type": {Column: "t.target_type", Type: listquery.Text}, "target_id": {Column: "t.target_id", Type: listquery.UUID},
-		"date": {Column: "t.date", Type: listquery.Time}, "next_due": {Column: "t.next_due", Type: listquery.Time}},
+		"date": {Column: "t.date", Type: listquery.Time}, "next_due": {Column: "t.next_due", Type: listquery.Time}}),
+	FuzzyColumn: "concat_ws(' ', target_info(t.farm_id, t.target_type, t.target_id)->>'place_name', target_info(t.farm_id, t.target_type, t.target_id)->>'target_name', t.notes)",
 	Sorts:       map[string]listquery.Field{"date": {Column: "t.date", Type: listquery.Time}, "updated_at": {Column: "t.updated_at", Type: listquery.Time}},
 	DefaultSort: "-date", IDColumn: "t.id",
 }

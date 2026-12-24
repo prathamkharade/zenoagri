@@ -5,6 +5,7 @@ import 'package:material_ui/material_ui.dart';
 import '../../../core/access/org_access.dart';
 import '../../../core/network/api_exception.dart';
 import '../../../l10n/gen/app_localizations.dart';
+import '../../../shared/data/entity_api.dart' show entityApiProvider;
 import '../../../shared/widgets/adaptive_fab.dart';
 import '../../../shared/widgets/paged_list_view.dart';
 import '../application/stock_controllers.dart';
@@ -92,6 +93,7 @@ class _StockPageState extends ConsumerState<StockPage> with TickerProviderStateM
         ..addListener(() => setState(() {}));
       _tabs = tabs;
     }
+    final lang = Localizations.localeOf(context).languageCode;
     final current = tabs[_tc!.index.clamp(0, tabs.length - 1)];
     final fab = switch (current) {
       _Tab.items when ref.watch(canProvider('stock.create')) => AdaptiveFab(
@@ -177,6 +179,11 @@ class _StockPageState extends ConsumerState<StockPage> with TickerProviderStateM
             switch (t) {
               _Tab.items => _StockList(
                 path: '/v1/items',
+                filters: [
+                  ListFilter('category', l.category, load: () => ref.read(entityApiProvider).lookups('item_category', lang)),
+                  ListFilter.toggle('low_stock', l.lowStock),
+                  ListFilter.toggle('expiring', l.expiringSoon),
+                ],
                 empty: EmptyState(icon: Icons.inventory_2_outlined, title: l.noItems),
                 item: (c, r) => Card(
                   child: ListTile(
@@ -194,11 +201,19 @@ class _StockPageState extends ConsumerState<StockPage> with TickerProviderStateM
               ),
               _Tab.requests => _StockList(
                 path: '/v1/purchase-requests',
+                filters: [
+                  ListFilter('status', l.statusLabel,
+                      options: optionsOf(const ['open', 'rfq', 'ordered', 'cancelled'], (s) => requestStatusLabel(l, s))),
+                ],
                 empty: EmptyState(icon: Icons.playlist_add_check, title: l.pc_noRequests),
                 item: (c, r) => _RequestTile(row: r, onEdit: () => _request(r.id), onRFQ: () => _newRFQ(r.id)),
               ),
               _Tab.rfqs => _StockList(
                 path: '/v1/rfqs',
+                filters: [
+                  ListFilter('status', l.statusLabel,
+                      options: optionsOf(const ['open', 'awarded', 'cancelled'], (s) => rfqStatusLabel(l, s))),
+                ],
                 empty: EmptyState(icon: Icons.request_quote_outlined, title: l.pc_noRFQs),
                 item: (c, r) => Card(
                   child: ListTile(
@@ -219,12 +234,25 @@ class _StockPageState extends ConsumerState<StockPage> with TickerProviderStateM
               ),
               _Tab.purchases => _StockList(
                 path: '/v1/purchases',
+                filters: [
+                  ListFilter('status', l.statusLabel, options: optionsOf(
+                    const ['draft', 'pending', 'approved', 'ordered', 'received', 'paid', 'cancelled', 'rejected'],
+                    (s) => purchaseStatusLabel(l, s),
+                  )),
+                  ListFilter.date('date', l.date),
+                ],
                 empty: EmptyState(icon: Icons.receipt_long_outlined, title: l.noPurchases),
                 item: (c, r) => _PurchaseTile(row: r, onEdit: () => _editPurchase(r.id), onOpen: () => _openPurchase(r.id)),
               ),
               _Tab.prices => const PricesTab(),
               _Tab.trips => _StockList(
                 path: '/v1/trips',
+                filters: [
+                  ListFilter('status', l.statusLabel,
+                      options: optionsOf(const ['planned', 'en_route', 'delivered', 'cancelled'], (s) => tripStatusText(l, s))),
+                  ListFilter.date('planned_at', l.date, instant: true),
+                  ...farmFilter(ref, l),
+                ],
                 empty: EmptyState(icon: Icons.local_shipping_outlined, title: l.trip_none),
                 item: (c, r) => Card(
                   child: ListTile(
@@ -252,6 +280,7 @@ class _StockPageState extends ConsumerState<StockPage> with TickerProviderStateM
               ),
               _Tab.parties => _StockList(
                 path: '/v1/parties',
+                filters: [ListFilter('kind', l.typeLabel, options: optionsOf(partyKinds, (k) => partyKindLabel(l, k)))],
                 empty: EmptyState(icon: Icons.storefront_outlined, title: l.noParties),
                 item: (c, r) => Card(
                   child: ListTile(
@@ -502,7 +531,8 @@ class _PurchaseTile extends ConsumerWidget {
 }
 
 class _StockList extends ConsumerWidget {
-  const _StockList({required this.path, required this.empty, required this.item});
+  const _StockList({required this.path, required this.empty, required this.item, required this.filters});
+  final List<ListFilter> filters;
   final String path;
   final Widget empty;
   final Widget Function(BuildContext, StockRow) item;
@@ -516,13 +546,7 @@ class _StockList extends ConsumerWidget {
         state: state,
         onRefresh: ctrl.refresh,
         onLoadMore: ctrl.loadMore,
-        header: path == '/v1/items'
-            ? SearchFilterBar(
-                hint: AppLocalizations.of(context).search,
-                onSearch: (q) =>
-                    ctrl.setQuery(state.query.copyWith(q: q, sort: q.isEmpty ? ctrl.initialQuery.sort : 'relevance')),
-              )
-            : null,
+        tools: ListTools(ctrl, filters: filters),
         empty: empty,
         itemBuilder: item,
       ),

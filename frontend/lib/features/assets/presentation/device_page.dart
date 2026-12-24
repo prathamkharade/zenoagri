@@ -67,7 +67,7 @@ class DevicePage extends ConsumerWidget {
       try {
         switch (a) {
           case 'edit':
-            if (await editEntity(context, ref, base: '/v1/devices', title: l.edit, row: row, fields: sp.device((row.json['model'] as Map?)?['transport'] as String?), keyPrefix: 'device')) {
+            if (await editEntity(context, ref, base: '/v1/devices', title: l.edit, row: row, fields: sp.device((row.json['model'] as Map?)?['transport'] as String?, x), initial: AssetSpecs.toForm(x), transform: (b) => AssetSpecs.toTarget(b, x), keyPrefix: 'device')) {
               reload();
             }
           case 'disable' || 'enable':
@@ -157,6 +157,8 @@ class DevicePage extends ConsumerWidget {
                         '${x['ext_id'] ?? ''}',
                         if (x['status'] == 'disabled') l.disabledLabel,
                         if (x['battery'] != null) l.battery(MiniChart.fmt(x['battery'] as num)),
+                        if ('${x['target_name'] ?? ''}'.isNotEmpty) l.fittedOnIs('${x['target_name']}'),
+                        if (x['place_name'] != null) '${x['place_name']}',
                         if (x['last_seen'] != null) l.lastSeen('${x['last_seen']}'.substring(0, 16).replaceFirst('T', ' ')),
                       ].join(' · '),
                     ),

@@ -85,6 +85,7 @@ func (m *Module) fetchBudget(c fiber.Ctx, q db.Querier, id uuid.UUID) (json.RawM
 }
 
 var budgetSpec = listquery.Spec{
+	FuzzyColumn: "concat_ws(' ', t.name, t.notes)",
 	Filters: map[string]listquery.Field{"category": {Column: "t.category", Type: listquery.UUID}, "period_from": {Column: "t.period_from", Type: listquery.Time},
 		"target_type": {Column: "t.target_type", Type: listquery.Text}, "target_id": {Column: "t.target_id", Type: listquery.UUID}},
 	Sorts:       map[string]listquery.Field{"period_from": {Column: "t.period_from", Type: listquery.Time}, "updated_at": {Column: "t.updated_at", Type: listquery.Time}},

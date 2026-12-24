@@ -67,6 +67,7 @@ func (m *Module) fetchBill(c fiber.Ctx, q db.Querier, id uuid.UUID) (json.RawMes
 }
 
 var billSpec = listquery.Spec{
+	FuzzyColumn: "concat_ws(' ', (SELECT name FROM meters WHERE id=t.meter_id), (SELECT name FROM parties WHERE id=t.provider_id), t.consumer_no, t.notes)",
 	Filters: map[string]listquery.Field{"meter_id": {Column: "t.meter_id", Type: listquery.UUID}, "farm_id": {Column: "t.farm_id", Type: listquery.UUID},
 		"provider_id": {Column: "t.provider_id", Type: listquery.UUID}, "status": {Column: "t.status", Type: listquery.Text},
 		"period_to": {Column: "t.period_to", Type: listquery.Time}, "due_on": {Column: "t.due_on", Type: listquery.Time}},

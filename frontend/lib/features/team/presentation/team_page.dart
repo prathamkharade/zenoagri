@@ -118,10 +118,10 @@ class _MembersList extends ConsumerWidget {
         state: state,
         onRefresh: ctrl.refresh,
         onLoadMore: ctrl.loadMore,
-        header: SearchFilterBar(
-          hint: l.search,
-          onSearch: (q) => ctrl.setQuery(state.query.copyWith(q: q, sort: q.isEmpty ? 'name' : 'relevance')),
-        ),
+        tools: ListTools(ctrl, filters: [
+          ListFilter('role_id', l.role, load: () async => [for (final r in await ref.read(rolesProvider.future)) (r.id, r.name)]),
+          ListFilter('active', l.statusLabel, options: [('true', l.memberActive), ('false', l.memberInactive)]),
+        ]),
         empty: EmptyState(icon: Icons.groups_outlined, title: l.noMembers),
         itemBuilder: (c, m) => Card(
           child: ListTile(

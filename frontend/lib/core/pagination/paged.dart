@@ -121,6 +121,7 @@ abstract class PagedNotifier<T> extends Notifier<PagedState<T>> {
   }
 
   Future<void> _load(ListQuery q, {required bool reset}) async {
+    final changed = q != state.query;
     state = reset
         ? state.copyWith(query: q, loading: true, clearError: true)
         : state.copyWith(loadingMore: true, clearError: true);
@@ -135,8 +136,9 @@ abstract class PagedNotifier<T> extends Notifier<PagedState<T>> {
         stale: page.fromCache,
       );
     } catch (e) {
-      if (!ref.mounted) return;
-      state = state.copyWith(loading: false, loadingMore: false, error: ApiException.from(e));
+      if (!ref.mounted || state.query != q) return;
+      // rows of the previous search or filter must not pass for this one's
+      state = state.copyWith(items: changed ? const [] : null, loading: false, loadingMore: false, error: ApiException.from(e));
     }
   }
 

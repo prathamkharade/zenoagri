@@ -154,6 +154,18 @@ class ItemPage extends ConsumerWidget {
               );
             },
           ),
+          tools: ListTools(
+            ctrl,
+            search: false,
+            belowHeader: true,
+            filters: [
+              ListFilter('kind', l.typeLabel, options: optionsOf(
+                const ['purchase_in', 'issue', 'return', 'adjust', 'damage', 'transfer', 'harvest_in', 'sale_out'],
+                (k) => moveKindLabel(l, k),
+              )),
+              ListFilter.date('date', l.date),
+            ],
+          ),
           empty: EmptyState(icon: Icons.swap_horiz, title: l.noMoves),
           itemBuilder: (c, m) {
             final q = m.json['qty'] as num? ?? 0;

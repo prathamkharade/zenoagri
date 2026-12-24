@@ -10,11 +10,12 @@ class StockListController extends PagedNotifier<StockRow> {
 
   @override
   ListQuery get initialQuery => switch (path) {
-    '/v1/items' => const ListQuery(sort: 'name'),
+    '/v1/items' || '/v1/parties' => const ListQuery(sort: 'name'),
     '/v1/approvals' => const ListQuery(sort: '-created_at', filters: {'status': 'pending'}),
     '/v1/purchase-requests' || '/v1/rfqs' => const ListQuery(sort: '-created_at'),
     '/v1/trips' => const ListQuery(sort: '-planned_at'),
-    _ => const ListQuery(sort: '-date'),
+    '/v1/purchases' => const ListQuery(sort: '-date'),
+    _ => const ListQuery(), // the server's own order
   };
 
   @override

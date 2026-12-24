@@ -3,10 +3,12 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../app/theme/app_theme.dart';
 import '../../l10n/gen/app_localizations.dart';
+import 'place_picker.dart';
 
 /// What a [FieldSpec] edits. Values go to the API as: text → String, number → num, integer → int,
 /// date → 'YYYY-MM-DD', choice/ref → the option id, refs → list of ids, toggle → bool, lines → list of strings.
-enum FieldKind { text, multiline, number, integer, date, choice, ref, refs, toggle, lines }
+/// place → farm_id, block_id, field_id and plot_id ([PlacePicker]; the spec's own key is only its widget key).
+enum FieldKind { text, multiline, number, integer, date, choice, ref, refs, toggle, lines, place }
 
 typedef FieldOptions = List<(String, String)>;
 
@@ -23,6 +25,8 @@ class FieldSpec {
     this.min,
     this.max,
     this.createOnly = false,
+    this.showIf,
+    this.level = PlaceLevel.farm,
   });
 
   final String key, label;
@@ -37,6 +41,12 @@ class FieldSpec {
 
   /// Shown only when creating (the server refuses it on edit).
   final bool createOnly;
+
+  /// Shown (and sent) only while this holds for the form's chosen values.
+  final bool Function(Map<String, dynamic> values)? showIf;
+
+  /// With [FieldKind.place] and [required]: how exact the place must be.
+  final PlaceLevel level;
 }
 
 String ymd(DateTime d) => '${d.year}-${d.month.toString().padLeft(2, '0')}-${d.day.toString().padLeft(2, '0')}';
@@ -97,12 +107,13 @@ class _RecordFormState extends State<RecordForm> {
   final _values = <String, dynamic>{};
   final _options = <String, FieldOptions>{};
   final _loadErrors = <String, bool>{};
+  var _place = const PlaceValue();
 
   bool get _editing => widget.initial != null && !widget.creating;
 
   List<FieldSpec> get _shown => [
     for (final f in widget.fields)
-      if (!(f.createOnly && _editing)) f,
+      if (!(f.createOnly && _editing) && (f.showIf?.call(_values) ?? true)) f,
   ];
 
   @override
@@ -120,6 +131,8 @@ class _RecordFormState extends State<RecordForm> {
           _values[f.key] = v is List ? [for (final x in v) '$x'] : <String>[];
         case FieldKind.toggle:
           _values[f.key] = v == true;
+        case FieldKind.place:
+          _place = PlaceValue.fromJson(init);
         default:
           _values[f.key] = v?.toString();
       }
@@ -179,6 +192,15 @@ class _RecordFormState extends State<RecordForm> {
     if (!(_form.currentState?.validate() ?? false)) return;
     final out = <String, dynamic>{};
     for (final f in _shown) {
+      if (f.kind == FieldKind.place) {
+        // all four together: the server replaces the whole place
+        if (!_editing) {
+          out.addAll({for (final e in _place.toJson().entries) e.key: ?e.value});
+        } else if (!_place.same(PlaceValue.fromJson(widget.initial!))) {
+          out.addAll(_place.toJson());
+        }
+        continue;
+      }
       final v = _value(f);
       if (_editing) {
         if (!_same(v, widget.initial![f.key])) out[f.key] = v;
@@ -282,6 +304,26 @@ class _RecordFormState extends State<RecordForm> {
                   ),
               ],
             ),
+          ),
+        );
+      case FieldKind.place:
+        return FormField<PlaceValue>(
+          key: key,
+          validator: (_) => f.required && _place[f.level] == null ? l.required : null,
+          builder: (st) => Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              PlacePicker(
+                keyPrefix: widget.keyPrefix,
+                value: _place,
+                preselect: !_editing,
+                required: f.required ? f.level : null,
+                onChanged: (v) => setState(() => _place = v),
+              ),
+              if (f.helper != null) Text(f.helper!, style: Theme.of(context).textTheme.bodySmall),
+              if (st.errorText != null)
+                Text(st.errorText!, style: TextStyle(color: Theme.of(context).colorScheme.error)),
+            ],
           ),
         );
       case FieldKind.toggle:

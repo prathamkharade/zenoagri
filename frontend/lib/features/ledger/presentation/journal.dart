@@ -30,6 +30,13 @@ class JournalList extends ConsumerWidget {
         state: state,
         onRefresh: ctrl.refresh,
         onLoadMore: ctrl.loadMore,
+        tools: ListTools(ctrl, filters: [
+          ListFilter('source_entity', l.typeLabel, options: optionsOf(
+            const ['purchases', 'sales', 'sale_returns', 'payments', 'expenses', 'worker_ledger', 'stock_moves', 'assets', 'journal'],
+            (s) => sourceLabel(l, s),
+          )),
+          ListFilter.date('date', l.date),
+        ]),
         empty: EmptyState(icon: Icons.menu_book_outlined, title: l.bk_noEntries),
         itemBuilder: (c, j) {
           final st = _status(l, j);

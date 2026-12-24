@@ -236,6 +236,7 @@ func (m *Module) fetchPurchase(c fiber.Ctx, q db.Querier, id uuid.UUID) (json.Ra
 }
 
 var purchaseSpec = listquery.Spec{
+	FuzzyColumn: "concat_ws(' ', (SELECT name FROM parties WHERE id=t.party_id), t.invoice_no, t.notes)",
 	Filters: map[string]listquery.Field{"status": {Column: "t.status", Type: listquery.Text}, "party_id": {Column: "t.party_id", Type: listquery.UUID},
 		"date": {Column: "t.date", Type: listquery.Time}, "is_asset": {Column: "t.is_asset", Type: listquery.Bool}},
 	Sorts:       map[string]listquery.Field{"date": {Column: "t.date", Type: listquery.Time}, "updated_at": {Column: "t.updated_at", Type: listquery.Time}},

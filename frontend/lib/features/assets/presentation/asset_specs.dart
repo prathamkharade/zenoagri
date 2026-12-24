@@ -3,6 +3,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../../core/access/org_access.dart';
 import '../../../l10n/gen/app_localizations.dart';
 import '../../../shared/data/entity_api.dart';
+import '../../../shared/widgets/place_picker.dart';
 import '../../../shared/widgets/record_form.dart';
 
 /// Field specs for machines, plans, breakdowns, meters, irrigation, lab tests, devices, interlocks and ingest keys
@@ -17,7 +18,6 @@ class AssetSpecs {
   bool get _money => ref.read(seeMoneyProvider);
 
   FieldSpec get _notes => FieldSpec('notes', l.notesLabel, FieldKind.multiline);
-  Future<FieldOptions> _farms() => _api.options('/v1/farms', (x) => x['name'] as String? ?? '');
 
   static const assetStatuses = ['active', 'in_repair', 'idle', 'sold', 'scrapped'];
   static const meterKinds = [
@@ -55,7 +55,7 @@ class AssetSpecs {
     FieldSpec('name', l.name, FieldKind.text, required: true),
     FieldSpec('type', l.machineType, FieldKind.choice, required: true, load: () => _api.lookups('asset_type', lang)),
     FieldSpec('status', l.statusLabel, FieldKind.choice, options: [for (final s in assetStatuses) (s, statusLabel(s))]),
-    FieldSpec('farm_id', l.farm, FieldKind.ref, load: _farms),
+    FieldSpec('place', l.placeLabel, FieldKind.place, helper: l.machinePlaceHelp),
     FieldSpec('code', l.assetCode, FieldKind.text),
     FieldSpec('serial', l.serialNo, FieldKind.text),
     FieldSpec('registration_no', l.registrationNo, FieldKind.text),
@@ -97,44 +97,76 @@ class AssetSpecs {
     _notes,
   ];
 
-  List<FieldSpec> meter() => [
+  /// Where a meter or sensor is: fitted on a machine, well or building (it then has that one's place), or in a block,
+  /// field or plot. The form's `target_id` is `asset|id` or `feature|id`; see [toForm] and [toTarget].
+  List<FieldSpec> placement([Map<String, dynamic>? row]) => [
+    FieldSpec(
+      'target_id',
+      l.fittedOn,
+      FieldKind.ref,
+      helper: l.fittedOnHelp,
+      load: () async {
+        Future<FieldOptions> of(String path, String type) async {
+          try {
+            return [for (final x in await _api.rows(path)) ('$type|${x['id']}', '${x['name'] ?? ''}')];
+          } catch (_) {
+            return const []; // e.g. a role without machines
+          }
+        }
+
+        final all = [...await of('/v1/assets?sort=name', 'asset'), ...await of('/v1/features?sort=name', 'feature')];
+        final cur = row == null ? null : toForm(row)['target_id'] as String?;
+        return [
+          if (cur != null && !all.any((o) => o.$1 == cur)) (cur, '${row!['target_name'] ?? ''}'), // an animal, a trip
+          ...all,
+        ];
+      },
+    ),
+    FieldSpec('place', l.placeLabel, FieldKind.place, required: true, showIf: (v) => v['target_id'] == null),
+  ];
+
+  static const _places = {'block', 'field', 'plot'};
+
+  /// A meter/sensor row as [placement] edits it.
+  static Map<String, dynamic> toForm(Map<String, dynamic> row) {
+    final type = row['target_type'];
+    return {...row, 'target_id': type == null || _places.contains(type) ? null : '$type|${row['target_id']}'};
+  }
+
+  /// The form's place as the API's target_type + target_id (+ farm_id). [row] = the row being edited.
+  static Map<String, dynamic> toTarget(Map<String, dynamic> body, [Map<String, dynamic>? row]) {
+    final out = {...body}..removeWhere((k, _) => const {'target_id', 'farm_id', 'block_id', 'field_id', 'plot_id'}.contains(k));
+    final on = body['target_id'] as String?;
+    if (on != null) {
+      return {...out, 'target_type': on.split('|').first, 'target_id': on.split('|').last};
+    }
+    if (!body.containsKey('target_id') && !body.containsKey('farm_id')) return out; // the place was not touched
+    final p = PlaceValue.fromJson(body.containsKey('farm_id') ? body : (row ?? const {}));
+    final level = p.level;
+    final exact = level != null && level != PlaceLevel.farm;
+    return {
+      ...out,
+      'farm_id': ?p.farm,
+      'target_type': exact ? level.name : '',
+      if (exact) 'target_id': p[level],
+    };
+  }
+
+  List<FieldSpec> meter([Map<String, dynamic>? row]) => [
     FieldSpec('name', l.name, FieldKind.text, required: true),
     FieldSpec('kind', l.meterKind, FieldKind.choice, required: true, createOnly: true, options: [
       for (final k in meterKinds) (k, meterKindLabel(k)),
     ]),
     FieldSpec('unit', l.unit, FieldKind.text, required: true, helper: l.meterUnitHelp),
-    FieldSpec('farm_id', l.farm, FieldKind.ref, required: true, createOnly: true, load: _farms),
     // M13-B6: a solar / export meter on the plant feeds its savings (machine page)
-    FieldSpec(
-      'target_id',
-      l.eb_meterMachine,
-      FieldKind.ref,
-      createOnly: true,
-      load: () => _api.options('/v1/assets', (x) => x['name'] as String? ?? ''),
-    ),
+    ...placement(row),
     FieldSpec('alert_min', l.alertMin, FieldKind.number, min: -1e12),
     FieldSpec('alert_max', l.alertMax, FieldKind.number, min: -1e12),
     _notes,
   ];
 
   List<FieldSpec> irrigation() => [
-    FieldSpec('farm_id', l.farm, FieldKind.ref, required: true, load: _farms),
-    FieldSpec(
-      'field_id',
-      l.field,
-      FieldKind.ref,
-      load: () => _api.options('/v1/fields', (x) => x['name'] as String? ?? ''),
-    ),
-    FieldSpec(
-      'plot_id',
-      l.plot,
-      FieldKind.ref,
-      helper: l.irrigationPlotHelp,
-      load: () => _api.options(
-        '/v1/plots',
-        (x) => [x['field_name'], x['name']].where((s) => s != null && '$s'.isNotEmpty).join(' · '),
-      ),
-    ),
+    FieldSpec('place', l.placeLabel, FieldKind.place, required: true, helper: l.irrigationPlotHelp),
     FieldSpec('qty', l.waterQty, FieldKind.number, required: true, min: 0),
     FieldSpec('unit', l.unit, FieldKind.choice, required: true, options: const [('l', 'l'), ('kl', 'kl'), ('m3', 'm³')]),
     FieldSpec('hours', l.pumpHours, FieldKind.number, min: 0),
@@ -158,18 +190,24 @@ class AssetSpecs {
       ('soil', l.soilTest),
       ('water', l.waterTest),
     ]),
+    // soil: a field or one plot of it; water: the well, tank… (sent as target_type + target_id)
     FieldSpec(
-      'target_id',
+      'place',
       l.placeLabel,
+      FieldKind.place,
+      required: true,
+      level: PlaceLevel.field,
+      createOnly: true,
+      showIf: (v) => v['kind'] == 'soil',
+    ),
+    FieldSpec(
+      'source_id',
+      l.waterSource,
       FieldKind.ref,
       required: true,
       createOnly: true,
-      load: () async => [
-        // "field|<id>" / "feature|<id>": split into target_type + target_id before sending
-        for (final (id, n) in await _api.options('/v1/fields', (x) => '${l.field}: ${x['name']}')) ('field|$id', n),
-        for (final (id, n) in await _api.options('/v1/water-sources', (x) => '${l.waterSource}: ${x['name']}'))
-          ('feature|$id', n),
-      ],
+      showIf: (v) => v['kind'] == 'water',
+      load: () => _api.options('/v1/water-sources', (x) => x['name'] as String? ?? ''),
     ),
     FieldSpec('date', l.date, FieldKind.date, required: true),
     FieldSpec('depth_cm', l.depthCm, FieldKind.number, min: 0),
@@ -180,9 +218,9 @@ class AssetSpecs {
 
   /// [transport] of the device's model: vendor-api devices pick their vendor cloud, LoRaWAN ones may pin the
   /// network server key their commands go through (default: the newest one with downlink settings).
-  List<FieldSpec> device([String? transport]) => [
+  List<FieldSpec> device([String? transport, Map<String, dynamic>? row]) => [
     FieldSpec('name', l.name, FieldKind.text, required: true),
-    FieldSpec('farm_id', l.farm, FieldKind.ref, load: _farms),
+    ...placement(row),
     if (transport == 'vendor-api')
       FieldSpec('connection_id', l.vendorConnection, FieldKind.ref,
           load: () => _api.options('/v1/vendor-connections', (x) => x['name'] as String? ?? '')),

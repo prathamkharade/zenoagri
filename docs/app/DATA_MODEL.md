@@ -116,9 +116,9 @@ machine_hours_per_year}; `orgs.alerts_evening_on`.
 ## Assets, resources, environment
 | Table | Fields | Index / filters / offline |
 |---|---|---|
-| assets | type lk:*, name*, model cat:, code, serial, registration_no, purchase_on, cost, warranty_until, insurance_until, useful_life_y, status*, home feature, hour_meter, operator, pooled_qty (tools) | filters: type, status, service due · q |
+| assets | type lk:*, name*, model cat:, code, serial, registration_no, purchase_on, cost, warranty_until, insurance_until, useful_life_y, status*, home feature, hour_meter, operator, pooled_qty (tools) | filters: type, status, service due · q 0041: block/field/plot (where it works; empty = whole farm) |
 | maintenance_plans | asset_id*, every_hours/every_days*, checklist, last_done | generates activities |
-| meters | kind*(electricity/water_flow/water_level/fuel/rain/soil_moisture/soil_temp/air_temp/humidity/solar/cold_store…), unit*, target (feature/field/plot/asset), device_id | |
+| meters | kind*(electricity/water_flow/water_level/fuel/rain/soil_moisture/soil_temp/air_temp/humidity/solar/cold_store…), unit*, target (feature/field/plot/asset), device_id | target also `block` (0041) |
 | readings | meter_id*, ts*, value*, source*(manual/sensor/api), device_id | partitioned monthly; raw sensor kept 90 d, daily rollups forever · offline yes (manual) |
 | sensor_models (platform catalogue) | vendor*, model*, transport(lorawan/http/modbus-gw/vendor-api)*, metrics[{key, unit, decoder path}], battery_life, notes | admin-managed; decoder = small Go func registered by model |
 | devices | model_id*, ext_id (devEUI)*, name*, token_hash, placement target (feature/field/plot/asset), meters[] (one per metric), last_seen, battery, rssi/snr, status | filters: status, model, silent>6h · M10 |

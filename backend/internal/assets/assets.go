@@ -8,16 +8,19 @@ package assets
 import (
 	"context"
 	"encoding/json"
+	"errors"
 
 	"github.com/gofiber/fiber/v3"
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 
 	"app/internal/platform/db"
+	"app/internal/platform/history"
 	"app/internal/platform/httpx"
 	"app/internal/platform/kit"
 	"app/internal/platform/listquery"
 	"app/internal/platform/perm"
+	"app/internal/platform/place"
 	"app/internal/platform/refs"
 )
 
@@ -88,6 +91,9 @@ func Register(group func(prefix string) fiber.Router, d *kit.Deps) {
 type assetIn struct {
 	ID             opt[uuid.UUID] `json:"id"`
 	FarmID         opt[uuid.UUID] `json:"farm_id"`
+	BlockID        opt[uuid.UUID] `json:"block_id"` // where on the farm; see checkPlace
+	FieldID        opt[uuid.UUID] `json:"field_id"`
+	PlotID         opt[uuid.UUID] `json:"plot_id"`
 	Type           opt[uuid.UUID] `json:"type"`
 	Name           opt[string]    `json:"name"`
 	ModelID        opt[uuid.UUID] `json:"model_id"`
@@ -115,6 +121,9 @@ var assetStatuses = map[string]bool{"active": true, "in_repair": true, "idle": t
 func (m *Module) checkAsset(c fiber.Ctx, in *assetIn, creating bool) (map[string]any, error) {
 	f, v := map[string]string{}, map[string]any{}
 	q := m.d.DB
+	if err := checkPlace(c, q, in, f, v); err != nil {
+		return nil, err
+	}
 	if creating && !in.FarmID.Set {
 		// default: the org's only farm
 		var farm uuid.UUID
@@ -207,11 +216,44 @@ func (m *Module) checkAsset(c fiber.Ctx, in *assetIn, creating bool) (map[string
 	return v, nil
 }
 
+// checkPlace: sending any of block_id/field_id/plot_id replaces the machine's whole place (the most specific one wins, all
+// null = the whole farm). The farm follows the place; a farm sent next to a place on another farm is refused. A farm sent
+// alone clears the place (it belonged to the old farm).
+func checkPlace(c fiber.Ctx, q db.Querier, in *assetIn, f map[string]string, v map[string]any) error {
+	if !in.BlockID.Set && !in.FieldID.Set && !in.PlotID.Set {
+		if in.FarmID.Set {
+			v["block_id"], v["field_id"], v["plot_id"] = nil, nil, nil
+		}
+		return nil
+	}
+	p, err := place.Resolve(c, q, httpx.OrgID(c), in.BlockID.ptr(), in.FieldID.ptr(), in.PlotID.ptr())
+	var nf place.ErrNotFound
+	if errors.As(err, &nf) {
+		f[nf.Key] = "invalid"
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	if p == nil {
+		v["block_id"], v["field_id"], v["plot_id"] = nil, nil, nil
+		return nil
+	}
+	if in.FarmID.Set && !in.FarmID.Null && in.FarmID.V != p.Farm {
+		f["block_id"] = "other_farm"
+		return nil
+	}
+	in.FarmID = opt[uuid.UUID]{Set: true, V: p.Farm} // checked against the member's scope with the farm
+	v["block_id"], v["field_id"], v["plot_id"] = p.Block, p.Field, p.Plot
+	return nil
+}
+
 // assetSel adds the plans' due state: service_due, next_service {plan, hours_left, due_on}, and the
 // straight-line valuation (no salvage value): depreciation_per_year = cost / useful_life_y, book_value = cost less
 // the years since purchase_on × that (never below 0); null without cost, life or purchase date. Money: hidden
 // without see_money like cost.
 const assetSel = `to_jsonb(t) - 'org_id' - 'search' || jsonb_build_object(
+	'place_name', place_name(t.farm_id, t.block_id, t.field_id, t.plot_id),
 	'depreciation_per_year', CASE WHEN t.cost IS NOT NULL AND t.useful_life_y IS NOT NULL THEN round(t.cost / t.useful_life_y, 2) END,
 	'book_value', CASE WHEN t.cost IS NOT NULL AND t.useful_life_y IS NOT NULL AND t.purchase_on IS NOT NULL THEN
 		round(greatest(0, t.cost - t.cost / t.useful_life_y * greatest(0, org_today(t.org_id) - t.purchase_on) / 365.25), 2) END,
@@ -235,7 +277,10 @@ func (m *Module) fetchAsset(c fiber.Ctx, q db.Querier, id uuid.UUID) (json.RawMe
 
 var assetSpec = listquery.Spec{
 	Filters: map[string]listquery.Field{"type": {Column: "t.type", Type: listquery.UUID}, "status": {Column: "t.status", Type: listquery.Text},
-		"farm_id": {Column: "t.farm_id", Type: listquery.UUID}, "updated_at": {Column: "t.updated_at", Type: listquery.Time}},
+		"farm_id": {Column: "t.farm_id", Type: listquery.UUID}, "block_id": {Column: "t.block_id", Type: listquery.UUID},
+		"field_id": {Column: "t.field_id", Type: listquery.UUID}, "plot_id": {Column: "t.plot_id", Type: listquery.UUID},
+		"service_due": {Column: "EXISTS(SELECT 1 FROM maintenance_plans p WHERE p.asset_id=t.id AND " + dueCond + ")", Type: listquery.Bool},
+		"updated_at":  {Column: "t.updated_at", Type: listquery.Time}},
 	Sorts:       map[string]listquery.Field{"name": {Column: "t.name", Type: listquery.Text}, "updated_at": {Column: "t.updated_at", Type: listquery.Time}},
 	DefaultSort: "name", IDColumn: "t.id", SearchColumn: "t.search", FuzzyColumn: "t.name",
 }
@@ -317,11 +362,39 @@ func (m *Module) updateAsset(c fiber.Ctx) error {
 		if err := updateRow(c, tx, "assets", id, in.Version, cur, v, func(q db.Querier, id uuid.UUID) (json.RawMessage, error) { return m.fetchAsset(c, q, id) }); err != nil {
 			return nil, err
 		}
+		if farm, ok := v["farm_id"]; ok {
+			if err := moveFitted(c, tx, id, farm); err != nil {
+				return nil, err
+			}
+		}
 		if err := Generate(c, tx, httpx.OrgID(c), &id); err != nil {
 			return nil, err
 		}
 		return m.fetchAsset(c, tx, id)
 	}))
+}
+
+// moveFitted takes the meters and sensors fitted on a machine along when the machine goes to another farm.
+func moveFitted(c fiber.Ctx, tx pgx.Tx, asset uuid.UUID, farm any) error {
+	org, by := httpx.OrgID(c), httpx.UserID(c)
+	for _, table := range []string{"devices", "meters"} {
+		rows, err := tx.Query(c, `UPDATE `+table+` SET farm_id=$3, version=version+1, updated_by=$4
+			WHERE org_id=$2 AND target_type='asset' AND target_id=$1 AND farm_id<>$3 AND deleted_at IS NULL RETURNING id`, asset, org, farm, by)
+		if err != nil {
+			return err
+		}
+		ids, err := pgx.CollectRows(rows, pgx.RowTo[uuid.UUID])
+		if err != nil {
+			return err
+		}
+		for _, id := range ids {
+			if err := history.Record(c, tx, history.Entry{OrgID: org, Entity: table, EntityID: id, Op: "update", By: by,
+				Diff: map[string]any{"farm_id": farm}}); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
 }
 
 func (m *Module) deleteAsset(c fiber.Ctx) error {
@@ -345,17 +418,20 @@ func Generate(ctx context.Context, q db.Querier, org uuid.UUID, asset *uuid.UUID
 		return err
 	}
 	_, err := q.Exec(ctx, `WITH due AS (
-			SELECT p.id AS plan_id, p.org_id, t.id AS asset_id, t.farm_id, coalesce(p.assignee_id, t.operator_id) AS assignee,
+			SELECT p.id AS plan_id, p.org_id, t.id AS asset_id, t.farm_id, bl.id AS block_id, fl.id AS field_id, pl.id AS plot_id, coalesce(p.assignee_id, t.operator_id) AS assignee,
 				'Service: ' || p.name || ' — ' || t.name AS title, array_to_string(p.checklist, E'\n') AS notes,
 				CASE WHEN p.every_hours IS NOT NULL AND t.hour_meter - coalesce(p.last_done_hours, 0) >= p.every_hours THEN 'high' ELSE 'normal' END AS priority,
 				CASE WHEN p.every_hours IS NOT NULL AND t.hour_meter - coalesce(p.last_done_hours, 0) >= p.every_hours - p.lead_hours THEN now()
 				     ELSE (coalesce(p.last_done_on, t.purchase_on, p.created_at::date) + p.every_days)::timestamptz + interval '12 hours' END AS due_at
 			FROM maintenance_plans p JOIN assets t ON t.id = p.asset_id AND t.deleted_at IS NULL AND t.status NOT IN ('sold','scrapped')
+			LEFT JOIN blocks bl ON bl.id = t.block_id AND bl.deleted_at IS NULL -- the task is where the machine is
+			LEFT JOIN fields fl ON fl.id = t.field_id AND fl.deleted_at IS NULL
+			LEFT JOIN plots pl ON pl.id = t.plot_id AND pl.deleted_at IS NULL
 			WHERE p.open_activity_id IS NULL AND `+dueCond+` AND `+scope+`
 			FOR UPDATE OF p SKIP LOCKED),
 		ins AS (
-			INSERT INTO activities(org_id, farm_id, type, title, assignee_id, priority, due_at, status, notes, asset_id, maintenance_plan_id, source)
-			SELECT org_id, farm_id, (SELECT id FROM lookup_values WHERE list_key='activity_type' AND code='maintenance'),
+			INSERT INTO activities(org_id, farm_id, block_id, field_id, plot_id, type, title, assignee_id, priority, due_at, status, notes, asset_id, maintenance_plan_id, source)
+			SELECT org_id, farm_id, block_id, field_id, plot_id, (SELECT id FROM lookup_values WHERE list_key='activity_type' AND code='maintenance'),
 				left(title, 200), assignee, priority, due_at, 'todo', notes, asset_id, plan_id, 'calculated' FROM due
 			RETURNING id, maintenance_plan_id)
 		UPDATE maintenance_plans p SET open_activity_id = ins.id, version = p.version + 1 FROM ins WHERE p.id = ins.maintenance_plan_id`, args...)
@@ -665,7 +741,8 @@ func (m *Module) checkBreakdown(c fiber.Ctx, in *breakdownIn, creating bool) (ma
 	return v, nil
 }
 
-const breakdownSel = `to_jsonb(t) - 'org_id' || jsonb_build_object('asset_name', (SELECT name FROM assets a WHERE a.id=t.asset_id))`
+const breakdownSel = `to_jsonb(t) - 'org_id' || jsonb_build_object('asset_name', (SELECT name FROM assets a WHERE a.id=t.asset_id),
+	'place_name', (SELECT place_name(a.farm_id, a.block_id, a.field_id, a.plot_id) FROM assets a WHERE a.id=t.asset_id))`
 const breakdownFrom = ` FROM breakdowns t`
 
 func (m *Module) fetchBreakdown(c fiber.Ctx, q db.Querier, id uuid.UUID) (json.RawMessage, error) {
@@ -674,7 +751,8 @@ func (m *Module) fetchBreakdown(c fiber.Ctx, q db.Querier, id uuid.UUID) (json.R
 
 var breakdownSpec = listquery.Spec{
 	Filters: map[string]listquery.Field{"asset_id": {Column: "t.asset_id", Type: listquery.UUID}, "status": {Column: "t.status", Type: listquery.Text},
-		"date": {Column: "t.date", Type: listquery.Time}},
+		"severity": {Column: "t.severity", Type: listquery.Text}, "date": {Column: "t.date", Type: listquery.Time}},
+	FuzzyColumn: "concat_ws(' ', (SELECT name FROM assets a WHERE a.id=t.asset_id), t.description)",
 	Sorts:       map[string]listquery.Field{"date": {Column: "t.date", Type: listquery.Time}, "updated_at": {Column: "t.updated_at", Type: listquery.Time}},
 	DefaultSort: "-date", IDColumn: "t.id",
 }
@@ -725,10 +803,12 @@ func (m *Module) createBreakdown(c fiber.Ctx) error {
 		asset := v["asset_id"].(uuid.UUID)
 		if in.CreateTask {
 			var act uuid.UUID
-			if err := tx.QueryRow(c, `INSERT INTO activities(org_id, farm_id, type, title, assignee_id, priority, due_at, status, notes, asset_id, created_by, updated_by)
-				SELECT a.org_id, a.farm_id, (SELECT id FROM lookup_values WHERE list_key='activity_type' AND code='repair'),
+			if err := tx.QueryRow(c, `INSERT INTO activities(org_id, farm_id, block_id, field_id, plot_id, type, title, assignee_id, priority, due_at, status, notes, asset_id, created_by, updated_by)
+				SELECT a.org_id, a.farm_id, bl.id, fl.id, pl.id, (SELECT id FROM lookup_values WHERE list_key='activity_type' AND code='repair'),
 					left('Repair: ' || a.name, 200), a.operator_id, CASE WHEN $3='stopped' THEN 'urgent' ELSE 'high' END, now(), 'todo', $4, a.id, $5, $5
-				FROM assets a WHERE a.id=$1 AND a.org_id=$2 RETURNING id`,
+				FROM assets a LEFT JOIN blocks bl ON bl.id=a.block_id AND bl.deleted_at IS NULL
+				LEFT JOIN fields fl ON fl.id=a.field_id AND fl.deleted_at IS NULL LEFT JOIN plots pl ON pl.id=a.plot_id AND pl.deleted_at IS NULL
+				WHERE a.id=$1 AND a.org_id=$2 RETURNING id`,
 				asset, httpx.OrgID(c), in.Severity.V, in.Description.V, httpx.UserID(c)).Scan(&act); err != nil {
 				return nil, err
 			}

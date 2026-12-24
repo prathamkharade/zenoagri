@@ -91,7 +91,7 @@ void main() {
     expect(find.text('Testacloprid'), findsOneWidget);
     expect(find.text('3 l in stock'), findsOneWidget);
     expect(find.text('250.50 kg in stock'), findsOneWidget);
-    expect(find.text('Low stock'), findsOneWidget, reason: 'one badge, text not colour only');
+    expect(find.widgetWithText(ListTile, 'Low stock'), findsOneWidget, reason: 'one badge, text not colour only');
     expect(find.byKey(const Key('stock-add-item')), findsOneWidget);
 
     await t.tap(find.text('Purchases'));

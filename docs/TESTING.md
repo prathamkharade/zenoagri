@@ -71,7 +71,7 @@ only the open journeys run again (then once more without it before a release, to
 | `stock_spray` | `j03_stock_spray.dart` | Store item, purchase approval + receive, FIFO spray input, PHI blocks harvest (API + UI), PPE prompt |
 | `money_workers` | `j04_money_workers.dart` | worker, advance / paid back ledger, attendance |
 | `harvest_sales` | `j05_harvest_sales.dart` | harvest lot, scan code → trace, QR label, sale, sale-line trace |
-| `machines_weather` | `j06_machines_weather.dart` | tractor, hours reading opens service, breakdown, rain, asset page, meter chart |
+| `machines_weather` | `j06_machines_weather.dart` | tractor, pump on one field, search + place filter, Vendors & parties opens and filters, hours reading opens service, breakdown, rain, asset page, meter chart |
 | `insights` | `j07_insights.dart` | cost/kg, missing-area reason, low-stock alert ack, global search |
 | `cover_records` | `j08_cover_records.dart` | cover plan + away moves the task, incident, risk |
 | `sensors_pump` | `j09_sensors_pump.dart` | soil sensor token + dry alert, pump interlocks (block, confirm, auto stop, audit), device pages |

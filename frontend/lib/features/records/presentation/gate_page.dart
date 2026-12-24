@@ -80,12 +80,20 @@ class _GatePageState extends ConsumerState<GatePage> with SingleTickerProviderSt
           EntityList(
             key: const Key('gate-on-site'),
             path: onSitePath,
+            search: true,
             empty: EmptyState(icon: Icons.door_front_door_outlined, title: l.vis_noneOnSite),
             item: (c, r) => VisitTile(r, onChanged: _refresh),
           ),
           EntityList(
             key: const Key('gate-all'),
             path: visitsPath,
+            search: true,
+            filters: [
+              ListFilter('purpose', l.vis_purpose,
+                  load: () => ref.read(entityApiProvider).lookups('visit_purpose', Localizations.localeOf(context).languageCode)),
+              ListFilter.date('in_at', l.date, instant: true),
+              ...farmFilter(ref, l),
+            ],
             empty: EmptyState(icon: Icons.badge_outlined, title: l.vis_none),
             item: (c, r) => VisitTile(r, onChanged: _refresh),
           ),

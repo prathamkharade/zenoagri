@@ -25,6 +25,12 @@ Physical phone: `flutter run --dart-define=API_BASE_URL=http://<your-PC-LAN-IP>:
   or `/more/<entry>/…`; every pre-M14 path is a redirect (`test/m14_b1_test.dart` checks each one and every server `FixPath`), so
   never delete one. Full screen list: `docs/APP.md#screens--navigation`.
 - Splash colour/text for web: `web/index.html` (pure CSS, shows instantly).
+- Lists: pass `PagedListView.tools: ListTools(ctrl, filters: [...])` (or `EntityList(search: true, filters: [...])`) for the
+  search field and filter chips: `ListFilter(key, label, options|load)`, `.toggle`, `.date`, `.place`, `farmFilter` (only
+  with more than one farm). An empty filtered list says "Nothing matches" with a clear button. Every new list gets them
+  and a line in `backend/internal/server/testdata/app_lists.json`.
+- Places: `FieldKind.place` in a record form or `PlacePicker` in a dialog asks farm → block → field → plot (levels can be
+  skipped, one farm is filled in); show `place_name` with `PlaceLine`. Meters and sensors: `AssetSpecs.placement/toForm/toTarget`.
 - Shared UX building blocks: `PagedListView`, `SearchFilterBar`, `EmptyState`, `ErrorState`, `ContentWidth`,
   `showError` (`lib/shared/widgets/`).
 UX defaults baked in: one-field sign-in with code autofill, auto-submit on 6 digits, password optional,

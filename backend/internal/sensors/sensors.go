@@ -26,6 +26,7 @@ import (
 	"app/internal/platform/kit"
 	"app/internal/platform/listquery"
 	"app/internal/platform/perm"
+	"app/internal/platform/place"
 	"app/internal/platform/secure"
 	"app/internal/sensors/decode"
 )
@@ -127,7 +128,7 @@ func (m *Module) listModels(c fiber.Ctx) error {
 
 // ---------------------------------------------------------------- devices
 
-const deviceSel = `to_jsonb(t) - 'org_id' - 'token_hash' || jsonb_build_object(
+const deviceSel = `to_jsonb(t) - 'org_id' - 'token_hash' || target_info(t.farm_id, t.target_type, t.target_id) || jsonb_build_object(
 	'model', (SELECT jsonb_build_object('id', sm.id, 'code', sm.code, 'vendor', sm.vendor, 'model', sm.model, 'transport', sm.transport,
 			'actuator', jsonb_array_length(sm.commands) > 0)
 		FROM sensor_models sm WHERE sm.id=t.model_id),
@@ -138,8 +139,10 @@ const deviceSel = `to_jsonb(t) - 'org_id' - 'token_hash' || jsonb_build_object(
 		FROM meters mt WHERE mt.device_id=t.id AND mt.deleted_at IS NULL))`
 
 var deviceSpec = listquery.Spec{
-	Filters: map[string]listquery.Field{"status": {Column: "t.status", Type: listquery.Text}, "model_id": {Column: "t.model_id", Type: listquery.UUID},
-		"farm_id": {Column: "t.farm_id", Type: listquery.UUID}, "target_id": {Column: "t.target_id", Type: listquery.UUID}},
+	Filters: place.TargetFilters(map[string]listquery.Field{"status": {Column: "t.status", Type: listquery.Text}, "model_id": {Column: "t.model_id", Type: listquery.UUID},
+		"farm_id": {Column: "t.farm_id", Type: listquery.UUID}, "target_id": {Column: "t.target_id", Type: listquery.UUID},
+		"silent": {Column: "(t.status='active' AND (t.last_seen IS NULL OR t.last_seen < now() - interval '6 hours'))", Type: listquery.Bool}}),
+	FuzzyColumn: "(t.name || ' ' || t.ext_id)",
 	Sorts: map[string]listquery.Field{"name": {Column: "t.name", Type: listquery.Text}, "last_seen": {Column: "t.last_seen", Type: listquery.Time},
 		"updated_at": {Column: "t.updated_at", Type: listquery.Time}},
 	DefaultSort: "name", IDColumn: "t.id",
@@ -290,7 +293,7 @@ func normExt(s string) string {
 	return strings.ToLower(strings.ReplaceAll(strings.TrimSpace(s), ":", ""))
 }
 
-var targetTables = map[string]string{"feature": "features", "field": "fields", "plot": "plots", "asset": "assets",
+var targetTables = map[string]string{"feature": "features", "block": "blocks", "field": "fields", "plot": "plots", "asset": "assets",
 	"animal": "animals", "animal_group": "animal_groups", "trip": "trips"} // animals since M12-B5 (collars), trips M13-B4 (cold-chain logger)
 
 // target resolves the placement and returns its farm.
@@ -380,8 +383,10 @@ func (m *Module) createDevice(c fiber.Ctx) error {
 	if err != nil {
 		return err
 	}
-	if farm == nil && in.FarmID != nil {
+	if farm == nil {
 		farm = in.FarmID
+	} else if in.FarmID != nil && *in.FarmID != *farm {
+		f["target_id"] = "other_farm"
 	}
 	if farm == nil { // default: the org's only farm
 		var only uuid.UUID
@@ -574,8 +579,25 @@ func (m *Module) updateDevice(c fiber.Ctx) error {
 		} else {
 			set["target_type"], set["target_id"] = *in.TargetType, in.TargetID
 		}
-		if farm != nil {
-			set["farm_id"] = *farm
+		if farm != nil && in.FarmID != nil && *in.FarmID != *farm {
+			f["target_id"] = "other_farm"
+		}
+	}
+	if farm == nil && in.FarmID != nil { // another farm, no exact place on it
+		farm = in.FarmID
+		if !moved {
+			set["target_type"], set["target_id"] = nil, nil
+		}
+		moved = true
+	}
+	if farm != nil {
+		set["farm_id"] = *farm
+		sc, sargs := scope(c, 3)
+		if ok, err := exists(c, m.d.DB, `SELECT 1 FROM farms f JOIN LATERAL (SELECT f.id AS farm_id) t ON true
+			WHERE f.id=$1 AND f.org_id=$2 AND f.deleted_at IS NULL`+sc, append([]any{*farm, httpx.OrgID(c)}, sargs...)...); err != nil {
+			return err
+		} else if !ok {
+			f["farm_id"] = "invalid"
 		}
 	}
 	org, by := httpx.OrgID(c), httpx.UserID(c)

@@ -7,6 +7,7 @@ import '../../../core/access/org_access.dart';
 import '../../../core/network/api_exception.dart';
 import '../../../core/pagination/paged.dart';
 import '../../../l10n/gen/app_localizations.dart';
+import '../../../shared/data/entity_api.dart' show entityApiProvider;
 import '../../../shared/widgets/adaptive_fab.dart';
 import '../../../shared/widgets/paged_list_view.dart';
 import '../../../shared/widgets/record_form.dart';
@@ -34,6 +35,8 @@ class _LivestockPageState extends ConsumerState<LivestockPage> with TickerProvid
   @override
   Widget build(BuildContext context) {
     final l = AppLocalizations.of(context);
+    Future<List<(String, String)>> species() =>
+        ref.read(entityApiProvider).options('/v1/catalog?filter[kind]=species&sort=name&limit=100', (x) => x['name'] as String? ?? '');
     final canCreate = ref.watch(canProvider('livestock.create'));
     final forms = LivestockForms(ref, context);
     return Scaffold(
@@ -71,12 +74,25 @@ class _LivestockPageState extends ConsumerState<LivestockPage> with TickerProvid
         children: [
           _List(
             table: 'animals',
+            chips: [
+              ListFilter('group_id', l.animalGroups,
+                  load: () => ref.read(entityApiProvider).options('/v1/animal-groups?sort=name', (x) => x['name'] as String? ?? '')),
+              ListFilter('species_id', l.species, load: species),
+              ListFilter('sex', l.sex, options: [('f', l.female), ('m', l.male)]),
+              ...farmFilter(ref, l),
+            ],
             filters: _AnimalFilter(onChanged: (left) => _filterAnimals(left)),
             empty: EmptyState(icon: Icons.pets_outlined, title: l.noAnimals, message: l.noAnimalsBody),
             item: (c, r) => AnimalTile(row: r),
           ),
           _List(
             table: 'animal_groups',
+            chips: [
+              ListFilter('kind', l.typeLabel, options: optionsOf(groupKinds, (k) => groupKindLabel(l, k))),
+              ListFilter('species_id', l.species, load: species),
+              ListFilter('open', l.statusLabel, options: [('true', l.openLabel), ('false', l.closedLabel), ('', l.allLabel)]),
+              ...farmFilter(ref, l),
+            ],
             empty: EmptyState(icon: Icons.groups_outlined, title: l.noGroups, message: l.noGroupsBody),
             item: (c, r) => Card(
               child: ListTile(
@@ -104,7 +120,7 @@ class _LivestockPageState extends ConsumerState<LivestockPage> with TickerProvid
   void _filterAnimals(bool left) {
     final ctrl = ref.read(workListProvider('animals').notifier);
     final q = ref.read(workListProvider('animals')).query;
-    ctrl.setQuery(q.copyWith(filters: {'status][in': left ? exitStatuses.join(',') : 'active,dry,pregnant,missing'}));
+    ctrl.setQuery(q.copyWith(filters: {...q.filters, 'status][in': left ? exitStatuses.join(',') : 'active,dry,pregnant,missing'}));
   }
 }
 
@@ -168,7 +184,8 @@ class AnimalTile extends StatelessWidget {
 }
 
 class _List extends ConsumerWidget {
-  const _List({required this.table, required this.empty, required this.item, this.filters});
+  const _List({required this.table, required this.empty, required this.item, required this.chips, this.filters});
+  final List<ListFilter> chips;
   final String table;
   final Widget empty;
   final Widget? filters;
@@ -183,17 +200,8 @@ class _List extends ConsumerWidget {
         state: state,
         onRefresh: ctrl.refresh,
         onLoadMore: ctrl.loadMore,
-        header: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            SearchFilterBar(
-              hint: AppLocalizations.of(context).search,
-              onSearch: (q) =>
-                  ctrl.setQuery(state.query.copyWith(q: q, sort: q.isEmpty ? ctrl.initialQuery.sort : 'relevance')),
-            ),
-            ?filters,
-          ],
-        ),
+        tools: ListTools(ctrl, filters: chips),
+        header: filters,
         empty: empty,
         itemBuilder: item,
       ),

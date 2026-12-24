@@ -8,6 +8,7 @@ import '../../../l10n/gen/app_localizations.dart';
 import '../../../shared/data/entity_api.dart';
 import '../../../shared/widgets/mini_chart.dart';
 import '../../../shared/widgets/paged_list_view.dart';
+import '../../../shared/widgets/place_picker.dart' show PlaceLine;
 import '../../../shared/widgets/record_form.dart';
 import '../data/assets_repository.dart';
 import 'asset_specs.dart';
@@ -130,7 +131,9 @@ class _MeterPageState extends ConsumerState<MeterPage> {
                   base: '/v1/meters',
                   title: l.edit,
                   row: ApiRow(x),
-                  fields: AssetSpecs(ref, l, Localizations.localeOf(context).languageCode).meter(),
+                  fields: AssetSpecs(ref, l, Localizations.localeOf(context).languageCode).meter(x),
+                  initial: AssetSpecs.toForm(x),
+                  transform: (b) => AssetSpecs.toTarget(b, x),
                   canDelete: ref.read(canProvider('$module.delete')),
                   keyPrefix: 'meter',
                 );
@@ -163,6 +166,9 @@ class _MeterPageState extends ConsumerState<MeterPage> {
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.stretch,
                     children: [
+                      if (x?['target_name'] != null) Text(l.fittedOnIs('${x!['target_name']}')),
+                      PlaceLine(x?['place_name']),
+                      const SizedBox(height: Tokens.sm),
                       SegmentedButton<String>(
                         key: const Key('meter-bucket'),
                         segments: [

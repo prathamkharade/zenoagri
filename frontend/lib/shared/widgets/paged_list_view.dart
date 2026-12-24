@@ -6,6 +6,9 @@ import '../../app/theme/app_theme.dart';
 import '../../core/pagination/paged.dart';
 import '../../l10n/gen/app_localizations.dart';
 import 'adaptive_fab.dart';
+import 'list_tools.dart';
+
+export 'list_tools.dart' show ListFilter, ListTools, farmFilter, optionsOf;
 
 /// Generic list with pull-to-refresh, infinite scroll, empty/error/offline
 /// states. Pair with a [PagedNotifier]:
@@ -22,6 +25,7 @@ class PagedListView<T> extends StatefulWidget {
     required this.onLoadMore,
     this.empty,
     this.header,
+    this.tools,
   });
 
   final PagedState<T> state;
@@ -30,6 +34,9 @@ class PagedListView<T> extends StatefulWidget {
   final Future<void> Function() onLoadMore;
   final Widget? empty; // default: inbox icon + "Nothing here yet"
   final Widget? header;
+
+  /// Search field and filter chips; an empty result then says so and offers to clear them.
+  final ListTools? tools;
 
   @override
   State<PagedListView<T>> createState() => _PagedListViewState<T>();
@@ -55,12 +62,23 @@ class _PagedListViewState<T> extends State<PagedListView<T>> {
   @override
   Widget build(BuildContext context) {
     final s = widget.state;
+    final tools = widget.tools;
+    final bar = tools == null ? null : SliverToBoxAdapter(key: const ValueKey('list-tools'), child: ListToolsBar(tools: tools, query: s.query));
     final Widget content;
     if (s.loading && s.items.isEmpty) {
       content = const SliverFillRemaining(child: Center(child: CircularProgressIndicator()));
     } else if (s.error != null && s.items.isEmpty) {
       content = SliverFillRemaining(
         child: ErrorState(message: s.error!.message, onRetry: widget.onRefresh),
+      );
+    } else if (s.items.isEmpty && tools != null && tools.active(s.query)) {
+      content = SliverFillRemaining(
+        hasScrollBody: false,
+        child: EmptyState(
+          icon: Icons.search_off,
+          title: AppLocalizations.of(context).noMatches,
+          action: OutlinedButton(key: const Key('clear-filters'), onPressed: () => tools.clear(s.query), child: Text(AppLocalizations.of(context).clearFilters)),
+        ),
       );
     } else if (s.items.isEmpty) {
       content = SliverFillRemaining(hasScrollBody: false, child: widget.empty ?? EmptyState(icon: Icons.inbox_outlined, title: AppLocalizations.of(context).nothingYet));
@@ -85,7 +103,9 @@ class _PagedListViewState<T> extends State<PagedListView<T>> {
         controller: _scroll,
         physics: const AlwaysScrollableScrollPhysics(),
         slivers: [
+          if (bar != null && !tools!.belowHeader) bar,
           if (widget.header != null) SliverToBoxAdapter(child: widget.header),
+          if (bar != null && tools!.belowHeader) bar,
           if (s.stale)
             SliverToBoxAdapter(
               child: ListTile(dense: true, leading: const Icon(Icons.history), title: Text(AppLocalizations.of(context).offlineSaved)),
@@ -138,9 +158,12 @@ class ErrorState extends StatelessWidget {
 
 /// Search field with debounce + optional filter chips row.
 class SearchFilterBar extends StatefulWidget {
-  const SearchFilterBar({super.key, required this.onSearch, this.hint = 'Search', this.filters = const []});
+  const SearchFilterBar({super.key, required this.onSearch, this.hint = 'Search', this.initial = '', this.filters = const []});
   final ValueChanged<String> onSearch;
   final String hint;
+
+  /// The search already in effect; when it is cleared from outside the field follows.
+  final String initial;
   final List<Widget> filters; // e.g. FilterChip widgets
 
   @override
@@ -149,7 +172,13 @@ class SearchFilterBar extends StatefulWidget {
 
 class _SearchFilterBarState extends State<SearchFilterBar> {
   Timer? _debounce;
-  final _c = TextEditingController();
+  late final _c = TextEditingController(text: widget.initial);
+
+  @override
+  void didUpdateWidget(SearchFilterBar old) {
+    super.didUpdateWidget(old);
+    if (old.initial.isNotEmpty && widget.initial.isEmpty && _c.text.trim() == old.initial.trim()) _c.clear();
+  }
 
   @override
   void dispose() {
@@ -164,6 +193,7 @@ class _SearchFilterBarState extends State<SearchFilterBar> {
       padding: const EdgeInsets.fromLTRB(Tokens.md, Tokens.sm, Tokens.md, 0),
       child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
         TextField(
+          key: const Key('list-search'),
           controller: _c,
           textInputAction: TextInputAction.search,
           decoration: InputDecoration(
@@ -177,6 +207,7 @@ class _SearchFilterBarState extends State<SearchFilterBar> {
                       tooltip: AppLocalizations.of(context).clear,
                       icon: const Icon(Icons.close),
                       onPressed: () {
+                        _debounce?.cancel();
                         _c.clear();
                         widget.onSearch('');
                       },

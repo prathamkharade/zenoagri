@@ -6,6 +6,7 @@ import 'package:uuid/uuid.dart';
 import '../../../core/access/org_access.dart';
 import '../../../core/network/api_exception.dart';
 import '../../../l10n/gen/app_localizations.dart';
+import '../../../shared/data/entity_api.dart' show entityApiProvider;
 import '../../../shared/widgets/paged_list_view.dart';
 import '../application/money_controllers.dart';
 import '../data/money_repository.dart';
@@ -37,6 +38,12 @@ class PaymentsList extends ConsumerWidget {
         state: state,
         onRefresh: ctrl.refresh,
         onLoadMore: ctrl.loadMore,
+        tools: ListTools(ctrl, filters: [
+          ListFilter('direction', l.moneyDirection, options: [('out', l.direction_out), ('in', l.direction_in)]),
+          ListFilter.date('date', l.date),
+          ListFilter('status', l.statusLabel,
+              options: [('posted', l.statusPosted), ('pending', l.pendingApproval), ('rejected', l.rejected)]),
+        ]),
         empty: EmptyState(icon: Icons.payments_outlined, title: l.noPayments),
         itemBuilder: (c, r) {
           final out = r.json['direction'] == 'out';
@@ -92,6 +99,10 @@ class BudgetsList extends ConsumerWidget {
         state: state,
         onRefresh: ctrl.refresh,
         onLoadMore: ctrl.loadMore,
+        tools: ListTools(ctrl, filters: [
+          ListFilter('category', l.category,
+              load: () => ref.read(entityApiProvider).lookups('expense_category', Localizations.localeOf(context).languageCode)),
+        ]),
         empty: EmptyState(icon: Icons.account_balance_wallet_outlined, title: l.noBudgets),
         itemBuilder: (c, r) {
           final actual = r.json['actual'] as num?;

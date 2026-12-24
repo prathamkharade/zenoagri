@@ -47,9 +47,11 @@ type Spec struct {
 	Filters      map[string]Field
 	Sorts        map[string]Field // sort columns must be NOT NULL
 	DefaultSort  string           // e.g. "-updated_at"
-	SearchColumn string           // tsvector column; "" disables ?q
-	FuzzyColumn  string           // text column with a pg_trgm index; optional
-	IDColumn     string           // tie-breaker, default "id" (uuidv7)
+	SearchColumn string           // tsvector column
+	// FuzzyColumn: text column with a pg_trgm index, or any text expression (joined names, numbers). Without a
+	// SearchColumn every word of ?q must appear in it. Both empty disables ?q.
+	FuzzyColumn  string
+	IDColumn     string // tie-breaker, default "id" (uuidv7)
 	DefaultLimit int
 	MaxLimit     int
 }
@@ -110,7 +112,7 @@ func Parse(get func(key string, def ...string) string, spec Spec) (Query, error)
 	if len(q.search) > 200 {
 		return q, bad("q is too long")
 	}
-	if q.search != "" && spec.SearchColumn == "" {
+	if q.search != "" && spec.SearchColumn == "" && spec.FuzzyColumn == "" {
 		return q, bad("search is not supported on this endpoint")
 	}
 
@@ -119,7 +121,7 @@ func Parse(get func(key string, def ...string) string, spec Spec) (Query, error)
 		sort = spec.DefaultSort
 	}
 	if sort == "relevance" {
-		if q.search == "" {
+		if q.search == "" || spec.SearchColumn == "" { // no tsvector to rank by: the list's own order
 			sort = spec.DefaultSort
 		} else {
 			q.relevance = true
@@ -243,8 +245,11 @@ func (q Query) SQL(selectFrom, baseWhere string, baseArgs ...any) (string, []any
 			conds = append(conds, fmt.Sprintf("%s %s %s", col, sqlOp[f.op], ph(f.val)))
 		}
 	}
-	if q.search != "" {
-		s := q.spec
+	if s := q.spec; q.search != "" && s.SearchColumn == "" {
+		for _, w := range strings.Fields(q.search) {
+			conds = append(conds, fmt.Sprintf("%s ILIKE %s", s.FuzzyColumn, ph("%"+escapeLike(w)+"%")))
+		}
+	} else if q.search != "" {
 		fts := fmt.Sprintf("%s @@ websearch_to_tsquery('simple', %s)", s.SearchColumn, ph(q.search))
 		if s.FuzzyColumn != "" {
 			fts = fmt.Sprintf("(%s OR %s ILIKE %s)", fts, s.FuzzyColumn, ph("%"+escapeLike(q.search)+"%"))
@@ -319,5 +324,11 @@ func MakePage[T any](q Query, rows []T, key func(T) (sortValue any, id string)) 
 	return p
 }
 
-// SortName reports the active sort column (useful inside key funcs).
-func (q Query) SortColumn() string { return q.sortField.Column }
+// SortColumn is the active sort column, to select next to the row for MakePage. Sorting by relevance has no column (its
+// cursor is an offset), so a constant keeps the caller's SELECT list valid.
+func (q Query) SortColumn() string {
+	if q.relevance {
+		return "0"
+	}
+	return q.sortField.Column
+}

@@ -64,6 +64,7 @@ func (m *Module) fetchPayment(c fiber.Ctx, q db.Querier, id uuid.UUID) (json.Raw
 }
 
 var paymentSpec = listquery.Spec{
+	FuzzyColumn: "concat_ws(' ', (SELECT name FROM parties WHERE id=t.party_id), t.ref, t.notes)",
 	Filters: map[string]listquery.Field{"party_id": {Column: "t.party_id", Type: listquery.UUID}, "direction": {Column: "t.direction", Type: listquery.Text},
 		"status": {Column: "t.status", Type: listquery.Text}, "date": {Column: "t.date", Type: listquery.Time}},
 	Sorts:       map[string]listquery.Field{"date": {Column: "t.date", Type: listquery.Time}, "updated_at": {Column: "t.updated_at", Type: listquery.Time}},

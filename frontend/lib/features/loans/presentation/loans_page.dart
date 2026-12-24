@@ -54,6 +54,11 @@ class LoanList extends ConsumerWidget {
         state: state,
         onRefresh: ctrl.refresh,
         onLoadMore: ctrl.loadMore,
+        tools: ListTools(ctrl, filters: [
+          ListFilter('status', l.statusLabel,
+              options: optionsOf(const ['active', 'closed', 'written_off'], (s) => loanStatusLabel(l, s))),
+          ListFilter('kind', l.typeLabel, options: optionsOf(loanKinds, (k) => loanKindLabel(l, k))),
+        ]),
         empty: EmptyState(icon: Icons.account_balance_outlined, title: l.ln_noLoans),
         itemBuilder: (c, j) {
           final overdue = (j['overdue_amount'] as num? ?? 0) > 0;
@@ -92,6 +97,10 @@ class FinanceList extends ConsumerWidget {
         state: state,
         onRefresh: ctrl.refresh,
         onLoadMore: ctrl.loadMore,
+        tools: ListTools(ctrl, filters: [
+          ListFilter('kind', l.typeLabel, options: optionsOf(financeKinds, (k) => financeKindLabel(l, k))),
+          ListFilter('status', l.statusLabel, options: optionsOf(financeStatuses, (s) => financeStatusLabel(l, s))),
+        ]),
         empty: EmptyState(icon: Icons.policy_outlined, title: l.ln_noRecords),
         itemBuilder: (c, j) => Card(
           child: AmountRow(

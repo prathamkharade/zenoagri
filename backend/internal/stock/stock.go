@@ -310,7 +310,9 @@ func (m *Module) fetchItem(c fiber.Ctx, q db.Querier, id uuid.UUID) (json.RawMes
 }
 
 var itemSpec = listquery.Spec{
-	Filters: map[string]listquery.Field{"category": {Column: "t.category", Type: listquery.UUID}, "catalog_id": {Column: "t.catalog_id", Type: listquery.UUID},
+	Filters: map[string]listquery.Field{"low_stock": {Column: "(t.min_stock IS NOT NULL AND coalesce(s.balance,0) < t.min_stock)", Type: listquery.Bool},
+		"expiring": {Column: "coalesce(s.next_expiry <= org_today(t.org_id) + 30 AND s.balance > 0, false)", Type: listquery.Bool},
+		"category": {Column: "t.category", Type: listquery.UUID}, "catalog_id": {Column: "t.catalog_id", Type: listquery.UUID},
 		"store_id": {Column: "t.store_id", Type: listquery.UUID}},
 	Sorts:       map[string]listquery.Field{"name": {Column: "t.name", Type: listquery.Text}, "updated_at": {Column: "t.updated_at", Type: listquery.Time}},
 	DefaultSort: "name", IDColumn: "t.id", SearchColumn: "t.search", FuzzyColumn: "t.name",

@@ -112,6 +112,7 @@ class AssetPage extends ConsumerWidget {
                       children: [
                         _Fact(l.statusLabel, sp.statusLabel(x['status'] as String? ?? 'active')),
                         _Fact(l.hourMeter, n(x['hour_meter'])),
+                        if (x['place_name'] != null) _Fact(l.placeLabel, '${x['place_name']}', id: 'asset-place'),
                         if ((x['serial'] as String? ?? '').isNotEmpty) _Fact(l.serialNo, x['serial'] as String),
                         if ((x['registration_no'] as String? ?? '').isNotEmpty)
                           _Fact(l.registrationNo, x['registration_no'] as String),
@@ -244,6 +245,7 @@ class BreakdownTile extends ConsumerWidget {
         ),
         subtitle: Text(
           [
+            if (r.s('place_name').isNotEmpty) r.s('place_name'),
             r.s('date'),
             fixed ? l.fixedLabel : (r.s('severity') == 'stopped' ? l.machineStopped : l.openLabel),
             if (r.json['repair_cost'] != null) '${l.repairCost}: ${MiniChart.fmt(r.json['repair_cost'] as num)}',

@@ -57,6 +57,7 @@ const saleSel = `to_jsonb(t) - 'org_id' || jsonb_build_object('party_name', (SEL
 const saleFrom = ` FROM sales t`
 
 var saleSpec = listquery.Spec{
+	FuzzyColumn: "concat_ws(' ', (SELECT name FROM parties WHERE id=t.party_id), t.invoice_no, t.notes)",
 	Filters: map[string]listquery.Field{"party_id": {Column: "t.party_id", Type: listquery.UUID}, "status": {Column: "t.status", Type: listquery.Text},
 		"date": {Column: "t.date", Type: listquery.Time}},
 	Sorts:       map[string]listquery.Field{"date": {Column: "t.date", Type: listquery.Time}, "updated_at": {Column: "t.updated_at", Type: listquery.Time}},

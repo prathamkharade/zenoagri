@@ -154,12 +154,7 @@ class RecordSpecs {
     ),
     FieldSpec('date', l.date, FieldKind.date, required: true),
     FieldSpec('count', l.countLabel, FieldKind.integer, min: 0),
-    FieldSpec(
-      'farm_id',
-      l.farm,
-      FieldKind.ref,
-      load: () => _api.options('/v1/farms', (x) => x['name'] as String? ?? ''),
-    ),
+    FieldSpec('place', l.placeLabel, FieldKind.place),
     _notes,
   ];
 

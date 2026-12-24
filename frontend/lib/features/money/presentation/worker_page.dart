@@ -163,6 +163,13 @@ class WorkerPage extends ConsumerWidget {
                   await ctrl.refresh();
                 },
                 onLoadMore: ctrl.loadMore,
+                tools: ListTools(ctrl, search: false, filters: [
+                  ListFilter('kind', l.typeLabel, options: optionsOf(
+                    const ['advance', 'loan', 'wage_earned', 'bonus', 'deduction', 'repayment', 'wage_paid', 'adjustment'],
+                    (k) => ledgerKindLabel(l, k),
+                  )),
+                  ListFilter.date('date', l.date),
+                ]),
                 empty: EmptyState(icon: Icons.receipt_long_outlined, title: l.noLedger),
                 itemBuilder: (c, r) {
                   final reversed = r.json['reversed_by'] != null;

@@ -8,7 +8,7 @@ import '../../../core/format/org_format.dart';
 import '../../../core/network/api_exception.dart';
 import '../../../l10n/gen/app_localizations.dart';
 import '../../../shared/data/entity_api.dart';
-import '../../../shared/widgets/paged_list_view.dart' show EmptyState;
+import '../../../shared/widgets/paged_list_view.dart' show EmptyState, ListFilter, farmFilter;
 import '../../../shared/widgets/record_form.dart' show FieldOptions, ymd;
 import '../../ledger/presentation/books_widgets.dart' show DateButton;
 import '../../loans/presentation/loan_forms.dart' show PartyField;
@@ -46,6 +46,12 @@ class BillsTab extends ConsumerWidget {
     final l = AppLocalizations.of(context);
     return EntityList(
       path: billsPath,
+      search: true,
+      filters: [
+        ListFilter('status', l.statusLabel, options: [('unpaid', l.eb_unpaid), ('paid', l.eb_paid)]),
+        ListFilter.date('period_to', l.date),
+        ...farmFilter(ref, l),
+      ],
       empty: EmptyState(icon: Icons.receipt_long_outlined, title: l.eb_none),
       item: (c, r) => BillTile(r.json),
     );

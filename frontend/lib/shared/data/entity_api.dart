@@ -101,6 +101,28 @@ class EntityApi {
     ];
   }
 
+  /// Every row of a list endpoint (up to 1,000), cached for offline: pickers must not stop at the first page.
+  Future<List<Map<String, dynamic>>> rows(String path) async {
+    final u = Uri.parse(path);
+    final key = 'rows:$path';
+    final out = <Map<String, dynamic>>[];
+    try {
+      String? cursor;
+      for (var i = 0; i < 10; i++) {
+        final d = await get(u.path, {'limit': 100, ...u.queryParameters, 'cursor': ?cursor});
+        out.addAll((d['items'] as List? ?? const []).cast<Map<String, dynamic>>());
+        cursor = d['has_more'] == true ? d['next_cursor'] as String? : null;
+        if (cursor == null) break;
+      }
+      await LocalCache.putJson(key, out);
+      return out;
+    } catch (e) {
+      final cached = LocalCache.getJson<List<dynamic>>(key);
+      if (cached == null || !ApiException.from(e).isOffline) rethrow;
+      return [for (final x in cached) (x as Map).cast<String, dynamic>()];
+    }
+  }
+
   Future<FieldOptions> lookups(String list, String lang) async {
     final key = 'lookups:$list';
     Map<String, dynamic>? data;
@@ -138,10 +160,14 @@ final entityListProvider = NotifierProvider.autoDispose.family<EntityListControl
 
 /// A paged list of `/v1/<path>` rows (pull to refresh, more on scroll).
 class EntityList extends ConsumerWidget {
-  const EntityList({super.key, required this.path, required this.empty, required this.item, this.header});
+  const EntityList({super.key, required this.path, required this.empty, required this.item, this.header, this.filters, this.search = false, this.toolsBelowHeader = false});
   final String path;
   final Widget empty;
   final Widget? header;
+
+  /// Filter chips and a search field (the endpoint must support `?q=`).
+  final List<ListFilter>? filters;
+  final bool search, toolsBelowHeader;
   final Widget Function(BuildContext, ApiRow) item;
 
   @override
@@ -154,6 +180,9 @@ class EntityList extends ConsumerWidget {
         onRefresh: ctrl.refresh,
         onLoadMore: ctrl.loadMore,
         header: header,
+        tools: filters == null && !search
+            ? null
+            : ListTools(ctrl, filters: filters ?? const [], search: search, belowHeader: toolsBelowHeader),
         empty: empty,
         itemBuilder: item,
       ),
@@ -162,6 +191,7 @@ class EntityList extends ConsumerWidget {
 }
 
 /// Create (row == null) or edit/delete one `/v1/<base>` row through [showRecordForm]. Returns true when saved
+/// [initial]/[transform]: the form shows other keys than the API takes (a meter's place ↔ its target).
 /// (or, with [offline], queued on this device: a "saved on this phone" message is shown then).
 Future<bool> editEntity(
   BuildContext context,
@@ -174,16 +204,19 @@ Future<bool> editEntity(
   bool canDelete = false,
   String keyPrefix = 'form',
   bool offline = false,
+  Map<String, dynamic>? initial,
+  Map<String, dynamic> Function(Map<String, dynamic> body)? transform,
 }) async {
-  final body = await showRecordForm(
+  var body = await showRecordForm(
     context,
     title: title,
     fields: fields,
-    initial: row?.json,
+    initial: initial ?? row?.json,
     canDelete: canDelete,
     keyPrefix: keyPrefix,
   );
   if (body == null || !context.mounted) return false;
+  if (transform != null && body['_delete'] != true && body.isNotEmpty) body = transform(body);
   final api = ref.read(entityApiProvider);
   try {
     if (offline) {

@@ -52,10 +52,11 @@ const sel = `to_jsonb(t) - 'org_id' || jsonb_build_object('crop_name', ci.name, 
 const from = ` FROM market_prices t JOIN catalog_items ci ON ci.id = t.crop_id`
 
 var spec = listquery.Spec{
+	FuzzyColumn: "concat_ws(' ', (SELECT name FROM catalog_items WHERE id=t.crop_id), t.variety, t.market, t.state)",
 	Filters: map[string]listquery.Field{"crop_id": {Column: "t.crop_id", Type: listquery.UUID}, "market": {Column: "t.market", Type: listquery.Text},
 		"date": {Column: "t.date", Type: listquery.Time}, "source": {Column: "t.source", Type: listquery.Text},
 		"state": {Column: "t.state", Type: listquery.Text}},
-	Sorts: map[string]listquery.Field{"date": {Column: "t.date", Type: listquery.Time}, "market": {Column: "t.market", Type: listquery.Text}},
+	Sorts:       map[string]listquery.Field{"date": {Column: "t.date", Type: listquery.Time}, "market": {Column: "t.market", Type: listquery.Text}},
 	DefaultSort: "-date", IDColumn: "t.id",
 }
 

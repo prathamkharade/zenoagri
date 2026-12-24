@@ -18,6 +18,7 @@ import (
 	"app/internal/platform/listquery"
 	"app/internal/platform/meterkind"
 	"app/internal/platform/perm"
+	"app/internal/platform/place"
 )
 
 // Meters: one table for manual and (M10) sensor meters. The permission module comes from the
@@ -39,7 +40,7 @@ func kindsFor(c fiber.Ctx, action string) []string {
 	return out
 }
 
-var targetTables = map[string]string{"feature": "features", "field": "fields", "plot": "plots", "asset": "assets",
+var targetTables = map[string]string{"feature": "features", "block": "blocks", "field": "fields", "plot": "plots", "asset": "assets",
 	"animal": "animals", "animal_group": "animal_groups", "trip": "trips"} // animals since M12-B5 (collars), trips M13-B4 (cargo)
 
 type meterIn struct {
@@ -110,17 +111,18 @@ func (m *Module) checkMeter(c fiber.Ctx, in *meterIn, creating bool) (map[string
 		} else if table, ok := targetTables[in.TargetType.V]; !ok || !in.TargetID.Set || in.TargetID.Null {
 			f["target_type"] = "invalid"
 		} else {
-			farmCol := "farm_id"
 			var farm uuid.UUID
-			err := q.QueryRow(c, `SELECT `+farmCol+` FROM `+table+` WHERE id=$1 AND org_id=$2 AND deleted_at IS NULL`, in.TargetID.V, httpx.OrgID(c)).Scan(&farm)
+			err := q.QueryRow(c, `SELECT farm_id FROM `+table+` WHERE id=$1 AND org_id=$2 AND deleted_at IS NULL`, in.TargetID.V, httpx.OrgID(c)).Scan(&farm)
 			if errors.Is(err, pgx.ErrNoRows) {
 				f["target_id"] = "invalid"
 			} else if err != nil {
 				return nil, err
 			} else {
 				v["target_type"], v["target_id"] = in.TargetType.V, in.TargetID.V
-				if creating && !in.FarmID.Set {
-					in.FarmID = opt[uuid.UUID]{Set: true, V: farm}
+				if in.FarmID.Set && !in.FarmID.Null && in.FarmID.V != farm {
+					f["target_id"] = "other_farm"
+				} else {
+					in.FarmID = opt[uuid.UUID]{Set: true, V: farm} // the meter is where its target is
 				}
 			}
 		}
@@ -131,7 +133,10 @@ func (m *Module) checkMeter(c fiber.Ctx, in *meterIn, creating bool) (map[string
 			in.FarmID = opt[uuid.UUID]{Set: true, V: farm}
 		}
 	}
-	if creating {
+	if !creating && in.FarmID.Set && !in.TargetType.Set && !in.TargetID.Set {
+		v["target_type"], v["target_id"] = nil, nil // moved to another farm without an exact place there
+	}
+	if creating || in.FarmID.Set { // an update may move the meter to another farm
 		if err := ref(c, q, "farms", in.FarmID, true, "farm_id", f, v); err != nil {
 			return nil, err
 		}
@@ -142,7 +147,8 @@ func (m *Module) checkMeter(c fiber.Ctx, in *meterIn, creating bool) (map[string
 	return v, nil
 }
 
-const meterSel = `to_jsonb(t) - 'org_id'`
+// meterSel adds where the meter is: block/field/plot ids, place_name and target_name (migration 0041).
+const meterSel = `to_jsonb(t) - 'org_id' || target_info(t.farm_id, t.target_type, t.target_id)`
 const meterFrom = ` FROM meters t`
 
 // meterAccess loads a meter's kind and checks the caller's action on its module (404 otherwise,
@@ -167,8 +173,9 @@ func meterAccess(c fiber.Ctx, q db.Querier, id uuid.UUID, action string) (kind s
 }
 
 var meterSpec = listquery.Spec{
-	Filters: map[string]listquery.Field{"kind": {Column: "t.kind", Type: listquery.Text}, "farm_id": {Column: "t.farm_id", Type: listquery.UUID},
-		"target_type": {Column: "t.target_type", Type: listquery.Text}, "target_id": {Column: "t.target_id", Type: listquery.UUID}},
+	Filters: place.TargetFilters(map[string]listquery.Field{"kind": {Column: "t.kind", Type: listquery.Text}, "farm_id": {Column: "t.farm_id", Type: listquery.UUID},
+		"target_type": {Column: "t.target_type", Type: listquery.Text}, "target_id": {Column: "t.target_id", Type: listquery.UUID}}),
+	FuzzyColumn: "t.name",
 	Sorts:       map[string]listquery.Field{"name": {Column: "t.name", Type: listquery.Text}, "updated_at": {Column: "t.updated_at", Type: listquery.Time}},
 	DefaultSort: "name", IDColumn: "t.id",
 }
@@ -518,6 +525,7 @@ func (m *Module) rollup(c fiber.Ctx) error {
 type irrigationIn struct {
 	ID         opt[uuid.UUID] `json:"id"`
 	FarmID     opt[uuid.UUID] `json:"farm_id"`
+	BlockID    opt[uuid.UUID] `json:"block_id"`
 	FieldID    opt[uuid.UUID] `json:"field_id"`
 	PlotID     opt[uuid.UUID] `json:"plot_id"`
 	DoneAt     opt[string]    `json:"done_at"`
@@ -547,6 +555,8 @@ func (m *Module) createIrrigation(c fiber.Ctx) error {
 		err = q.QueryRow(c, `SELECT farm_id, block_id, field_id, id FROM plots WHERE id=$1 AND org_id=$2 AND deleted_at IS NULL`, in.PlotID.V, org).Scan(&farm, &block, &field, &plot)
 	case in.FieldID.Set && !in.FieldID.Null:
 		err = q.QueryRow(c, `SELECT farm_id, block_id, id FROM fields WHERE id=$1 AND org_id=$2 AND deleted_at IS NULL`, in.FieldID.V, org).Scan(&farm, &block, &field)
+	case in.BlockID.Set && !in.BlockID.Null:
+		err = q.QueryRow(c, `SELECT farm_id, id FROM blocks WHERE id=$1 AND org_id=$2 AND deleted_at IS NULL`, in.BlockID.V, org).Scan(&farm, &block)
 	case in.FarmID.Set && !in.FarmID.Null:
 		err = q.QueryRow(c, `SELECT id FROM farms WHERE id=$1 AND org_id=$2 AND deleted_at IS NULL`, in.FarmID.V, org).Scan(&farm)
 	default:
@@ -562,6 +572,8 @@ func (m *Module) createIrrigation(c fiber.Ctx) error {
 		table := "farms"
 		if field != nil {
 			cols, id, table = perm.ScopeCols{Farm: "t.farm_id", Block: "t.block_id", Field: "t.id"}, *field, "fields"
+		} else if block != nil {
+			cols, id, table = perm.ScopeCols{Farm: "t.farm_id", Block: "t.id"}, *block, "blocks"
 		}
 		if sc, sargs := perm.ScopeSQL(perm.FromCtx(c), cols, 2); sc != "" {
 			if ok, err := exists(c, q, `SELECT 1 FROM `+table+` t WHERE t.id=$1 AND `+sc, append([]any{id}, sargs...)...); err != nil {
@@ -639,8 +651,8 @@ func (m *Module) createIrrigation(c fiber.Ctx) error {
 }
 
 const irrigationSel = `jsonb_build_object('id', a.id, 'farm_id', a.farm_id, 'block_id', a.block_id, 'field_id', a.field_id, 'plot_id', a.plot_id,
-	'done_at', a.done_at, 'notes', a.notes, 'created_by', a.created_by,
-	'place', coalesce((SELECT name FROM plots WHERE id=a.plot_id), (SELECT name FROM fields WHERE id=a.field_id), (SELECT name FROM farms WHERE id=a.farm_id)),
+	'place_name', place_name(a.farm_id, a.block_id, a.field_id, a.plot_id), 'done_at', a.done_at, 'notes', a.notes, 'created_by', a.created_by,
+	'place', coalesce((SELECT name FROM plots WHERE id=a.plot_id), (SELECT name FROM fields WHERE id=a.field_id), (SELECT name FROM blocks WHERE id=a.block_id), (SELECT name FROM farms WHERE id=a.farm_id)),
 	'water', (SELECT jsonb_agg(jsonb_build_object('qty', r.qty, 'unit', r.unit, 'litres', r.qty * u.to_base, 'hours', r.hours,
 		'feature_id', r.feature_id, 'meter_id', r.meter_id, 'source', r.source))
 		FROM activity_resources r JOIN units u ON u.code=r.unit WHERE r.activity_id=a.id AND r.kind='water' AND r.deleted_at IS NULL),
@@ -654,13 +666,14 @@ func fetchIrrigation(c fiber.Ctx, q db.Querier, id uuid.UUID) (json.RawMessage, 
 }
 
 // listIrrigation: done irrigation activities with their water, newest first; filters
-// farm_id/field_id/plot_id, from/to (dates). total_litres sums the page's filter, not the page.
+// farm_id/block_id/field_id/plot_id, from/to (org-local dates), q. total_litres sums the page's filter, not the page.
 func (m *Module) listIrrigation(c fiber.Ctx) error {
 	org := httpx.OrgID(c)
 	cond, args := `a.org_id=$1 AND a.deleted_at IS NULL AND a.status='done'
 		AND a.type=(SELECT id FROM lookup_values WHERE list_key='activity_type' AND code='irrigation')`, []any{org}
-	for _, k := range []string{"farm_id", "field_id", "plot_id"} {
-		if s := c.Query(k); s != "" {
+	// the shared list form filter[field_id]=… / filter[done_at][gte]=… works too (the app's filter bar)
+	for _, k := range []string{"farm_id", "block_id", "field_id", "plot_id"} {
+		if s := c.Query(k, c.Query("filter["+k+"]")); s != "" {
 			id, err := uuid.Parse(s)
 			if err != nil {
 				return httpx.Err(400, "invalid_query", k+" must be a uuid")
@@ -669,14 +682,21 @@ func (m *Module) listIrrigation(c fiber.Ctx) error {
 			cond += " AND a." + k + " = $" + itoa(len(args))
 		}
 	}
-	for k, op := range map[string]string{"from": ">=", "to": "<="} {
-		if s := c.Query(k); s != "" {
+	for _, x := range []struct{ k, f, op string }{{"from", "gte", ">="}, {"to", "lte", "<="}} {
+		if s := c.Query(x.k, c.Query("filter[done_at]["+x.f+"]")); s != "" {
 			if !validDate(s) {
-				return httpx.Err(400, "invalid_query", k+" must be a date")
+				return httpx.Err(400, "invalid_query", x.k+" must be a date")
 			}
 			args = append(args, s)
-			cond += " AND a.done_at::date " + op + " $" + itoa(len(args)) + "::date"
+			cond += " AND (a.done_at AT TIME ZONE org_tz(a.org_id))::date " + x.op + " $" + itoa(len(args)) + "::date"
 		}
+	}
+	if s := strings.TrimSpace(c.Query("q")); s != "" {
+		if len(s) > 200 {
+			return httpx.Err(400, "invalid_query", "q is too long")
+		}
+		args = append(args, s)
+		cond += " AND strpos(lower(concat_ws(' ', place_name(a.farm_id, a.block_id, a.field_id, a.plot_id), a.notes)), lower($" + itoa(len(args)) + ")) > 0"
 	}
 	var j json.RawMessage
 	err := m.d.DB.QueryRow(c, `SELECT jsonb_build_object('items', coalesce(jsonb_agg(x.j ORDER BY x.done_at DESC), '[]'::jsonb),

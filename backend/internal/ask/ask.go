@@ -289,7 +289,7 @@ var tools = []tool{
 	{"assets", "Machines and assets (hours, value, status).", "/assets", []string{"q", "limit"}},
 	{"breakdowns", "Machine breakdowns.", "/breakdowns", []string{"filter[asset_id]", "limit"}},
 	{"meters", "Meters (water, energy, sensors) with last value.", "/meters", []string{"q", "filter[kind]", "limit"}},
-	{"irrigation", "Irrigation log.", "/irrigation", []string{"filter[date][gte]", "filter[date][lte]", "limit"}},
+	{"irrigation", "Irrigation log.", "/irrigation", []string{"filter[done_at][gte]", "filter[done_at][lte]", "limit"}},
 	{"lab_tests", "Soil, water and leaf lab tests.", "/lab-tests", []string{"q", "limit"}},
 	{"devices", "Sensors and controllers with last seen and battery.", "/devices", []string{"q", "limit"}},
 	{"weather", "Weather for a farm: recent days and forecast. Query: farm_id.", "/weather", []string{"farm_id"}},

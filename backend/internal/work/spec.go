@@ -135,7 +135,11 @@ var entities = map[string]*entity{
 		sorts:    map[string]sortDef{"start_date": {"t.start_date", 1}, "name": {"t.name", 0}, "updated_at": {"t.updated_at", 1}},
 		defSort:  "-start_date",
 		filters: map[string]filterDef{"farm_id": {"t.farm_id", 1}, "crop_id": {"t.crop_id", 1}, "variety_id": {"t.variety_id", 1},
-			"season": {"t.season", 1}, "year": {"t.year", 4}, "status": {"t.status", 0}, "fodder": {"(t.fodder_item_id IS NOT NULL)", 3}},
+			"season": {"t.season", 1}, "year": {"t.year", 4}, "status": {"t.status", 0}, "fodder": {"(t.fodder_item_id IS NOT NULL)", 3},
+			// where it grows: any of its areas
+			"block_id": {"ARRAY(SELECT ba.block_id FROM batch_areas ba WHERE ba.batch_id=t.id AND ba.deleted_at IS NULL)", 5},
+			"field_id": {"ARRAY(SELECT ba.field_id FROM batch_areas ba WHERE ba.batch_id=t.id AND ba.deleted_at IS NULL)", 5},
+			"plot_id":  {"ARRAY(SELECT ba.plot_id FROM batch_areas ba WHERE ba.batch_id=t.id AND ba.deleted_at IS NULL)", 5}},
 		search:   true,
 		fuzzy:    "t.name",
 		children: []string{"batch_areas", "stage_logs"},

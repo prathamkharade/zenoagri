@@ -95,6 +95,7 @@ class IncidentPage extends ConsumerWidget {
                       FieldKind.choice,
                       options: [for (final k in incidentSeverities) (k, severityLabel(l, k))],
                     ),
+                    FieldSpec('place', l.placeLabel, FieldKind.place),
                     FieldSpec('description', l.description, FieldKind.multiline),
                   ],
                 );
@@ -132,6 +133,7 @@ class IncidentPage extends ConsumerWidget {
                     subtitle: Text(
                       [
                         '${inc['date']}',
+                        if (inc['place_name'] != null) '${inc['place_name']}',
                         if (inc['start_on'] != null) '${l.dmg_start} ${inc['start_on']}',
                         if (inc['end_on'] != null) '${l.dmg_end} ${inc['end_on']}',
                         if ('${inc['description'] ?? ''}'.isNotEmpty) '${inc['description']}',

@@ -7,7 +7,7 @@ import '../../../core/access/org_access.dart';
 import '../../../core/network/api_exception.dart';
 import '../../../l10n/gen/app_localizations.dart';
 import '../../../shared/data/entity_api.dart';
-import '../../../shared/widgets/paged_list_view.dart' show EmptyState;
+import '../../../shared/widgets/paged_list_view.dart' show EmptyState, ListFilter;
 import '../../../shared/widgets/record_form.dart' show FieldOptions, ymd;
 import '../../ledger/presentation/books_widgets.dart' show DateButton;
 
@@ -37,6 +37,17 @@ class PricesTab extends ConsumerWidget {
     final l = AppLocalizations.of(context);
     return EntityList(
       path: pricesPath,
+      search: true,
+      filters: [
+        ListFilter(
+          'crop_id',
+          l.crop,
+          load: () => ref
+              .read(entityApiProvider)
+              .options('/v1/catalog?filter[kind]=crop&sort=name&limit=200', (x) => x['name'] as String? ?? ''),
+        ),
+        ListFilter.date('date', l.date),
+      ],
       empty: EmptyState(icon: Icons.show_chart, title: l.mp_none),
       item: (c, r) {
         final p = r.json;

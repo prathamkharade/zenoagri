@@ -167,6 +167,7 @@ func (m *Module) fetchRequest(c fiber.Ctx, q db.Querier, id uuid.UUID) (json.Raw
 }
 
 var requestSpec = listquery.Spec{
+	FuzzyColumn: "concat_ws(' ', t.no, t.notes, (SELECT string_agg(i.name, ' ') FROM purchase_request_lines rl JOIN items i ON i.id=rl.item_id WHERE rl.request_id=t.id))",
 	Filters:     map[string]listquery.Field{"status": {Column: "t.status", Type: listquery.Text}, "need_by": {Column: "t.need_by", Type: listquery.Time}},
 	Sorts:       map[string]listquery.Field{"created_at": {Column: "t.created_at", Type: listquery.Time}, "need_by": {Column: "t.need_by", Type: listquery.Time}},
 	DefaultSort: "-created_at", IDColumn: "t.id",
@@ -865,6 +866,7 @@ const rfqListJSON = `to_jsonb(t) - 'org_id' || jsonb_build_object(
 	'request_no', (SELECT no FROM purchase_requests WHERE id=t.request_id))`
 
 var rfqSpec = listquery.Spec{
+	FuzzyColumn: "concat_ws(' ', t.no, t.title, t.notes)",
 	Filters:     map[string]listquery.Field{"status": {Column: "t.status", Type: listquery.Text}, "request_id": {Column: "t.request_id", Type: listquery.UUID}},
 	Sorts:       map[string]listquery.Field{"created_at": {Column: "t.created_at", Type: listquery.Time}, "due_on": {Column: "t.due_on", Type: listquery.Time}},
 	DefaultSort: "-created_at", IDColumn: "t.id",

@@ -95,6 +95,7 @@ func (m *Module) fetchLoan(c fiber.Ctx, q db.Querier, id uuid.UUID, withSchedule
 }
 
 var loanSpec = listquery.Spec{
+	FuzzyColumn: "concat_ws(' ', (SELECT name FROM parties WHERE id=t.lender_id), t.purpose, t.notes)",
 	Filters: map[string]listquery.Field{"lender_id": {Column: "t.lender_id", Type: listquery.UUID}, "status": {Column: "t.status", Type: listquery.Text},
 		"kind": {Column: "t.kind", Type: listquery.Text}},
 	Sorts:       map[string]listquery.Field{"start_on": {Column: "t.start_on", Type: listquery.Time}, "updated_at": {Column: "t.updated_at", Type: listquery.Time}},

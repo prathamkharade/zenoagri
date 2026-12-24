@@ -375,6 +375,7 @@ const journalSel = `jsonb_build_object('id', t.id, 'no', t.no, 'date', t.date, '
 	'approval_id', (SELECT ap.id FROM approvals ap WHERE ap.entity_type='journal_entries' AND ap.entity_id=t.id AND ap.status='pending'))`
 
 var journalSpec = listquery.Spec{
+	FuzzyColumn: "concat_ws(' ', t.no, t.narration)",
 	Filters: map[string]listquery.Field{
 		"date":          {Column: "t.date", Type: listquery.Time},
 		"status":        {Column: "t.status", Type: listquery.Text},

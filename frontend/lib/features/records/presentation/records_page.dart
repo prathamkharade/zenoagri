@@ -9,6 +9,7 @@ import '../../../l10n/gen/app_localizations.dart';
 import '../../../shared/data/entity_api.dart';
 import '../../../shared/widgets/adaptive_fab.dart';
 import '../../../shared/widgets/paged_list_view.dart';
+import '../../../shared/widgets/place_picker.dart';
 import '../application/records_controllers.dart';
 import '../data/records_repository.dart';
 import 'damage_labels.dart' show eventFromReasons, eventLabel, weatherEvents;
@@ -133,6 +134,8 @@ class _RecordsPageState extends ConsumerState<RecordsPage> with TickerProviderSt
       _ => null,
     };
     final today = _ymd(DateTime.now());
+    final api = ref.read(entityApiProvider);
+    final lang = Localizations.localeOf(context).languageCode;
     return Scaffold(
       appBar: AppBar(
         title: Text(l.records),
@@ -168,6 +171,7 @@ class _RecordsPageState extends ConsumerState<RecordsPage> with TickerProviderSt
             switch (t) {
               'away' => _List(
                 path: '/v1/absences',
+                filters: [ListFilter.date('from_date', l.date)],
                 empty: EmptyState(icon: Icons.event_available_outlined, title: l.noAbsences),
                 item: (c, r) => Card(
                   child: ListTile(
@@ -185,6 +189,7 @@ class _RecordsPageState extends ConsumerState<RecordsPage> with TickerProviderSt
               ),
               'sops' => _List(
                 path: '/v1/knowledge',
+                filters: [ListFilter('kind', l.typeLabel, options: optionsOf(_knowledgeKinds, (k) => _kindLabel(l, k)))],
                 empty: EmptyState(icon: Icons.menu_book_outlined, title: l.noKnowledge),
                 item: (c, r) => Card(
                   child: ListTile(
@@ -198,6 +203,10 @@ class _RecordsPageState extends ConsumerState<RecordsPage> with TickerProviderSt
               ),
               'documents' => _List(
                 path: '/v1/documents',
+                filters: [
+                  ListFilter('type', l.documentType, load: () => api.lookups('document_type', lang)),
+                  ListFilter.date('expires_on', l.expiresLabel),
+                ],
                 empty: EmptyState(icon: Icons.folder_outlined, title: l.noDocuments),
                 item: (c, r) {
                   final exp = r.s('expires_on');
@@ -215,6 +224,13 @@ class _RecordsPageState extends ConsumerState<RecordsPage> with TickerProviderSt
               ),
               'incidents' => _List(
                 path: '/v1/incidents',
+                filters: [
+                  ListFilter('kind', l.whatHappened, options: optionsOf(_incidentKinds, (k) => _incidentLabel(l, k))),
+                  ListFilter('severity', l.severity, options: optionsOf(_severities, (k) => _severityLabel(l, k))),
+                  ListFilter('closed', l.statusLabel, options: [('false', l.openLabel), ('true', l.closedLabel)]),
+                  ListFilter.place(l.placeLabel),
+                  ListFilter.date('date', l.date),
+                ],
                 header: ref.watch(canProvider('risks.create')) ? _WeatherSuggestions(onRecord: _recordSuggestion) : null,
                 empty: EmptyState(icon: Icons.health_and_safety_outlined, title: l.noIncidents),
                 item: (c, r) => Card(
@@ -230,7 +246,7 @@ class _RecordsPageState extends ConsumerState<RecordsPage> with TickerProviderSt
                       overflow: TextOverflow.ellipsis,
                     ),
                     subtitle: Text(
-                      [r.s('date'), if (r.s('description').isNotEmpty) r.s('description')].join(' · '),
+                      [r.s('date'), if (r.s('place_name').isNotEmpty) r.s('place_name'), if (r.s('description').isNotEmpty) r.s('description')].join(' · '),
                       maxLines: 2,
                       overflow: TextOverflow.ellipsis,
                     ),
@@ -242,6 +258,8 @@ class _RecordsPageState extends ConsumerState<RecordsPage> with TickerProviderSt
               ),
               final t when _entities.containsKey(t) => EntityList(
                 path: _entities[t]!.path,
+                search: true,
+                filters: _filters(t, l, lang),
                 empty: EmptyState(icon: _entities[t]!.icon, title: l.nothingYet),
                 item: (c, r) => Card(
                   child: ListTile(
@@ -258,6 +276,12 @@ class _RecordsPageState extends ConsumerState<RecordsPage> with TickerProviderSt
               ),
               _ => _List(
                 path: '/v1/waste-records',
+                filters: [
+                  ListFilter('stream', l.wasteType, load: () => api.lookups('waste_stream', lang)),
+                  ListFilter('method', l.handledBy, load: () => api.lookups('waste_method', lang)),
+                  ListFilter.place(l.placeLabel),
+                  ListFilter.date('date', l.date),
+                ],
                 empty: EmptyState(icon: Icons.recycling, title: l.noWaste),
                 item: (c, r) => Card(
                   child: ListTile(
@@ -265,7 +289,7 @@ class _RecordsPageState extends ConsumerState<RecordsPage> with TickerProviderSt
                     leading: Icon(r.json['flagged'] == true ? Icons.local_fire_department_outlined : Icons.recycling),
                     title: Text('${r.json['qty'] ?? ''} ${r.s('unit')}'),
                     subtitle: Text(
-                      [r.s('date'), if (r.json['flagged'] == true) l.burningFlag].join(' · '),
+                      [r.s('date'), if (r.s('place_name').isNotEmpty) r.s('place_name'), if (r.json['flagged'] == true) l.burningFlag].join(' · '),
                       maxLines: 2,
                       overflow: TextOverflow.ellipsis,
                     ),
@@ -309,11 +333,30 @@ class _RecordsPageState extends ConsumerState<RecordsPage> with TickerProviderSt
         if (r.json['score'] != null) l.riskScore('${r.json['score']}'),
         if (r.s('review_on').isNotEmpty) l.reviewOnDate(r.s('review_on')),
       ].join(' · '),
-      'ecology' => r.s('date'),
+      'ecology' => [r.s('date'), if (r.s('place_name').isNotEmpty) r.s('place_name')].join(' · '),
       'training' => [r.s('date'), if (r.s('trainer').isNotEmpty) r.s('trainer')].join(' · '),
       _ => (r.json['backup_names'] as List? ?? const []).join(', '),
     };
   }
+
+  List<ListFilter> _filters(String t, AppLocalizations l, String lang) => switch (t) {
+    'certs' => [
+      ListFilter('type', l.certType, load: () => ref.read(entityApiProvider).lookups('cert_type', lang)),
+      ListFilter.date('valid_to', l.validTo),
+    ],
+    'inspections' => [
+      ListFilter('closed', l.statusLabel, options: [('false', l.openLabel), ('true', l.closedLabel)]),
+      ListFilter.date('date', l.date),
+    ],
+    'risks' => [ListFilter('owner_id', l.riskOwner, load: ref.read(entityApiProvider).members)],
+    'ecology' => [
+      ListFilter('kind', l.ecologyKind, options: optionsOf(RecordSpecs.ecologyKinds, _specs.ecologyLabel)),
+      ListFilter.place(l.placeLabel),
+      ListFilter.date('date', l.date),
+    ],
+    'training' => [ListFilter.date('date', l.date)],
+    _ => const [],
+  };
 
   Future<void> _refreshEntity(String t) => ref.read(entityListProvider(_entities[t]!.path).notifier).refresh();
 
@@ -522,6 +565,7 @@ class _RecordsPageState extends ConsumerState<RecordsPage> with TickerProviderSt
     final l = AppLocalizations.of(context);
     final desc = TextEditingController();
     var kind = 'accident', severity = 'low', event = '';
+    var place = const PlaceValue();
     final ok = await _dialog(
       l.reportIncident,
       (set) => Column(
@@ -545,6 +589,8 @@ class _RecordsPageState extends ConsumerState<RecordsPage> with TickerProviderSt
             maxLines: 5,
             decoration: InputDecoration(labelText: l.description, helperText: l.noMedicalDetails, helperMaxLines: 2),
           ),
+          const SizedBox(height: Tokens.sm),
+          PlacePicker(keyPrefix: 'incident', value: place, onChanged: (v) => set(() => place = v)),
         ],
       ),
       'incident-save',
@@ -555,6 +601,7 @@ class _RecordsPageState extends ConsumerState<RecordsPage> with TickerProviderSt
       'severity': severity,
       'description': desc.text.trim(),
       'date': _ymd(DateTime.now()),
+      for (final e in place.toJson().entries) e.key: ?e.value,
       if ((kind == 'weather' || kind == 'flood') && event.isNotEmpty) ...{'event': event, 'start_on': _ymd(DateTime.now())},
     });
   }
@@ -589,6 +636,7 @@ class _RecordsPageState extends ConsumerState<RecordsPage> with TickerProviderSt
     if (!mounted || streams.isEmpty || methods.isEmpty) return;
     var stream = streams.first.id, method = methods.first.id, unit = 'kg';
     final qty = TextEditingController();
+    var place = const PlaceValue();
     final ok = await _dialog(
       l.recordWaste,
       (set) => Column(
@@ -607,6 +655,8 @@ class _RecordsPageState extends ConsumerState<RecordsPage> with TickerProviderSt
           _dropdown('waste-method', l.handledBy, method, [
             for (final o in methods) (o.id, o.label),
           ], (v) => set(() => method = v)),
+          const SizedBox(height: Tokens.sm),
+          PlacePicker(keyPrefix: 'waste', value: place, onChanged: (v) => set(() => place = v)),
         ],
       ),
       'waste-save',
@@ -619,6 +669,7 @@ class _RecordsPageState extends ConsumerState<RecordsPage> with TickerProviderSt
       'unit': unit,
       'method': method,
       'date': _ymd(DateTime.now()),
+      for (final e in place.toJson().entries) e.key: ?e.value,
     });
   }
 
@@ -701,7 +752,8 @@ class _WeatherSuggestions extends ConsumerWidget {
 }
 
 class _List extends ConsumerWidget {
-  const _List({required this.path, required this.empty, required this.item, this.header});
+  const _List({required this.path, required this.empty, required this.item, required this.filters, this.header});
+  final List<ListFilter> filters;
   final String path;
   final Widget empty;
   final Widget? header;
@@ -717,6 +769,7 @@ class _List extends ConsumerWidget {
         onRefresh: ctrl.refresh,
         onLoadMore: ctrl.loadMore,
         header: header,
+        tools: ListTools(ctrl, filters: filters, belowHeader: header != null),
         empty: empty,
         itemBuilder: item,
       ),

@@ -195,13 +195,17 @@ class _WorkersList extends ConsumerWidget {
         state: state,
         onRefresh: ctrl.refresh,
         onLoadMore: ctrl.loadMore,
+        tools: ListTools(ctrl, filters: [
+          ListFilter('type', l.typeLabel, options: optionsOf(
+            const ['daily', 'permanent', 'seasonal', 'contract', 'family'],
+            (t) => personTypeLabel(l, t),
+          )),
+          ListFilter('active', l.statusLabel, options: [('true', l.activeLabel), ('false', l.workerLeft), ('', l.allLabel)]),
+          ...farmFilter(ref, l),
+        ]),
         header: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            SearchFilterBar(
-              hint: l.search,
-              onSearch: (q) => ctrl.setQuery(state.query.copyWith(q: q, sort: q.isEmpty ? 'name' : 'relevance')),
-            ),
             if (ref.watch(canProvider('attendance.create')))
               Padding(
                 padding: const EdgeInsets.symmetric(horizontal: Tokens.sm),
@@ -386,6 +390,9 @@ class _AttendanceRosterState extends ConsumerState<AttendanceRoster> {
   }
 }
 
+List<(String, String)> _moneyStatuses(AppLocalizations l) =>
+    [('posted', l.statusPosted), ('pending', l.pendingApproval), ('rejected', l.rejected)];
+
 class _ExpensesList extends ConsumerWidget {
   const _ExpensesList();
 
@@ -401,6 +408,12 @@ class _ExpensesList extends ConsumerWidget {
         state: state,
         onRefresh: ctrl.refresh,
         onLoadMore: ctrl.loadMore,
+        tools: ListTools(ctrl, filters: [
+          ListFilter('category', l.category, options: [for (final e in cats.entries) (e.key, e.value)]),
+          ListFilter.date('date', l.date),
+          ListFilter('status', l.statusLabel, options: _moneyStatuses(l)),
+          ...farmFilter(ref, l),
+        ]),
         empty: EmptyState(icon: Icons.payments_outlined, title: l.noExpenses),
         itemBuilder: (c, r) => Card(
           child: ListTile(

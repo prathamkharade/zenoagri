@@ -57,6 +57,13 @@ func (o opt[T]) val() any {
 	return o.V
 }
 
+func (o opt[T]) ptr() *T {
+	if !o.Set || o.Null {
+		return nil
+	}
+	return &o.V
+}
+
 func exists(ctx context.Context, q db.Querier, sql string, args ...any) (bool, error) {
 	var ok bool
 	err := q.QueryRow(ctx, `SELECT EXISTS(`+sql+`)`, args...).Scan(&ok)

@@ -148,6 +148,7 @@ func (m *Module) fetchExpense(c fiber.Ctx, q db.Querier, id uuid.UUID) (json.Raw
 }
 
 var expenseSpec = listquery.Spec{
+	FuzzyColumn: "concat_ws(' ', (SELECT name FROM parties WHERE id=t.party_id), t.notes)",
 	Filters: map[string]listquery.Field{"category": {Column: "t.category", Type: listquery.UUID}, "date": {Column: "t.date", Type: listquery.Time},
 		"status": {Column: "t.status", Type: listquery.Text}, "target_type": {Column: "t.target_type", Type: listquery.Text},
 		"target_id": {Column: "t.target_id", Type: listquery.UUID}, "farm_id": {Column: "t.farm_id", Type: listquery.UUID},

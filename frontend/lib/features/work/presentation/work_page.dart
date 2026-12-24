@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:material_ui/material_ui.dart';
@@ -76,6 +78,8 @@ class _WorkPageState extends ConsumerState<WorkPage> with TickerProviderStateMix
     final l = AppLocalizations.of(context);
     final ml = MaterialLocalizations.of(context);
     final canDone = ref.watch(canProvider('activities.edit'));
+    final api = ref.read(entityApiProvider);
+    final lang = Localizations.localeOf(context).languageCode;
     // Narrow phone or large text: icons only (each has a tooltip).
     final wide = MediaQuery.sizeOf(context).width / MediaQuery.textScalerOf(context).scale(1) >= 420;
     return Scaffold(
@@ -109,7 +113,12 @@ class _WorkPageState extends ConsumerState<WorkPage> with TickerProviderStateMix
                     ButtonSegment(value: TaskView.calendar, icon: const Icon(Icons.calendar_month_outlined), tooltip: l.viewCalendar, label: wide ? Text(l.viewCalendar) : null),
                   ],
                   selected: {_view},
-                  onSelectionChanged: (s) => setState(() => _view = s.first),
+                  onSelectionChanged: (s) {
+                    // the board and the calendar show no filter chips, so none may stay in effect there
+                    final list = ref.read(workListProvider('activities').notifier);
+                    unawaited(list.setQuery(list.initialQuery));
+                    setState(() => _view = s.first);
+                  },
                 ),
               ),
               Expanded(
@@ -118,6 +127,18 @@ class _WorkPageState extends ConsumerState<WorkPage> with TickerProviderStateMix
                   TaskView.calendar => const TaskCalendar(),
                   TaskView.list => _WorkList(
                     table: 'activities',
+                    filters: [
+                      ListFilter('status][in', l.statusLabel, options: [
+                        ('todo,in_progress,blocked', l.openLabel),
+                        ...optionsOf(const ['todo', 'in_progress', 'blocked', 'done', 'cancelled'], (s) => statusLabel(l, s)),
+                        ('', l.allLabel),
+                      ]),
+                      ListFilter('type', l.typeLabel, load: () => api.lookups('activity_type', lang)),
+                      ListFilter('assignee_id', l.assignee, load: api.members),
+                      ListFilter('priority', l.priority, options: optionsOf(priorities, (p) => priorityLabel(l, p))),
+                      ListFilter.place(l.placeLabel),
+                      ListFilter.date('due_at', l.dueDate, instant: true),
+                    ],
                     empty: EmptyState(icon: Icons.task_alt_outlined, title: l.noTasks),
                     item: (c, r) => TaskTile(
                       row: r,
@@ -131,6 +152,12 @@ class _WorkPageState extends ConsumerState<WorkPage> with TickerProviderStateMix
           ),
           _WorkList(
             table: 'observations',
+            filters: [
+              ListFilter('kind', l.typeLabel, options: optionsOf(observationKinds, (k) => kindLabel(l, k))),
+              ListFilter.toggle('open', l.openLabel),
+              ListFilter.place(l.placeLabel),
+              ListFilter.date('date', l.date),
+            ],
             empty: EmptyState(icon: Icons.bug_report_outlined, title: l.noObservations),
             item: (c, r) => Card(
               child: ListTile(
@@ -146,6 +173,11 @@ class _WorkPageState extends ConsumerState<WorkPage> with TickerProviderStateMix
           ),
           _WorkList(
             table: 'schedules',
+            filters: [
+              ListFilter('type', l.typeLabel, load: () => api.lookups('activity_type', lang)),
+              ListFilter('active', l.statusLabel, options: [('true', l.activeLabel), ('false', l.paused)]),
+              ListFilter.place(l.placeLabel),
+            ],
             empty: EmptyState(icon: Icons.event_repeat_outlined, title: l.noSchedules, message: l.noSchedulesBody),
             item: (c, r) => Card(
               child: ListTile(
@@ -171,8 +203,13 @@ class _WorkPageState extends ConsumerState<WorkPage> with TickerProviderStateMix
   }
 }
 
+Future<List<(String, String)>> _crops(WidgetRef ref) => ref
+    .read(entityApiProvider)
+    .options('/v1/catalog?filter[kind]=crop&sort=name&limit=200', (x) => x['name'] as String? ?? '');
+
 class _WorkList extends ConsumerWidget {
-  const _WorkList({required this.table, required this.empty, required this.item});
+  const _WorkList({required this.table, required this.empty, required this.item, required this.filters});
+  final List<ListFilter> filters;
   final String table;
   final Widget empty;
   final Widget Function(BuildContext, WorkRow) item;
@@ -186,10 +223,7 @@ class _WorkList extends ConsumerWidget {
         state: state,
         onRefresh: ctrl.refresh,
         onLoadMore: ctrl.loadMore,
-        header: SearchFilterBar(
-          hint: AppLocalizations.of(context).search,
-          onSearch: (q) => ctrl.setQuery(state.query.copyWith(q: q, sort: q.isEmpty ? ctrl.initialQuery.sort : 'relevance')),
-        ),
+        tools: ListTools(ctrl, filters: filters),
         empty: empty,
         itemBuilder: item,
       ),
@@ -217,6 +251,11 @@ class CropBatchesPage extends ConsumerWidget {
             ),
       body: _WorkList(
         table: 'crop_batches',
+        filters: [
+          ListFilter('status', l.statusLabel, options: optionsOf(batchStatuses, (s) => batchStatusLabel(l, s))),
+          ListFilter('crop_id', l.crop, load: () => _crops(ref)),
+          ListFilter.place(l.placeLabel),
+        ],
         empty: EmptyState(icon: Icons.grass_outlined, title: l.noBatches),
         item: (c, r) => Card(
           child: ListTile(
@@ -253,6 +292,13 @@ class NurseryListPage extends ConsumerWidget {
           : AdaptiveFab(key: const Key('work-new-nursery'), onPressed: create, icon: Icons.add, label: l.nursery_new),
       body: EntityList(
         path: '/v1/nursery-batches',
+        search: true,
+        filters: [
+          ListFilter('status', l.statusLabel, options: [('active', l.activeLabel), ('closed', l.nursery_closed)]),
+          ListFilter('crop_id', l.crop, load: () => _crops(ref)),
+          ListFilter.date('sown_on', l.date),
+          ...farmFilter(ref, l),
+        ],
         empty: EmptyState(icon: Icons.spa_outlined, title: l.nursery_none, message: l.nursery_noneBody),
         item: (c, r) => Card(
           child: ListTile(

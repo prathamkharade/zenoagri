@@ -113,6 +113,14 @@ class _HarvestPageState extends ConsumerState<HarvestPage> with TickerProviderSt
         children: [
           _List(
             path: '/v1/lots',
+            filters: [
+              ListFilter('status', l.statusLabel, options: optionsOf(
+                const ['in_store', 'part_sold', 'sold', 'processed', 'wasted', 'split', 'merged'],
+                (s) => lotStatusLabel(l, s),
+              )),
+              ListFilter.date('date', l.date),
+              ...farmFilter(ref, l),
+            ],
             empty: EmptyState(icon: Icons.agriculture_outlined, title: l.noLots),
             item: (c, r) => Card(
               child: ListTile(
@@ -137,6 +145,13 @@ class _HarvestPageState extends ConsumerState<HarvestPage> with TickerProviderSt
           if (canSales)
             _List(
               path: '/v1/sales',
+              filters: [
+                ListFilter('status', l.statusLabel, options: optionsOf(
+                  const ['pending', 'confirmed', 'paid', 'cancelled', 'rejected'],
+                  (s) => saleStatusLabel(l, s),
+                )),
+                ListFilter.date('date', l.date),
+              ],
               empty: EmptyState(icon: Icons.point_of_sale, title: l.noSales),
               item: (c, r) {
                 final lines = (r.json['lines'] as List? ?? const []).cast<Map<String, dynamic>>();
@@ -390,7 +405,8 @@ Future<List<HarvestOption>?> _pickPlants(BuildContext context, WidgetRef ref, St
 }
 
 class _List extends ConsumerWidget {
-  const _List({required this.path, required this.empty, required this.item});
+  const _List({required this.path, required this.empty, required this.item, required this.filters});
+  final List<ListFilter> filters;
   final String path;
   final Widget empty;
   final Widget Function(BuildContext, HarvestRow) item;
@@ -404,13 +420,7 @@ class _List extends ConsumerWidget {
         state: state,
         onRefresh: ctrl.refresh,
         onLoadMore: ctrl.loadMore,
-        header: path == '/v1/lots'
-            ? SearchFilterBar(
-                hint: AppLocalizations.of(context).search,
-                onSearch: (q) =>
-                    ctrl.setQuery(state.query.copyWith(q: q, sort: q.isEmpty ? ctrl.initialQuery.sort : 'relevance')),
-              )
-            : null,
+        tools: ListTools(ctrl, filters: filters),
         empty: empty,
         itemBuilder: item,
       ),

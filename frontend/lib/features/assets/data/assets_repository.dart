@@ -110,8 +110,8 @@ class AssetsRepository {
   }
 
   /// Registers a device; the answer carries its token once (`token`).
-  Future<Map<String, dynamic>> createDevice(String modelId, String extId, String name) =>
-      _call('POST', '/v1/devices', {'id': const Uuid().v7(), 'model_id': modelId, 'ext_id': extId, 'name': name});
+  Future<Map<String, dynamic>> createDevice(String modelId, String extId, String name, [Map<String, dynamic> place = const {}]) =>
+      _call('POST', '/v1/devices', {'id': const Uuid().v7(), 'model_id': modelId, 'ext_id': extId, 'name': name, ...place});
 
   /// Valve/pump controller (M10b): its commands, interlock checks right now and recent commands.
   /// Commands are never queued offline: a pump must not start minutes after the tap.

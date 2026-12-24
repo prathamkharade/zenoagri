@@ -10,6 +10,7 @@ import '../../../l10n/gen/app_localizations.dart';
 import '../../../shared/data/entity_api.dart';
 import '../../../shared/widgets/adaptive_fab.dart';
 import '../../../shared/widgets/paged_list_view.dart';
+import '../../../shared/widgets/place_picker.dart';
 import '../../../shared/widgets/record_form.dart';
 import '../application/assets_controllers.dart';
 import '../data/assets_repository.dart';
@@ -69,6 +70,7 @@ class _AssetsPageState extends ConsumerState<AssetsPage> with TickerProviderStat
       _tabs = tabs;
     }
     final current = tabs.isEmpty ? '' : tabs[_tc!.index];
+    final sp = _specs, lang = sp.lang;
     final fab = switch (current) {
       'machines' when ref.watch(canProvider('assets.create')) => AdaptiveFab(
         key: const Key('assets-add'),
@@ -166,6 +168,12 @@ class _AssetsPageState extends ConsumerState<AssetsPage> with TickerProviderStat
             switch (t) {
               'machines' => _List(
                 path: '/v1/assets',
+                filters: [
+                  ListFilter('type', l.machineType, load: () => ref.read(entityApiProvider).lookups('asset_type', lang)),
+                  ListFilter.place(l.placeLabel),
+                  ListFilter('status', l.statusLabel, options: optionsOf(AssetSpecs.assetStatuses, sp.statusLabel)),
+                  ListFilter.toggle('service_due', l.serviceDue),
+                ],
                 empty: EmptyState(icon: Icons.agriculture_outlined, title: l.noMachines),
                 item: (c, r) => Card(
                   child: ListTile(
@@ -184,6 +192,7 @@ class _AssetsPageState extends ConsumerState<AssetsPage> with TickerProviderStat
                             visualDensity: VisualDensity.compact,
                           ),
                         if (r.json['status'] == 'in_repair') Text(l.inRepair),
+                        PlaceLine(r.json['place_name']),
                       ],
                     ),
                     trailing: const Icon(Icons.more_vert),
@@ -193,15 +202,25 @@ class _AssetsPageState extends ConsumerState<AssetsPage> with TickerProviderStat
               ),
               'meters' => _List(
                 path: '/v1/meters',
+                filters: [
+                  ListFilter('kind', l.meterKind, options: optionsOf(AssetSpecs.meterKinds, sp.meterKindLabel)),
+                  ListFilter.place(l.placeLabel),
+                ],
                 empty: EmptyState(icon: Icons.speed_outlined, title: l.noMeters),
                 item: (c, r) => Card(
                   child: ListTile(
                     key: Key('meter-${r.name}'),
                     leading: const Icon(Icons.speed_outlined),
                     title: Text(r.name, overflow: TextOverflow.ellipsis),
-                    subtitle: Text(
-                      '${_fmt(r.json['last_value'] as num?)} ${r.json['unit'] ?? ''}'
-                      '${r.json['last_ts'] != null ? ' · ${(r.json['last_ts'] as String).substring(0, 10)}' : ''}',
+                    subtitle: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          '${_fmt(r.json['last_value'] as num?)} ${r.json['unit'] ?? ''}'
+                          '${r.json['last_ts'] != null ? ' · ${(r.json['last_ts'] as String).substring(0, 10)}' : ''}',
+                        ),
+                        PlaceLine(r.json['place_name']),
+                      ],
                     ),
                     trailing: IconButton(
                       key: Key('meter-reading-${r.name}'),
@@ -215,11 +234,25 @@ class _AssetsPageState extends ConsumerState<AssetsPage> with TickerProviderStat
               ),
               'sensors' => _List(
                 path: '/v1/devices',
+                filters: [
+                  ListFilter.toggle('silent', l.sensorSilent),
+                  ListFilter.place(l.placeLabel),
+                ],
                 empty: EmptyState(icon: Icons.sensors_outlined, title: l.noSensors),
                 item: (c, r) => _SensorTile(r),
               ),
               'breakdowns' => EntityList(
                 path: '/v1/breakdowns',
+                search: true,
+                filters: [
+                  ListFilter('status', l.statusLabel, options: [('open', l.openLabel), ('fixed', l.fixedLabel)]),
+                  ListFilter('severity', l.severity, options: [
+                    ('minor', l.bdMinor),
+                    ('normal', l.bdNormal),
+                    ('stopped', l.machineStopped),
+                  ]),
+                  ListFilter.date('date', l.date),
+                ],
                 empty: EmptyState(icon: Icons.car_repair_outlined, title: l.noBreakdowns),
                 item: (c, r) => BreakdownTile(
                   r,
@@ -230,6 +263,12 @@ class _AssetsPageState extends ConsumerState<AssetsPage> with TickerProviderStat
               'bills' => const BillsTab(),
               'tests' => EntityList(
                 path: '/v1/lab-tests',
+                search: true,
+                filters: [
+                  ListFilter('kind', l.testKind, options: [('soil', l.soilTest), ('water', l.waterTest)]),
+                  ListFilter.place(l.placeLabel),
+                  ListFilter.date('date', l.date),
+                ],
                 empty: EmptyState(icon: Icons.science_outlined, title: l.noLabTests),
                 item: (c, r) => Card(
                   child: ListTile(
@@ -242,6 +281,7 @@ class _AssetsPageState extends ConsumerState<AssetsPage> with TickerProviderStat
                     subtitle: Text(
                       [
                         r.s('date'),
+                        if (r.s('place_name').isNotEmpty) r.s('place_name'),
                         if (r.json['results'] is Map)
                           (r.json['results'] as Map).entries.map((e) => '${e.key} ${_fmt(e.value as num?)}').join(', '),
                         if (r.s('next_due').isNotEmpty) l.nextDueOn(r.s('next_due')),
@@ -269,8 +309,7 @@ class _AssetsPageState extends ConsumerState<AssetsPage> with TickerProviderStat
     final kind = body['kind'] as String? ?? 'other';
     try {
       await ref.read(entityApiProvider).create('/v1/meters', {
-        ...body,
-        if (body['target_id'] != null) 'target_type': 'asset',
+        ...AssetSpecs.toTarget(body),
         'cumulative': AssetSpecs.cumulativeKinds.contains(kind),
       });
     } catch (e) {
@@ -328,10 +367,15 @@ class _AssetsPageState extends ConsumerState<AssetsPage> with TickerProviderStat
             line.split('=').first.trim(): num.tryParse(line.split('=').last.trim().replaceAll(',', '.')) ?? 0,
       };
     }
-    final target = body.remove('target_id') as String?;
-    if (target != null && target.contains('|')) {
-      body['target_type'] = target.split('|').first;
-      body['target_id'] = target.split('|').last;
+    final place = PlaceValue.fromJson(body);
+    final source = body.remove('source_id');
+    for (final x in PlaceLevel.values) {
+      body.remove(x.key);
+    }
+    if (source != null) {
+      body.addAll({'target_type': 'feature', 'target_id': source});
+    } else if (place.level case final PlaceLevel x) {
+      body.addAll({'target_type': x.name, 'target_id': place[x]});
     }
     var queued = false;
     try {
@@ -372,6 +416,16 @@ class _AssetsPageState extends ConsumerState<AssetsPage> with TickerProviderStat
     decoration: InputDecoration(labelText: label),
   );
 
+  /// Several farms and none chosen: said in the dialog, so nothing typed is lost.
+  Widget _farmMissing(BuildContext c) {
+    final l = AppLocalizations.of(c);
+    return Text(
+      '${l.farm}: ${l.required}',
+      key: const Key('farm-missing'),
+      style: TextStyle(color: Theme.of(c).colorScheme.error),
+    );
+  }
+
   Future<void> _addMachine() async {
     final l = AppLocalizations.of(context);
     final repo = ref.read(assetsRepositoryProvider);
@@ -386,6 +440,8 @@ class _AssetsPageState extends ConsumerState<AssetsPage> with TickerProviderStat
     final name = TextEditingController();
     final hours = TextEditingController();
     var type = types.first.id;
+    var place = const PlaceValue();
+    var noFarm = false;
     final ok = await showDialog<bool>(
       context: context,
       builder: (dc) => StatefulBuilder(
@@ -415,13 +471,17 @@ class _AssetsPageState extends ConsumerState<AssetsPage> with TickerProviderStat
                 onChanged: (v) => set(() => type = v ?? type),
               ),
               _numField('asset-hours', hours, l.hourMeter),
+              const SizedBox(height: Tokens.md),
+              PlacePicker(keyPrefix: 'asset', required: PlaceLevel.farm, value: place, onChanged: (v) => set(() => place = v)),
+              if (noFarm && place.farm == null) _farmMissing(dc),
+              Text(l.machinePlaceHelp, style: Theme.of(dc).textTheme.bodySmall),
             ],
           ),
           actions: [
             TextButton(onPressed: () => Navigator.of(dc).pop(false), child: Text(l.cancel)),
             FilledButton(
               key: const Key('assets-save'),
-              onPressed: () => Navigator.of(dc).pop(true),
+              onPressed: () => place.farm == null ? set(() => noFarm = true) : Navigator.of(dc).pop(true),
               child: Text(l.save),
             ),
           ],
@@ -430,7 +490,7 @@ class _AssetsPageState extends ConsumerState<AssetsPage> with TickerProviderStat
     );
     if (ok != true || !mounted || name.text.trim().isEmpty) return;
     try {
-      await repo.createAsset({'name': name.text.trim(), 'type': type, 'hour_meter': ?_num(hours)});
+      await repo.createAsset({'name': name.text.trim(), 'type': type, 'hour_meter': ?_num(hours), for (final e in place.toJson().entries) e.key: ?e.value});
     } catch (e) {
       if (mounted) _snack(context, e);
     }
@@ -565,6 +625,8 @@ class _AssetsPageState extends ConsumerState<AssetsPage> with TickerProviderStat
     }
     if (!mounted || models.isEmpty) return;
     final name = TextEditingController(), ext = TextEditingController();
+    var place = const PlaceValue();
+    var noFarm = false;
     var model = models.first.id;
     final ok = await showDialog<bool>(
       context: context,
@@ -599,13 +661,16 @@ class _AssetsPageState extends ConsumerState<AssetsPage> with TickerProviderStat
                 controller: name,
                 decoration: InputDecoration(labelText: l.name),
               ),
+              const SizedBox(height: Tokens.md),
+              PlacePicker(keyPrefix: 'sensor', required: PlaceLevel.farm, value: place, onChanged: (v) => set(() => place = v)),
+              if (noFarm && place.farm == null) _farmMissing(dc),
             ],
           ),
           actions: [
             TextButton(onPressed: () => Navigator.of(dc).pop(false), child: Text(l.cancel)),
             FilledButton(
               key: const Key('sensor-save'),
-              onPressed: () => Navigator.of(dc).pop(true),
+              onPressed: () => place.farm == null ? set(() => noFarm = true) : Navigator.of(dc).pop(true),
               child: Text(l.save),
             ),
           ],
@@ -614,7 +679,12 @@ class _AssetsPageState extends ConsumerState<AssetsPage> with TickerProviderStat
     );
     if (ok != true || !mounted || name.text.trim().isEmpty || ext.text.trim().isEmpty) return;
     try {
-      final dev = await repo.createDevice(model, ext.text.trim(), name.text.trim());
+      final dev = await repo.createDevice(
+        model,
+        ext.text.trim(),
+        name.text.trim(),
+        place.farm == null ? const {} : AssetSpecs.toTarget(place.toJson()),
+      );
       final token = dev['token'] as String?;
       if (token != null && mounted) await _showToken(token);
     } catch (e) {
@@ -754,6 +824,9 @@ class _WaterTab extends ConsumerWidget {
     final sources = ref.watch(_waterSourcesProvider).value ?? const [];
     return EntityList(
       path: '/v1/irrigation',
+      search: true,
+      toolsBelowHeader: true,
+      filters: [ListFilter.place(l.placeLabel), ListFilter.date('done_at', l.date)],
       header: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
@@ -785,7 +858,7 @@ class _WaterTab extends ConsumerWidget {
         key: Key('irrigation-${r.id}'),
         leading: const Icon(Icons.water_drop_outlined),
         title: Text('${r.s('place')} · ${_fmt(r.json['litres'] as num?)} l', overflow: TextOverflow.ellipsis),
-        subtitle: Text(r.s('done_at').length >= 10 ? r.s('done_at').substring(0, 10) : r.s('done_at')),
+        subtitle: Text([r.s('place_name'), if (r.s('done_at').length >= 10) r.s('done_at').substring(0, 10)].join(' · '), overflow: TextOverflow.ellipsis),
       ),
     );
   }
@@ -814,6 +887,7 @@ class _SensorTile extends StatelessWidget {
           crossAxisAlignment: WrapCrossAlignment.center,
           children: [
             Text(model, overflow: TextOverflow.ellipsis),
+            PlaceLine(r.json['place_name']),
             if (silent)
               Chip(
                 avatar: Icon(Icons.warning_amber_outlined, size: 18, color: scheme.error),
@@ -880,8 +954,9 @@ String _when(String iso) {
 }
 
 class _List extends ConsumerWidget {
-  const _List({required this.path, required this.empty, required this.item});
+  const _List({required this.path, required this.empty, required this.item, required this.filters});
   final String path;
+  final List<ListFilter> filters;
   final Widget empty;
   final Widget Function(BuildContext, AssetRow) item;
 
@@ -894,6 +969,7 @@ class _List extends ConsumerWidget {
         state: state,
         onRefresh: ctrl.refresh,
         onLoadMore: ctrl.loadMore,
+        tools: ListTools(ctrl, filters: filters),
         empty: empty,
         itemBuilder: item,
       ),
