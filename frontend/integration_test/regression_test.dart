@@ -30,6 +30,8 @@ import 'journeys/j11_livestock.dart';
 import 'journeys/j12_books_loans.dart';
 import 'journeys/j13_procurement.dart';
 import 'journeys/j14_roles.dart';
+import 'journeys/j15_farm_map.dart';
+import 'journeys/j16_farm_map_many.dart';
 import 'm13_b4_test.dart' as m13_b4;
 import 'm13_b5_test.dart' as m13_b5;
 import 'm13_b6_test.dart' as m13_b6;
@@ -66,6 +68,8 @@ final journeys = <String, Journey>{
   'm14_b3': m14_b3.flow,
   'm14_b4': m14_b4.flow,
   'calc': calc.flow,
+  'farm_map': farmMapJourney,
+  'farm_map_many': farmMapManyJourney,
 };
 
 const _only = String.fromEnvironment('E2E_ONLY');

@@ -2,6 +2,7 @@ import 'dart:ui';
 
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../../core/network/api_exception.dart';
 import '../../../core/pagination/paged.dart';
 import '../data/farm_repository.dart';
 import '../domain/plot_grid.dart';
@@ -25,10 +26,14 @@ final farmsProvider = NotifierProvider<FarmsController, PagedState<Node>>(FarmsC
 
 /// Editor state on top of the server layout: edited shapes, undo/redo (RULES §7).
 class LayoutState {
-  const LayoutState({required this.base, this.edits = const {}, this.undo = const [], this.redo = const []});
+  const LayoutState({required this.base, this.edits = const {}, this.implied = const {}, this.undo = const [], this.redo = const []});
 
   final FarmLayout base;
   final Map<String, List<Offset>> edits; // node id → edited shape
+
+  /// Edited ids the user did not touch: automatic shapes fixed where they were, so they stay put when a neighbour is
+  /// drawn. Left out of the save when the member may not change them.
+  final Set<String> implied;
   final List<Map<String, List<Offset>>> undo, redo;
 
   bool get dirty => edits.isNotEmpty;
@@ -38,9 +43,10 @@ class LayoutState {
   LayoutState copyWith({
     FarmLayout? base,
     Map<String, List<Offset>>? edits,
+    Set<String>? implied,
     List<Map<String, List<Offset>>>? undo,
     List<Map<String, List<Offset>>>? redo,
-  }) => LayoutState(base: base ?? this.base, edits: edits ?? this.edits, undo: undo ?? this.undo, redo: redo ?? this.redo);
+  }) => LayoutState(base: base ?? this.base, edits: edits ?? this.edits, implied: implied ?? this.implied, undo: undo ?? this.undo, redo: redo ?? this.redo);
 }
 
 class FarmLayoutController extends AsyncNotifier<LayoutState> {
@@ -63,9 +69,37 @@ class FarmLayoutController extends AsyncNotifier<LayoutState> {
     state = AsyncData(s.copyWith(edits: {...s.edits, id: pts}, undo: commit ? [...s.undo, s.edits] : null, redo: commit ? const [] : null));
   }
 
-  void beginGesture() {
+  /// Several shapes in one undo step. [implied] = automatic neighbours fixed where they are.
+  void setShapes(Map<String, List<Offset>> shapes, {Map<String, List<Offset>> implied = const {}, bool commit = true}) {
     final s = state.value;
-    if (s != null) state = AsyncData(s.copyWith(undo: [...s.undo, s.edits], redo: const []));
+    if (s == null) return;
+    state = AsyncData(
+      s.copyWith(
+        edits: {...s.edits, ...implied, ...shapes},
+        implied: {...s.implied, ...implied.keys}..removeAll(shapes.keys),
+        undo: commit ? [...s.undo, s.edits] : null,
+        redo: commit ? const [] : null,
+      ),
+    );
+  }
+
+  /// Re-reads the farm after a place was added, renamed or deleted, keeping shapes not saved yet
+  /// (dropped only when someone else saved a newer map meanwhile: the server wins).
+  Future<void> refreshBase() async {
+    final base = await _repo.layout(farmId);
+    final s = state.value;
+    if (s == null || !s.dirty || s.base.layoutVersion != base.layoutVersion) {
+      state = AsyncData(LayoutState(base: base));
+      return;
+    }
+    final live = {for (final l in [base.blocks, base.fields, base.plots, base.features]) for (final n in l) n.id};
+    Map<String, List<Offset>> keep(Map<String, List<Offset>> m) => {
+      for (final e in m.entries)
+        if (live.contains(e.key)) e.key: e.value,
+    };
+    state = AsyncData(
+      s.copyWith(base: base, edits: keep(s.edits), undo: [for (final m in s.undo) keep(m)], redo: [for (final m in s.redo) keep(m)]),
+    );
   }
 
   void undo() {
@@ -87,17 +121,27 @@ class FarmLayoutController extends AsyncNotifier<LayoutState> {
 
   /// Saves edited shapes as one versioned write. Returns false when the server had a
   /// newer layout: the server copy is shown and the edits are dropped.
-  Future<bool> save() async {
+  /// [links] = features whose block/field changed with the drawing; they are saved too.
+  Future<bool> save({Map<String, FeatureLink> links = const {}}) async {
     final s = state.value;
     if (s == null || !s.dirty) return true;
     final b = s.base;
     final changed = <({String kind, Node node})>[
       for (final (kind, list) in [('blocks', b.blocks), ('fields', b.fields), ('plots', b.plots), ('features', b.features)])
         for (final n in list)
-          if (s.edits.containsKey(n.id)) (kind: kind, node: n.withShape(s.edits[n.id])),
+          if (s.edits.containsKey(n.id) || links.containsKey(n.id)) (kind: kind, node: n.withShape(s.shapeOf(n))),
     ];
     try {
-      state = AsyncData(LayoutState(base: await _repo.saveLayout(farmId, b.layoutVersion, changed)));
+      FarmLayout saved;
+      try {
+        saved = await _repo.saveLayout(farmId, b.layoutVersion, changed, links: links);
+      } on ApiException catch (e) {
+        // a member limited to some fields may not fix the shapes around them: save only what they drew
+        final own = [for (final c in changed) if (s.edits.containsKey(c.node.id) && !s.implied.contains(c.node.id)) c];
+        if (e.status != 422 || own.isEmpty || own.length == changed.length) rethrow;
+        saved = await _repo.saveLayout(farmId, b.layoutVersion, own, links: links);
+      }
+      state = AsyncData(LayoutState(base: saved));
       return true;
     } on LayoutConflict catch (c) {
       state = AsyncData(LayoutState(base: c.current));
@@ -107,7 +151,7 @@ class FarmLayoutController extends AsyncNotifier<LayoutState> {
 
   Future<Node> add(String table, Map<String, dynamic> body) async {
     final n = await _repo.create(table, body);
-    await reload();
+    await refreshBase();
     return n;
   }
 }
@@ -139,6 +183,11 @@ class PlotGridController extends AsyncNotifier<GridState?> {
 
   Future<void> generate(Map<String, dynamic> body) async {
     await _repo.generateGrid(plotId, body);
+    await reload();
+  }
+
+  Future<void> clearGrid() async {
+    await _repo.clearGrid(plotId);
     await reload();
   }
 

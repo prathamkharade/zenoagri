@@ -39,12 +39,14 @@ func Register(group func(prefix string) fiber.Router, d *kit.Deps) {
 		r.Get("/:id", perm.Require("structure.view"), m.get(e))
 		r.Patch("/:id", perm.Require("structure.edit"), m.update(e))
 		r.Delete("/:id", perm.Require("structure.delete"), m.delete(e))
+		r.Post("/:id/restore", perm.Require("structure.delete"), m.restore(e))
 		if name == "farms" {
 			r.Get("/:id/layout", perm.Require("structure.view"), m.layout)
 			r.Put("/:id/layout", perm.Require("structure.edit"), m.saveLayout)
 		}
 		if name == "plots" {
 			r.Post("/:id/grid", perm.Require("plants.create"), m.grid)
+			r.Delete("/:id/grid", perm.Require("plants.delete"), m.clearGrid)
 			r.Get("/:id/plants", perm.Require("plants.view"), m.packed)
 			r.Get("/:id/plant-stats", perm.Require("plants.view"), m.plantStats)
 			r.Post("/:id/plants/bulk", perm.Require("plants.edit"), m.bulk)

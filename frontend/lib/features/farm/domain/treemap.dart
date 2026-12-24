@@ -88,6 +88,46 @@ bool polyContains(List<Offset> pts, Offset p, {double radius = 12}) {
   return inside;
 }
 
+/// Within [tol] of an open line (road, canal, fence…).
+bool nearLine(List<Offset> pts, Offset p, double tol) => lineDistance(pts, p) <= tol;
+
+/// Distance from [p] to an open line (or a single point).
+double lineDistance(List<Offset> pts, Offset p) {
+  var best = (pts.first - p).distance;
+  for (var i = 0; i + 1 < pts.length; i++) {
+    best = math.min(best, _segDistance(p, pts[i], pts[i + 1]));
+  }
+  return best;
+}
+
+/// Where shapes that were never drawn go, so they do not cover the [drawn] ones: the largest free strip of [parent]
+/// beside them, or a strip below when the parent is full.
+Rect freeSpace(Rect parent, List<Rect> drawn) {
+  if (drawn.isEmpty) return parent;
+  final d = drawn.reduce((a, b) => a.expandToInclude(b));
+  final strips = [
+    Rect.fromLTRB(parent.left, parent.top, d.left, parent.bottom),
+    Rect.fromLTRB(d.right, parent.top, parent.right, parent.bottom),
+    Rect.fromLTRB(parent.left, parent.top, parent.right, d.top),
+    Rect.fromLTRB(parent.left, d.bottom, parent.right, parent.bottom),
+  ];
+  double area(Rect r) => r.width <= 0 || r.height <= 0 ? 0 : r.width * r.height;
+  final best = strips.reduce((a, b) => area(b) > area(a) ? b : a);
+  if (area(best) >= area(parent) * 0.12) return best;
+  final bottom = math.max(d.bottom, parent.bottom);
+  return Rect.fromLTWH(parent.left, bottom, parent.width, parent.height * 0.3);
+}
+
+/// Map coordinates are never negative (the server refuses them).
+Offset onCanvas(Offset p) => Offset(p.dx.clamp(0, 1e5), p.dy.clamp(0, 1e5));
+
+/// Moves shapes together by [d], shortened so that no point leaves the canvas at the top or left.
+Map<String, List<Offset>> moveTogether(Map<String, List<Offset>> shapes, Offset d) {
+  final r = polyBounds([for (final s in shapes.values) ...s]);
+  final by = Offset(math.max(d.dx, -r.left), math.max(d.dy, -r.top));
+  return {for (final e in shapes.entries) e.key: [for (final p in e.value) p + by]};
+}
+
 /// Snaps to the canvas grid (RULES §7: shapes are polygons snapped to a grid).
 Offset snap(Offset p, double grid) => grid <= 0 ? p : Offset((p.dx / grid).roundToDouble() * grid, (p.dy / grid).roundToDouble() * grid);
 
@@ -110,9 +150,9 @@ List<Offset>? insertVertex(List<Offset> pts, Offset p, double tol) {
   return [...pts]..insert(best + 1, p);
 }
 
-/// Removes the vertex within [tol] of [p]. A polygon keeps at least 3 vertices (null = nothing removed).
-List<Offset>? removeVertex(List<Offset> pts, Offset p, double tol) {
-  if (pts.length <= 3) return null;
+/// Removes the vertex within [tol] of [p]. A polygon keeps at least [min] vertices (null = nothing removed).
+List<Offset>? removeVertex(List<Offset> pts, Offset p, double tol, {int min = 3}) {
+  if (pts.length <= min) return null;
   for (var i = 0; i < pts.length; i++) {
     if ((pts[i] - p).distance <= tol) return [...pts]..removeAt(i);
   }
@@ -121,12 +161,13 @@ List<Offset>? removeVertex(List<Offset> pts, Offset p, double tol) {
 
 /// A finger stroke as a polygon: drops points closer than [minGap] to the last kept one, then
 /// Douglas–Peucker with [tol]. Null when fewer than 3 points are left or the outline has no area.
-List<Offset>? strokeToPolygon(List<Offset> stroke, double minGap, double tol) {
+/// [line]: an open line (road, canal…), 2 points are enough.
+List<Offset>? strokeToPolygon(List<Offset> stroke, double minGap, double tol, {bool line = false}) {
   final kept = <Offset>[];
   for (final p in stroke) {
     if (kept.isEmpty || (p - kept.last).distance >= minGap) kept.add(p);
   }
-  if (kept.length < 3) return null;
+  if (kept.length < (line ? 2 : 3)) return null;
   final keep = List<bool>.filled(kept.length, false)
     ..[0] = true
     ..[kept.length - 1] = true;
@@ -149,6 +190,7 @@ List<Offset>? strokeToPolygon(List<Offset> stroke, double minGap, double tol) {
 
   dp(0, kept.length - 1);
   final out = [for (var i = 0; i < kept.length; i++) if (keep[i]) kept[i]];
+  if (line) return out;
   if (out.length >= 4 && (out.first - out.last).distance < minGap) out.removeLast(); // closed by the user
   if (out.length < 3) return null;
   var area = 0.0;

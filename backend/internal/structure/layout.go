@@ -102,6 +102,11 @@ type layoutIn struct {
 		ID     uuid.UUID       `json:"id"`
 		Shape  json.RawMessage `json:"shape"`
 		Colour *string         `json:"colour" validate:"omitempty,max=9"`
+		// Link (features only): the block and field it is drawn in now; it is deleted with them.
+		Link *struct {
+			BlockID *uuid.UUID `json:"block_id"`
+			FieldID *uuid.UUID `json:"field_id"`
+		} `json:"link"`
 	} `json:"items" validate:"max=2000,dive"`
 }
 
@@ -166,6 +171,14 @@ func (m *Module) saveLayout(c fiber.Ctx) error {
 		}
 		if tag.RowsAffected() == 0 {
 			fields[key+".id"] = "invalid"
+		} else if it.Link != nil && it.Kind == "features" {
+			ok, err := m.linkFeature(c, tx, org, id, it.ID, it.Link.BlockID, it.Link.FieldID)
+			if err != nil {
+				return err
+			}
+			if !ok {
+				fields[key+".link"] = "invalid"
+			}
 		}
 		changed++
 	}
@@ -199,6 +212,26 @@ func (m *Module) saveLayout(c fiber.Ctx) error {
 		return err
 	}
 	return c.JSON(doc)
+}
+
+// linkFeature moves a feature to a block/field of the same farm (nil = none). False when they do not fit together
+// or the feature would leave the member's scope (the caller rolls back).
+func (m *Module) linkFeature(c fiber.Ctx, q db.Querier, org, farm, feature uuid.UUID, block, field *uuid.UUID) (bool, error) {
+	var ok bool
+	err := q.QueryRow(c, `SELECT ($3::uuid IS NULL OR EXISTS(SELECT 1 FROM blocks WHERE id=$3 AND org_id=$1 AND farm_id=$2 AND deleted_at IS NULL))
+		AND ($4::uuid IS NULL OR EXISTS(SELECT 1 FROM fields WHERE id=$4 AND org_id=$1 AND farm_id=$2 AND block_id=$3 AND deleted_at IS NULL))`,
+		org, farm, block, field).Scan(&ok)
+	if err != nil || !ok {
+		return false, err
+	}
+	if _, err := q.Exec(c, `UPDATE features SET plot_id=CASE WHEN field_id IS NOT DISTINCT FROM $4 THEN plot_id END, block_id=$3, field_id=$4
+		WHERE id=$1 AND org_id=$2`, feature, org, block, field); err != nil {
+		return false, err
+	}
+	sc, sargs := scopeWhere(perm.FromCtx(c), "features", false, 3)
+	err = q.QueryRow(c, `SELECT EXISTS(SELECT 1 FROM features t WHERE t.id=$1 AND t.org_id=$2 AND `+sc+`)`,
+		append([]any{feature, org}, sargs...)...).Scan(&ok)
+	return ok, err
 }
 
 func itoa(i int) string { return ph(i)[1:] }

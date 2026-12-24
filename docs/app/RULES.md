@@ -80,9 +80,16 @@ FCM push for high severity, daily digest. No SMS.
   separate farms in the same org.
 - Editor: add/move/resize/vertex-edit shapes, place feature icons (well, borewell, building, tank, gate…),
   undo/redo. Saves as one versioned layout document per farm (conflict → server wins, user is told).
+  A new block/field/plot opens the "Tap corners" tool; roads, canals, rivers, fences and pole lines are open lines.
+  Hold a shape (or select it in Edit layout) to edit its details or delete it; delete asks first and offers Undo for
+  10 s. Moving a block or field moves everything drawn in it. A feature shows in the block/field it is drawn in.
+  A feature moved into another block/field belongs to it from then on (it is deleted with it); one that crosses
+  areas (a road) belongs to none. Pinch, wheel or the buttons zoom; when zoomed, one finger pans
+  unless it is on a feature or the selected shape.
+  Areas are typed, never computed from the drawing.
 - Plot grid: create with `rows × plants per row` (+ spacing, stagger, numbering start/direction). Irregular
   shapes: per-row length, or paint cells as vacant/blocked (path, building, well, rock, outside boundary).
-  Select by tap, drag-rectangle, whole row/column, or filter ("all sick", "variety X"). Bulk actions: mark
+  Select by tap, drag-rectangle, rows from–to with optional plants from–to, whole row/column, or filter ("all sick", "variety X"). Bulk actions: mark
   vacant/blocked/dead/removed, replant (new plant at the same position, history linked), set variety/
   planted date, record observation, create activity or harvest for the selection.
 - Rendering: one CustomPainter per plot with viewport culling. Labels hidden below 12 px per cell. Heat-map

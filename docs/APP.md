@@ -1148,6 +1148,19 @@ that did not move stay the same (tests); no data, API or permission changes exce
   out here/everywhere, demo card moved from Farms). Tests: new `test/m15_test.dart`, m14_b4/team/responsive/admin
   matrix updated; device journeys use `goMoneyTab` / `more-books`. Checks: Flutter 5511 + analyze, go vet/govulncheck, all 23 Android journeys green. No Go change.
   Next: owner's pre-launch list below. Open TODOs: none.
+- **Farm map after the first real-farm demo (2026-12-24)**: the owner could not delete, reshape or move anything.
+  Now: hold a shape (or select it in Edit layout) → Edit details / Move or change shape / Delete with a 10 s Undo
+  (`POST /v1/<table>/:id/restore`); farms too (farm list menu, map menu). New areas open "Tap corners"; roads, canals
+  and fences are open lines. New wells/buildings get a free spot, are linked to the block/field they are added in and
+  show only where they are drawn. Fixed: the map rescaled under the finger while dragging, drags began ~36 px off the
+  touch point, undrawn shapes covered drawn ones, moving a block left its contents behind, switching Edit off dropped
+  changes silently. Plot grid: Rows from-to (+ plants from-to), set variety / planting date in bulk, "Delete all
+  plants and start over" (`DELETE /v1/plots/:id/grid`). Tests: `test/farm_map_edit_test.dart`,
+  `TestStructureRestore`. Android journeys `farm_map`, `farm_map_many` (new) + `farm_tasks` pass.
+  Crowded maps: pinch / wheel / button zoom, an icon per type, names that avoid each other, the nearest feature is
+  picked and goes before the selected block, the view holds still during a drag, and a feature moved to another
+  block belongs to it (`link` in the layout PUT). Limits: Undo is offered only right after deleting; rows cannot
+  be lengthened later (start over instead).
 - Before launch (owner): buy the India VPS, follow DEPLOYMENT.md, set
   `DEMO_ENABLED/DEMO_PASSWORD`, make the Play upload key, fill the Play forms from STORE.md.
 - M11 follow-up (2026-12-08): Lighthouse run (results in FRONTEND.md#web-performance): app perf 0 → mobile 58 /

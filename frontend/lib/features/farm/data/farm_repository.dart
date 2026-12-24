@@ -80,6 +80,9 @@ class FarmLayout {
   };
 }
 
+/// The block and field a feature belongs to (deleted with them).
+typedef FeatureLink = ({String? block, String? field});
+
 /// Thrown when the server's layout is newer than the one edited (server wins).
 class LayoutConflict implements Exception {
   LayoutConflict(this.current);
@@ -135,6 +138,16 @@ class FarmRepository {
     }
   }
 
+  /// Undo of [delete]: brings back the row and what was deleted with it.
+  Future<Node> restore(String table, String id) async {
+    try {
+      final r = await _dio.post<Map<String, dynamic>>('/v1/$table/$id/restore');
+      return Node(r.data!);
+    } catch (e) {
+      throw ApiException.from(e);
+    }
+  }
+
   Future<FarmLayout> layout(String farmId) async {
     try {
       final r = await _dio.get<Map<String, dynamic>>('/v1/farms/$farmId/layout');
@@ -148,7 +161,15 @@ class FarmRepository {
   }
 
   /// Saves shapes; a stale layout_version throws [LayoutConflict] with the server's copy.
-  Future<FarmLayout> saveLayout(String farmId, int layoutVersion, List<({String kind, Node node})> changed, {Size? canvas, double? grid}) async {
+  /// [links]: wells, buildings… → the block and field they are drawn in now.
+  Future<FarmLayout> saveLayout(
+    String farmId,
+    int layoutVersion,
+    List<({String kind, Node node})> changed, {
+    Map<String, FeatureLink> links = const {},
+    Size? canvas,
+    double? grid,
+  }) async {
     try {
       final r = await _dio.put<Map<String, dynamic>>(
         '/v1/farms/$farmId/layout',
@@ -156,7 +177,14 @@ class FarmRepository {
           'layout_version': layoutVersion,
           if (canvas != null) 'canvas': {'w': canvas.width, 'h': canvas.height, 'grid': grid ?? 10},
           'items': [
-            for (final c in changed) {'kind': c.kind, 'id': c.node.id, 'shape': c.node.json['shape'], if (c.kind == 'blocks') 'colour': c.node.colour},
+            for (final c in changed)
+              {
+                'kind': c.kind,
+                'id': c.node.id,
+                'shape': c.node.json['shape'],
+                if (c.kind == 'blocks') 'colour': c.node.colour,
+                if (links[c.node.id] case final k?) 'link': {'block_id': k.block, 'field_id': k.field},
+              },
           ],
         },
       );
@@ -173,6 +201,15 @@ class FarmRepository {
   Future<void> generateGrid(String plotId, Map<String, dynamic> body) async {
     try {
       await _dio.post<void>('/v1/plots/$plotId/grid', data: body);
+    } catch (e) {
+      throw ApiException.from(e);
+    }
+  }
+
+  /// Deletes every plant of the plot, so its grid can be created again.
+  Future<void> clearGrid(String plotId) async {
+    try {
+      await _dio.delete<void>('/v1/plots/$plotId/grid');
     } catch (e) {
       throw ApiException.from(e);
     }

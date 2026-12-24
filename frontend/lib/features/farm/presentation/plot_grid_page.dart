@@ -1,3 +1,4 @@
+import 'package:flutter/gestures.dart' show DragStartBehavior;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:material_ui/material_ui.dart';
@@ -6,6 +7,7 @@ import '../../../app/theme/app_theme.dart';
 import '../../../core/access/org_access.dart';
 import '../../../core/network/api_exception.dart';
 import '../../../l10n/gen/app_localizations.dart';
+import '../../../shared/widgets/paged_list_view.dart';
 import '../application/farm_controllers.dart';
 import '../data/farm_repository.dart';
 import '../domain/plot_grid.dart';
@@ -24,7 +26,19 @@ class PlotGridPage extends ConsumerWidget {
     final l = AppLocalizations.of(context);
     final async = ref.watch(plotGridProvider(plotId));
     return Scaffold(
-      appBar: AppBar(title: Text(title ?? l.plot)),
+      appBar: AppBar(
+        title: Text(title ?? l.plot),
+        actions: [
+          if (async.value != null && ref.watch(canProvider('plants.delete')))
+            PopupMenuButton<String>(
+              key: const Key('grid-menu'),
+              onSelected: (_) => _startOver(context, ref, plotId),
+              itemBuilder: (_) => [
+                PopupMenuItem(key: const Key('grid-start-over'), value: 'clear', child: Text(l.gridStartOver)),
+              ],
+            ),
+        ],
+      ),
       body: async.when(
         loading: () => const Center(child: CircularProgressIndicator()),
         error: (e, _) => Center(
@@ -39,6 +53,36 @@ class PlotGridPage extends ConsumerWidget {
         data: (s) => s == null ? _GridGenerator(plotId: plotId) : PlotGridView(plotId: plotId, state: s),
       ),
     );
+  }
+}
+
+/// Wrong rows or plants per row: delete all plants of the plot and create the grid again.
+Future<void> _startOver(BuildContext context, WidgetRef ref, String plotId) async {
+  final l = AppLocalizations.of(context);
+  final ok = await showDialog<bool>(
+    context: context,
+    builder: (dialogCtx) => AlertDialog(
+      title: Text(l.gridStartOverQ),
+      content: SingleChildScrollView(child: Text(l.gridStartOverBody)),
+      actions: [
+        TextButton(onPressed: () => Navigator.pop(dialogCtx, false), child: Text(l.cancel)),
+        FilledButton(
+          key: const Key('grid-start-over-confirm'),
+          style: FilledButton.styleFrom(
+            backgroundColor: Theme.of(dialogCtx).colorScheme.error,
+            foregroundColor: Theme.of(dialogCtx).colorScheme.onError,
+          ),
+          onPressed: () => Navigator.pop(dialogCtx, true),
+          child: Text(l.delete),
+        ),
+      ],
+    ),
+  );
+  if (ok != true) return;
+  try {
+    await ref.read(plotGridProvider(plotId).notifier).clearGrid();
+  } catch (e) {
+    if (context.mounted) showError(context, ApiException.from(e).message);
   }
 }
 
@@ -193,6 +237,15 @@ class _PlotGridViewState extends ConsumerState<PlotGridView> {
     if (pick == 'col') _ctl.select(g.inColumn(g.pos[i]));
   }
 
+  /// Rows from–to, and optionally only plants from–to in each of them.
+  Future<void> _selectRange() async {
+    final r = await showDialog<({int row0, int row1, int from, int? to})>(context: context, builder: (_) => _RangeDialog(rows: g.rows));
+    if (r == null || !mounted) return;
+    final hit = g.inRange(r.row0, r.row1, from: r.from, to: r.to).toList();
+    if (hit.isEmpty) return showError(context, AppLocalizations.of(context).rangeEmpty);
+    _ctl.select(hit);
+  }
+
   Future<void> _selectWhere() async {
     final l = AppLocalizations.of(context);
     final pick = await showModalBottomSheet<String>(
@@ -307,6 +360,8 @@ class _PlotGridViewState extends ConsumerState<PlotGridView> {
                 ('blocked', l.markBlocked, Icons.block),
                 ('removed', l.markRemoved, Icons.delete_outline),
                 ('replant', l.replant, Icons.park_outlined),
+                ('set_variety', l.setVariety, Icons.category_outlined),
+                ('set_planted', l.setPlantedDate, Icons.event_outlined),
               ])
                 ListTile(key: Key('bulk-$a'), leading: Icon(icon), title: Text(label), onTap: () => Navigator.pop(sheetCtx, a)),
             ],
@@ -315,10 +370,55 @@ class _PlotGridViewState extends ConsumerState<PlotGridView> {
       ),
     );
     if (action == null || !mounted) return;
-    final sent = await _ctl.bulk(action);
-    if (mounted) {
-      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(sent ? l.saved : l.savedOffline)));
+    String? variety, planted;
+    if (action == 'set_variety') {
+      variety = await _pickVariety();
+      if (variety == null) return;
+    } else if (action == 'set_planted') {
+      final now = DateTime.now();
+      final d = await showDatePicker(context: context, initialDate: now, firstDate: DateTime(1900), lastDate: now);
+      if (d == null) return;
+      planted = '${d.year.toString().padLeft(4, '0')}-${'${d.month}'.padLeft(2, '0')}-${'${d.day}'.padLeft(2, '0')}';
     }
+    if (!mounted) return;
+    try {
+      final sent = await _ctl.bulk(action, varietyId: variety, plantedOn: planted);
+      if (mounted) showError(context, sent ? l.saved : l.savedOffline);
+    } catch (e) {
+      if (mounted) showError(context, ApiException.from(e).message);
+    }
+  }
+
+  Future<String?> _pickVariety() async {
+    final List<Map<String, dynamic>> rows;
+    try {
+      rows = await ref.read(farmRepositoryProvider).catalog('variety');
+    } catch (e) {
+      if (mounted) showError(context, ApiException.from(e).message);
+      return null;
+    }
+    if (!mounted) return null;
+    return showModalBottomSheet<String>(
+      context: context,
+      isScrollControlled: true,
+      builder: (sheetCtx) => SafeArea(
+        child: ConstrainedBox(
+          constraints: BoxConstraints(maxHeight: MediaQuery.sizeOf(sheetCtx).height * 0.7),
+          child: ListView(
+            shrinkWrap: true,
+            children: [
+              ListTile(title: Text(AppLocalizations.of(sheetCtx).setVariety)),
+              for (final v in rows)
+                ListTile(
+                  key: Key('set-variety-${v['id']}'),
+                  title: Text(v['name'] as String? ?? ''),
+                  onTap: () => Navigator.pop(sheetCtx, v['id'] as String),
+                ),
+            ],
+          ),
+        ),
+      ),
+    );
   }
 
   @override
@@ -360,6 +460,12 @@ class _PlotGridViewState extends ConsumerState<PlotGridView> {
                 selected: _selectMode,
                 onSelected: (v) => setState(() => _selectMode = v),
               ),
+              ActionChip(
+                key: const Key('grid-select-range'),
+                avatar: const Icon(Icons.table_rows_outlined, size: 18),
+                label: Text(l.selectRange),
+                onPressed: _selectRange,
+              ),
               TextButton.icon(onPressed: _selectWhere, icon: const Icon(Icons.filter_alt_outlined), label: Text(l.selectWhere)),
               if (sel.isNotEmpty) TextButton(onPressed: _ctl.clear, child: Text(l.clearSelection)),
               if (widget.state.queued > 0) Chip(avatar: const Icon(Icons.cloud_off, size: 18), label: Text(l.queuedChanges(widget.state.queued))),
@@ -378,6 +484,7 @@ class _PlotGridViewState extends ConsumerState<PlotGridView> {
                 panEnabled: !_selectMode,
                 boundaryMargin: const EdgeInsets.all(400),
                 child: GestureDetector(
+                  dragStartBehavior: DragStartBehavior.down, // the rectangle starts where the finger went down
                   onTapUp: (d) => _ctl.toggle(_hit(_toGrid(d.localPosition))),
                   onLongPressStart: (d) {
                     final i = _hit(_toGrid(d.localPosition));
@@ -428,6 +535,72 @@ class _PlotGridViewState extends ConsumerState<PlotGridView> {
               ),
             ),
           ),
+      ],
+    );
+  }
+}
+
+/// "Row 3 to 5, plant 10 to 20": the plant fields are optional (empty = the whole row).
+class _RangeDialog extends StatefulWidget {
+  const _RangeDialog({required this.rows});
+  final int rows;
+  @override
+  State<_RangeDialog> createState() => _RangeDialogState();
+}
+
+class _RangeDialogState extends State<_RangeDialog> {
+  final _c = [for (var i = 0; i < 4; i++) TextEditingController()];
+  bool _bad = false;
+
+  @override
+  void dispose() {
+    for (final c in _c) {
+      c.dispose();
+    }
+    super.dispose();
+  }
+
+  void _done() {
+    final v = [for (final c in _c) int.tryParse(c.text.trim())];
+    final row0 = v[0], row1 = v[1] ?? v[0], from = v[2] ?? 1, to = v[3];
+    final junk = [for (var i = 0; i < 4; i++) v[i] == null && _c[i].text.trim().isNotEmpty].contains(true);
+    if (junk || row0 == null || row0 < 1 || row1! < row0 || row0 > widget.rows || from < 1 || (to != null && to < from)) {
+      setState(() => _bad = true);
+      return;
+    }
+    Navigator.pop(context, (row0: row0, row1: row1, from: from, to: to));
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final l = AppLocalizations.of(context);
+    Widget field(int i, String key, String label) => Expanded(
+      child: TextField(
+        key: Key('range-$key'),
+        controller: _c[i],
+        autofocus: i == 0,
+        keyboardType: TextInputType.number,
+        decoration: InputDecoration(labelText: label),
+      ),
+    );
+    return AlertDialog(
+      title: Text(l.selectRange),
+      content: SingleChildScrollView(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(children: [field(0, 'row0', l.rangeRowFrom), const SizedBox(width: Tokens.md), field(1, 'row1', l.rangeTo)]),
+            const SizedBox(height: Tokens.sm),
+            Row(children: [field(2, 'from', l.rangePlantFrom), const SizedBox(width: Tokens.md), field(3, 'to', l.rangeTo)]),
+            const SizedBox(height: Tokens.sm),
+            Text(l.rangeHelp(widget.rows), style: _bad ? TextStyle(color: Theme.of(context).colorScheme.error) : null),
+          ],
+        ),
+      ),
+      actions: [
+        TextButton(onPressed: () => Navigator.pop(context), child: Text(l.cancel)),
+        FilledButton(key: const Key('range-select'), onPressed: _done, child: Text(l.selectWord)),
       ],
     );
   }

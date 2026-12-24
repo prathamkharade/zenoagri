@@ -26,6 +26,7 @@ import 'package:app/features/auth/presentation/change_password_page.dart';
 import 'package:app/features/auth/presentation/sign_in_page.dart';
 import 'package:app/features/farm/data/farm_repository.dart';
 import 'package:app/features/farm/domain/plot_grid.dart';
+import 'package:app/features/farm/domain/treemap.dart';
 import 'package:app/features/farm/presentation/farm_map_page.dart';
 import 'package:app/features/farm/presentation/farms_page.dart';
 import 'package:app/features/farm/presentation/plant_page.dart';
@@ -1080,6 +1081,7 @@ void main() {
     'Farm map': () => const FarmMapPage(farmId: 'f1'),
     'Farm map: edit layout': () => const FarmMapPage(farmId: 'f1'),
     'Plot grid': () => const PlotGridPage(plotId: 'p1', title: 'North orchard › F1 › P1'),
+    'Plot grid: rows from–to': () => const PlotGridPage(plotId: 'p1', title: 'North orchard › F1 › P1'),
     'Change password': () => const ChangePasswordPage(),
     'Harvest lots': () => const HarvestPage(),
     'Lot scan (typed code)': () => const LotScanPage(camera: false),
@@ -1549,6 +1551,21 @@ void main() {
             for (final k in ['edit-layout', 'layout-save']) {
               expect(find.byKey(Key(k)).hitTestable(), findsOneWidget, reason: k);
             }
+            // a selected shape brings up its own actions (tap the middle of the first block)
+            final map = find.byKey(const Key('farm-map'));
+            final painter = t.widget<CustomPaint>(map).painter! as MapPainter;
+            final r = polyBounds(painter.shapes.first.pts);
+            await t.tapAt(t.getTopLeft(map) + (r.center - painter.origin) * painter.scale);
+            await t.pumpAndSettle();
+            expect(find.byKey(const Key('sel-edit')).hitTestable(), findsOneWidget, reason: 'sel-edit');
+            await t.tap(find.byKey(const Key('sel-edit')));
+            await t.pumpAndSettle();
+            expect(find.byKey(const Key('node-save')).hitTestable(), findsOneWidget, reason: 'node-save');
+          }
+          if (p.key == 'Plot grid: rows from–to') {
+            await t.tap(find.byKey(const Key('grid-select-range')));
+            await t.pumpAndSettle();
+            expect(find.byKey(const Key('range-select')).hitTestable(), findsOneWidget, reason: 'range-select');
           }
           if (p.key == 'Add machine dialog') {
             await t.tap(find.byKey(const Key('assets-add')));

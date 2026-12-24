@@ -79,11 +79,26 @@ class PackedGrid {
     return -1;
   }
 
-  /// Display code of plant i (server format prefix-Rrr-ppp, snake numbering on even rows).
+  /// The plant's number in its row as printed in its code (snake numbering counts even rows from the other end).
+  int number(int i) {
+    final r = row[i];
+    return snake && r.isEven ? (rowStart[r + 1] - rowStart[r]) - pos[i] + 1 : pos[i];
+  }
+
+  /// Plants numbered [from]…[to] (null = to the end) in rows [row0]…[row1].
+  Iterable<int> inRange(int row0, int row1, {int from = 1, int? to}) sync* {
+    for (var r = row0; r <= row1 && r <= rows; r++) {
+      for (final i in inRow(r)) {
+        final n = number(i);
+        if (n >= from && (to == null || n <= to)) yield i;
+      }
+    }
+  }
+
+  /// Display code of plant i (server format prefix-Rrr-ppp).
   String code(int i) {
     final r = row[i];
-    var n = pos[i];
-    if (snake && r.isEven) n = (rowStart[r + 1] - rowStart[r]) - n + 1;
+    final n = number(i);
     return '$codePrefix-R${'$r'.padLeft(2, '0')}-${'$n'.padLeft(3, '0')}';
   }
 

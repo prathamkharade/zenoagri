@@ -14,6 +14,7 @@ import '../../../l10n/gen/app_localizations.dart';
 import '../../../shared/widgets/paged_list_view.dart';
 import '../application/farm_controllers.dart';
 import '../data/farm_repository.dart';
+import 'place_dialogs.dart';
 
 /// More › Farm: all-farms cards → schematic map (APP.md Screens), with Crop batches and Nursery entries above the list.
 /// A one-farm account goes straight to its map (M14-B4) unless [all] (the map's "All farms" menu item).
@@ -95,6 +96,16 @@ class _FarmsPageState extends ConsumerState<FarmsPage> {
     }
   }
 
+  Future<void> _change(String what, Node farm) async {
+    final farms = ref.read(farmsProvider.notifier);
+    final changed = what == 'edit'
+        ? await editPlace(context, ref, 'farms', farm) != null
+        : await deletePlace(context, ref, 'farms', farm, onRestored: farms.refresh);
+    if (!changed) return;
+    if (mounted) ref.invalidate(farmLayoutProvider(farm.id));
+    await farms.refresh();
+  }
+
   String _area(num m2) {
     final u = ref.watch(orgAreaUnitProvider);
     final lang = Localizations.localeOf(context).languageCode;
@@ -108,6 +119,7 @@ class _FarmsPageState extends ConsumerState<FarmsPage> {
     final state = ref.watch(farmsProvider);
     final ctrl = ref.read(farmsProvider.notifier);
     _maybeOpenOnly(state);
+    final canEdit = ref.watch(canProvider('structure.edit')), canDelete = ref.watch(canProvider('structure.delete'));
     return Scaffold(
       appBar: AppBar(title: Text(l.farms)),
       floatingActionButton: !ref.watch(canProvider('structure.create'))
@@ -139,7 +151,16 @@ class _FarmsPageState extends ConsumerState<FarmsPage> {
               leading: const Icon(Icons.agriculture_outlined),
               title: Text(f.name),
               subtitle: f.areaM2 == null ? null : Text(_area(f.areaM2!)),
-              trailing: const Icon(Icons.chevron_right),
+              trailing: !canEdit && !canDelete
+                  ? const Icon(Icons.chevron_right)
+                  : PopupMenuButton<String>(
+                      key: Key('farm-menu-${f.id}'),
+                      onSelected: (v) => _change(v, f),
+                      itemBuilder: (_) => [
+                        if (canEdit) PopupMenuItem(value: 'edit', child: Text(l.editDetails)),
+                        if (canDelete) PopupMenuItem(value: 'delete', child: Text(l.delete)),
+                      ],
+                    ),
               onTap: () => context.push('/more/farm/${f.id}'),
             ),
           ),
