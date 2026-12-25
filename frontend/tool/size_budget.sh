@@ -17,10 +17,11 @@ check() { # name bytes limit_kb
 }
 
 # Limits: measured 2026-12-08 (M11): js 1215, wasm 1792, largest chunk 291, app code 3673 KB gz; + ~15 % headroom.
+# Raised 2026-12-25 (wasm 2047, app code 4201 KB gz after M12–M15, search and the plant grid work): ~10 % headroom again.
 # The self-hosted engine (canvaskit/, ≈ 3.7 MB gz for skwasm) is the Flutter SDK's and not counted.
 check "main.dart.js" "$(gz "$dir/main.dart.js")" "${BUDGET_MAIN_JS_KB:-1400}"
 if [ -f "$dir/main.dart.wasm" ]; then
-  check "main.dart.wasm" "$(gz "$dir/main.dart.wasm")" "${BUDGET_MAIN_WASM_KB:-2060}"
+  check "main.dart.wasm" "$(gz "$dir/main.dart.wasm")" "${BUDGET_MAIN_WASM_KB:-2250}"
 fi
 largest=0; largest_name=-
 for f in "$dir"/*.part.js; do
@@ -30,5 +31,5 @@ done
 check "largest deferred chunk ($largest_name)" "$largest" "${BUDGET_PART_KB:-340}"
 total=0
 while IFS= read -r f; do total=$(( total + $(gz "$f") )); done < <(find "$dir" -type f \( -name '*.js' -o -name '*.wasm' -o -name '*.mjs' \) -not -path '*/canvaskit/*')
-check "app code (js+wasm, without engine)" "$total" "${BUDGET_TOTAL_KB:-4200}"
+check "app code (js+wasm, without engine)" "$total" "${BUDGET_TOTAL_KB:-4600}"
 exit $fail
