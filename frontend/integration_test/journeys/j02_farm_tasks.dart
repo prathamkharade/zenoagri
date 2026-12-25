@@ -72,7 +72,9 @@ Future<void> farmTasksJourney(WidgetTester t) async {
   expect(created['field_id'], field['id'], reason: 'ancestors derived from the plot');
 
   step('tick overdue task done');
-  await t.tap(find.byKey(Key('done-${lateTask['id']}')));
+  await noSnackBar(t); // "Saved" covers the bottom of the list, and the list still moves while it reloads
+  await tapKey(t, Key('done-${lateTask['id']}'));
+  await tapKey(t, const Key('ppe-yes')); // every spray asks about protective gear
   await settle(t);
   await pumpUntil(t, find.text('Water P1 $run'));
   expect(find.text('Late spray $run'), findsNothing);

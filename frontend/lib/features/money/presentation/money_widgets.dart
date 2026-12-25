@@ -21,6 +21,13 @@ String moneyText(WidgetRef ref, BuildContext context, num v) {
 
 const ledgerKinds = ['advance', 'loan', 'wage_earned', 'bonus', 'deduction', 'repayment', 'wage_paid', 'adjustment'];
 
+/// What "Give" and "Received" on a worker can record: every entry type, the usual one first.
+const giveKinds = ['advance', 'loan', 'wage_paid', 'bonus', 'wage_earned'];
+const receivedKinds = ['repayment', 'deduction', 'adjustment'];
+
+/// Types that only change what is owed: no money changes hands, so no payment method.
+const _owedOnly = ['bonus', 'wage_earned', 'deduction', 'adjustment'];
+
 String ledgerKindLabel(AppLocalizations l, String k) => switch (k) {
   'advance' => l.ledger_advance,
   'loan' => l.ledger_loan,
@@ -181,13 +188,16 @@ class WorkerEntryTile extends ConsumerWidget {
 void showMoneyError(BuildContext context, Object e) =>
     ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(ApiException.from(e).message)));
 
-/// Amount + method (+ category for expenses) + notes. Returns the request body or null.
+/// Amount + method (+ category for expenses; type out of [kinds] and date for a worker's money) + notes.
+/// Returns the request body or null.
 Future<Map<String, dynamic>?> showAmountDialog(
   BuildContext context, {
   required String title,
   List<MoneyLookup>? categories,
   bool settleOption = false,
   num? initialAmount,
+  List<String> kinds = const [],
+  bool askDate = false,
 }) {
   final l = AppLocalizations.of(context);
   final amount = TextEditingController(
@@ -199,27 +209,68 @@ Future<Map<String, dynamic>?> showAmountDialog(
   String? method = 'cash';
   String? category;
   var settle = false;
+  var kind = kinds.firstOrNull;
+  var date = DateTime.now();
   return showDialog<Map<String, dynamic>>(
     context: context,
     builder: (dc) => StatefulBuilder(
       builder: (dc, set) {
         final value = double.tryParse(amount.text.trim());
-        final ok = value != null && value > 0 && (categories == null || category != null);
+        final cash = !_owedOnly.contains(kind);
+        final signed = kind == 'adjustment';
+        final canSettle = settleOption && (kind == null || kind == 'repayment' || kind == 'wage_paid');
+        final ok = value != null && (signed ? value != 0 : value > 0) && (categories == null || category != null);
         return AlertDialog(
           title: Text(title),
           scrollable: true,
           content: Column(
             mainAxisSize: MainAxisSize.min,
             children: [
+              if (kinds.length > 1)
+                DropdownButtonFormField<String>(
+                  key: const Key('money-kind'),
+                  initialValue: kind,
+                  isExpanded: true,
+                  decoration: InputDecoration(
+                    labelText: l.typeLabel,
+                    helperText: cash ? null : (signed ? l.correctionHelp : l.owedOnlyHelp),
+                    helperMaxLines: 3,
+                  ),
+                  items: [
+                    for (final k in kinds)
+                      DropdownMenuItem(
+                        value: k,
+                        child: Text(ledgerKindLabel(l, k), overflow: TextOverflow.ellipsis),
+                      ),
+                  ],
+                  onChanged: (v) => set(() => kind = v ?? kind),
+                ),
               TextField(
                 key: const Key('money-amount'),
                 controller: amount,
                 autofocus: true,
-                keyboardType: const TextInputType.numberWithOptions(decimal: true),
-                inputFormatters: [FilteringTextInputFormatter.allow(RegExp(r'[0-9.]'))],
+                keyboardType: TextInputType.numberWithOptions(decimal: true, signed: signed),
+                inputFormatters: [FilteringTextInputFormatter.allow(RegExp(signed ? r'[-0-9.]' : r'[0-9.]'))],
                 decoration: InputDecoration(labelText: l.amount),
                 onChanged: (_) => set(() {}),
               ),
+              if (askDate)
+                ListTile(
+                  key: const Key('money-date'),
+                  contentPadding: EdgeInsets.zero,
+                  leading: const Icon(Icons.event_outlined),
+                  title: Text(l.date),
+                  subtitle: Text(ymd(date)),
+                  onTap: () async {
+                    final d = await showDatePicker(
+                      context: dc,
+                      initialDate: date,
+                      firstDate: DateTime(2000),
+                      lastDate: DateTime.now(),
+                    );
+                    if (d != null) set(() => date = d);
+                  },
+                ),
               if (categories != null)
                 DropdownButtonFormField<String>(
                   key: const Key('money-category'),
@@ -229,7 +280,7 @@ Future<Map<String, dynamic>?> showAmountDialog(
                   items: [for (final c in categories) DropdownMenuItem(value: c.id, child: Text(c.label))],
                   onChanged: (v) => set(() => category = v),
                 ),
-              DropdownButtonFormField<String>(
+              if (cash) DropdownButtonFormField<String>(
                 initialValue: method,
                 decoration: InputDecoration(labelText: l.paymentMethod),
                 items: [
@@ -240,7 +291,7 @@ Future<Map<String, dynamic>?> showAmountDialog(
                 onChanged: (v) => set(() => method = v),
               ),
               TextField(controller: notes, decoration: InputDecoration(labelText: l.notesNoNames)),
-              if (settleOption)
+              if (canSettle)
                 CheckboxListTile(
                   contentPadding: EdgeInsets.zero,
                   value: settle,
@@ -256,11 +307,13 @@ Future<Map<String, dynamic>?> showAmountDialog(
               onPressed: !ok
                   ? null
                   : () => Navigator.of(dc).pop({
+                      'kind': ?kind,
                       'amount': value,
-                      'method': ?method,
+                      if (askDate) 'date': ymd(date),
+                      if (cash) 'method': ?method,
                       'category': ?category,
                       if (notes.text.trim().isNotEmpty) 'notes': notes.text.trim(),
-                      if (settle) 'settle_all': true,
+                      if (canSettle && settle) 'settle_all': true,
                     }),
               child: Text(l.save),
             ),

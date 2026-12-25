@@ -2231,5 +2231,7 @@
   "@readingCorrected": {"placeholders": {"value": {"type": "String"}}},
   "@farmAccountCode": {"placeholders": {"code": {"type": "String"}}},
   "renameFile": "Rename file",
-  "fileName": "File name"
+  "fileName": "File name",
+  "owedOnlyHelp": "No money changes hands: it only changes what is owed.",
+  "correctionHelp": "Plus: the worker owes more. Minus (-): the worker owes less."
 }

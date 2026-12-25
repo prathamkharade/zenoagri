@@ -2019,5 +2019,7 @@
   "readingCorrected": "सुधारी गई, भेजी {value}",
   "farmAccountCode": "कोड {code} वही रहेगा",
   "renameFile": "फ़ाइल का नाम बदलें",
-  "fileName": "फ़ाइल का नाम"
+  "fileName": "फ़ाइल का नाम",
+  "owedOnlyHelp": "पैसे का लेन-देन नहीं होता: सिर्फ़ बकाया बदलता है।",
+  "correctionHelp": "जमा: कामगार पर बकाया बढ़ता है। घटाव (-): बकाया घटता है।"
 }

@@ -2795,6 +2795,11 @@ final _m16 = <String, ({Widget Function() page, List<String> taps, List<String> 
     taps: ['nursery-log-menu-nl3', 'menu-edit'],
     reach: ['nlog-qty', 'nlog-notes', 'nlog-save'],
   ),
+  'Worker: give': (
+    page: () => const WorkerPage(personId: 'w1'),
+    taps: ['ledger-give'],
+    reach: ['money-kind', 'money-amount', 'money-date', 'money-save'],
+  ),
   'M16: rename a file': (
     page: () => const MediaPage(),
     taps: ['file-menu-md1', 'menu-edit'],

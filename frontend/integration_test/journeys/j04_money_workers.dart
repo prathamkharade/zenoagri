@@ -63,6 +63,29 @@ Future<void> moneyWorkersJourney(WidgetTester t) async {
   final ledger = await o.get('/v1/worker-ledger?filter[person_id]=${ramesh['id']}');
   expect((ledger['items'] as List).length, 2, reason: 'both entries kept');
 
+  step('money UI: a loan dated the 1st of the month, then deleted again');
+  await t.tap(find.byKey(const Key('ledger-give')));
+  await pumpUntil(t, find.byKey(const Key('money-kind')));
+  await settle(t);
+  await t.tap(find.byKey(const Key('money-kind')));
+  await settle(t);
+  await t.tap(find.text('Loan').last);
+  await settle(t);
+  await typeInto(t, find.byKey(const Key('money-amount')), '700');
+  await tapKey(t, const Key('money-date'));
+  await t.tap(find.text('1').last);
+  await t.tap(find.text('OK'));
+  await settle(t);
+  await tapKey(t, const Key('money-save'));
+  final loans = await pollApi(t, o.api, '/v1/worker-ledger?filter[person_id]=${ramesh['id']}&filter[kind]=loan',
+      (o) => (o['items'] as List).length == 1, 'dated loan');
+  final loan = (loans['items'] as List).single as Map;
+  expect('${loan['date']}', endsWith('-01'));
+  await tapKey(t, Key('entry-menu-${loan['id']}'));
+  await tapKey(t, const Key('menu-delete'));
+  await tapKey(t, const Key('confirm-ok'));
+  await pollApi(t, o.api, '/v1/people/${ramesh['id']}', (o) => o['balance'] == 3000, 'loan deleted');
+
   step('money UI: attendance');
   await t.tap(find.byTooltip('Back'));
   await tapKey(t, const Key('workers-take-attendance')); // M15: no Attendance button above the tabs

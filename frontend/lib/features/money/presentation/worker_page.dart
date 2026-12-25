@@ -10,7 +10,7 @@ import '../application/money_controllers.dart';
 import '../data/money_repository.dart';
 import 'money_widgets.dart';
 
-/// One worker's money: balance, one-tap Give (advance) / Received (repayment) / Pay wages,
+/// One worker's money: balance, Give (advance, loan, wages, bonus) / Received (paid back, deduction, correction) / Pay wages with a date,
 /// and the full ledger. The worker and their entries are edited and deleted in More → People & access (pencil).
 class WorkerPage extends ConsumerWidget {
   const WorkerPage({super.key, required this.personId, this.name});
@@ -28,11 +28,18 @@ class WorkerPage extends ConsumerWidget {
     final state = ref.watch(moneyListProvider(key));
     final ctrl = ref.read(moneyListProvider(key).notifier);
 
-    Future<void> record(String kind, String title, {bool settle = false, num? initial}) async {
-      final body = await showAmountDialog(context, title: title, settleOption: settle, initialAmount: initial);
+    Future<void> record(List<String> kinds, String title, {bool settle = false, num? initial}) async {
+      final body = await showAmountDialog(
+        context,
+        title: title,
+        settleOption: settle,
+        initialAmount: initial,
+        kinds: kinds,
+        askDate: true,
+      );
       if (body == null || !context.mounted) return;
       try {
-        final row = await ref.read(moneyRepositoryProvider).ledgerEntry({'person_id': personId, 'kind': kind, ...body});
+        final row = await ref.read(moneyRepositoryProvider).ledgerEntry({'person_id': personId, ...body});
         if (!context.mounted) return;
         if (row == null) {
           ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(l.savedOffline)));
@@ -73,7 +80,7 @@ class WorkerPage extends ConsumerWidget {
           if (!context.mounted) return;
         }
       }
-      await record('wage_paid', l.payWages, settle: true, initial: owed);
+      await record(const ['wage_paid'], l.payWages, settle: true, initial: owed);
     }
 
     final title = person.value?.name ?? name ?? '';
@@ -112,13 +119,13 @@ class WorkerPage extends ConsumerWidget {
                   children: [
                     FilledButton.icon(
                       key: const Key('ledger-give'),
-                      onPressed: () => record('advance', l.give),
+                      onPressed: () => record(giveKinds, l.give),
                       icon: const Icon(Icons.call_made),
                       label: Text(l.give),
                     ),
                     FilledButton.tonalIcon(
                       key: const Key('ledger-received'),
-                      onPressed: () => record('repayment', l.received, settle: true),
+                      onPressed: () => record(receivedKinds, l.received, settle: true),
                       icon: const Icon(Icons.call_received),
                       label: Text(l.received),
                     ),

@@ -1255,6 +1255,8 @@ the test Postgres runs. **Done when** every row above works on screen, docs are 
   screens in the matrix, journeys `harvest_sales`, `procurement`, `stock_spray`, `books_loans`, `admin`, `m13_b8` extended.
   Tools: `frontend/tool/test_all.sh`, `backend/tool/test_api.sh` (suites side by side). Limit: entries booked
   after a corrected one keep the FIFO cost they had. Open TODOs: none.
+- **Worker money: type and date (2026-12-25)**: Give and Received ask for the type (all eight types of the filter) and the
+  date, Pay wages for the date. Bonus, earned wages, deduction and correction have no payment method: only what is owed changes.
 - Before launch (owner): buy the India VPS, follow DEPLOYMENT.md, set
   `DEMO_ENABLED/DEMO_PASSWORD`, make the Play upload key, fill the Play forms from STORE.md.
 - M11 follow-up (2026-12-08): Lighthouse run (results in FRONTEND.md#web-performance): app perf 0 → mobile 58 /

@@ -550,6 +550,70 @@ void main() {
     expect(money.calls.last, 'ledger wage_paid 2500.0');
   });
 
+  testWidgets('Give and Received: type and date are asked; an owed-only type has no payment method', (t) async {
+    Map<String, dynamic>? body;
+    await _pump(
+      t,
+      Builder(
+        builder: (c) => Scaffold(
+          body: Column(
+            children: [
+              TextButton(
+                onPressed: () async => body = await showAmountDialog(c, title: 'g', kinds: giveKinds, askDate: true),
+                child: const Text('open-give'),
+              ),
+              TextButton(
+                onPressed: () async => body = await showAmountDialog(
+                  c,
+                  title: 'r',
+                  kinds: receivedKinds,
+                  askDate: true,
+                  settleOption: true,
+                ),
+                child: const Text('open-received'),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+    Future<void> pick(String label) async {
+      await t.tap(find.byKey(const Key('money-kind')));
+      await t.pumpAndSettle();
+      await t.tap(find.text(label).last);
+      await t.pumpAndSettle();
+    }
+
+    expect({...giveKinds, ...receivedKinds}, ledgerKinds.toSet(), reason: 'every type of the filter can be recorded');
+    final now = DateTime.now();
+    final first = DateTime(now.year, now.month);
+    String day(DateTime d) => d.toIso8601String().substring(0, 10);
+    await t.tap(find.text('open-give'));
+    await t.pumpAndSettle();
+    await pick('Loan');
+    await t.enterText(find.byKey(const Key('money-amount')), '5000');
+    await t.tap(find.byKey(const Key('money-date')));
+    await t.pumpAndSettle();
+    await t.tap(find.text('1').last);
+    await t.tap(find.text('OK'));
+    await t.pumpAndSettle();
+    await t.tap(find.byKey(const Key('money-save')));
+    await t.pumpAndSettle();
+    expect(body, {'kind': 'loan', 'amount': 5000.0, 'date': day(first), 'method': 'cash'});
+    await t.tap(find.text('open-received'));
+    await t.pumpAndSettle();
+    expect(find.text('Paid how'), findsOneWidget);
+    expect(find.byType(CheckboxListTile), findsOneWidget);
+    await pick('Correction');
+    expect(find.text('Paid how'), findsNothing);
+    expect(find.byType(CheckboxListTile), findsNothing);
+    await t.enterText(find.byKey(const Key('money-amount')), '-50');
+    await t.pumpAndSettle();
+    await t.tap(find.byKey(const Key('money-save')));
+    await t.pumpAndSettle();
+    expect(body, {'kind': 'adjustment', 'amount': -50.0, 'date': day(now)});
+  });
+
   testWidgets('Pay wages: cancel stops; unticked skips the calculation', (t) async {
     final money = FakeMoney();
     await _pump(t, const WorkerPage(personId: 'w1'), money: money);
