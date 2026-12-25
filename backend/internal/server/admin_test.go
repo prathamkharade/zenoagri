@@ -53,7 +53,7 @@ func TestAdminCatalogFlow(t *testing.T) {
 	}
 	a, b := enrol("alphafarm"), enrol("betafarm")
 
-	// ---- catalogue: private → pending → approved
+	// ---- catalogue: what a farm adds is private to it
 	st, item := call(t, app, "POST", "/v1/catalog", a, map[string]any{"kind": "pesticide", "name": "Neem Shield 1500ppm",
 		"attrs": map[string]any{"active_ingredient": "Azadirachtin", "phi_days": 3, "bogus": 1}})
 	require.Equal(t, http.StatusUnprocessableEntity, st)
@@ -61,45 +61,49 @@ func TestAdminCatalogFlow(t *testing.T) {
 	st, item = call(t, app, "POST", "/v1/catalog", a, map[string]any{"kind": "pesticide", "name": "Neem Shield 1500ppm",
 		"attrs": map[string]any{"active_ingredient": "Azadirachtin", "phi_days": 3}, "reg_status": "registered"})
 	require.Equal(t, http.StatusCreated, st, item)
-	require.Equal(t, "pending", item["status"])
+	require.Equal(t, "private", item["status"])
 	require.Equal(t, "unknown", item["reg_status"], "farmers cannot self-certify registration")
 	pid := item["id"].(string)
 
 	st, list := call(t, app, "GET", "/v1/catalog?filter[kind]=pesticide&q=neem", a, nil)
 	require.Equal(t, http.StatusOK, st, list)
-	require.True(t, ids(list)[pid], "own org sees its pending item at once")
+	require.True(t, ids(list)[pid], "own org sees its item at once")
 	_, list = call(t, app, "GET", "/v1/catalog?filter[kind]=pesticide", b, nil)
-	require.False(t, ids(list)[pid], "other orgs do not see it before approval")
+	require.False(t, ids(list)[pid], "other orgs never see it")
 	st, _ = call(t, app, "GET", "/v1/catalog/"+pid, b, nil)
 	require.Equal(t, http.StatusNotFound, st)
 	for _, it := range list["items"].([]any) {
 		require.NotEqual(t, "Endosulfan", it.(map[string]any)["name"], "banned products are not offered")
 	}
 
-	st, queue := call(t, app, "GET", "/v1/admin/catalog?filter[status]=pending", admin, nil)
-	require.Equal(t, http.StatusOK, st)
-	require.True(t, ids(queue)[pid])
-	st, item = call(t, app, "POST", "/v1/admin/catalog/"+pid+"/approve", admin, nil)
-	require.Equal(t, http.StatusOK, st, item)
-	require.Equal(t, "approved", item["status"])
-	_, list = call(t, app, "GET", "/v1/catalog?filter[kind]=pesticide", b, nil)
-	require.True(t, ids(list)[pid], "approved item is visible to every org")
-	require.Nil(t, list["items"].([]any)[0].(map[string]any)["origin_org_id"], "origin org stays hidden from other orgs")
+	// a farm's own item never reaches another farm or the platform editors
+	_, shared := call(t, app, "GET", "/v1/admin/catalog?q=neem", admin, nil)
+	require.False(t, ids(shared)[pid])
+	st, _ = call(t, app, "GET", "/v1/admin/catalog/"+pid, admin, nil)
+	require.Equal(t, http.StatusNotFound, st)
+	st, _ = call(t, app, "PATCH", "/v1/admin/catalog/"+pid, admin, map[string]any{"name": "Neem", "version": item["version"]})
+	require.Equal(t, http.StatusNotFound, st)
+	_, err := d.DB.Exec(ctx, `UPDATE catalog_items SET status='approved' WHERE id=$1`, pid)
+	require.Error(t, err, "the database refuses to share a farm's item")
+	st, _ = call(t, app, "POST", "/v1/catalog", b, map[string]any{"kind": "variety", "name": "Desi red", "parent_id": pid})
+	require.Equal(t, http.StatusUnprocessableEntity, st)
 
-	// ---- duplicate merge re-points references (crop → variety parent)
-	st, dup := call(t, app, "POST", "/v1/catalog", b, map[string]any{"kind": "crop", "name": "Tamatar"})
+	// ---- duplicate shared items: a merge re-points references (crop → variety parent)
+	st, dup := call(t, app, "POST", "/v1/admin/catalog", admin, map[string]any{"kind": "crop", "name": "Tamatar"})
 	require.Equal(t, http.StatusCreated, st, dup)
+	st, urea := call(t, app, "POST", "/v1/admin/catalog", admin, map[string]any{"kind": "fertilizer", "name": "Urea neem coated"})
+	require.Equal(t, http.StatusCreated, st, urea)
 	st, variety := call(t, app, "POST", "/v1/catalog", b, map[string]any{"kind": "variety", "name": "Desi red", "parent_id": dup["id"]})
 	require.Equal(t, http.StatusCreated, st, variety)
 	var tomato string
 	require.NoError(t, d.DB.QueryRow(ctx, `SELECT id::text FROM catalog_items WHERE name='Tomato'`).Scan(&tomato))
-	st, merged := call(t, app, "POST", "/v1/admin/catalog/"+dup["id"].(string)+"/merge", admin, map[string]any{"into": pid})
+	st, merged := call(t, app, "POST", "/v1/admin/catalog/"+dup["id"].(string)+"/merge", admin, map[string]any{"into": urea["id"]})
 	require.Equal(t, http.StatusUnprocessableEntity, st)
 	require.Equal(t, "merge_kind_mismatch", errCode(merged))
 	st, merged = call(t, app, "POST", "/v1/admin/catalog/"+dup["id"].(string)+"/merge", admin, map[string]any{"into": tomato})
 	require.Equal(t, http.StatusOK, st, merged)
 	require.Equal(t, "merged", merged["status"])
-	_, err := refs.Repoint(ctx, d.DB, refs.Catalog, uuid.MustParse(dup["id"].(string)), uuid.MustParse(tomato)) // what the job runs
+	_, err = refs.Repoint(ctx, d.DB, refs.Catalog, uuid.MustParse(dup["id"].(string)), uuid.MustParse(tomato)) // what the job runs
 	require.NoError(t, err)
 	_, v := call(t, app, "GET", "/v1/catalog/"+variety["id"].(string), b, nil)
 	require.Equal(t, tomato, v["parent_id"])

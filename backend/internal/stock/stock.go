@@ -1,5 +1,5 @@
 // Package stock is stock & buying (DATA_MODEL.md §Stock & buying): items with their
-// balance, the append-only stock ledger (FIFO issue cost), parties (suppliers, buyers…),
+// balance, the stock ledger (FIFO issue cost; hand-typed entries can be corrected), parties (suppliers, buyers…),
 // purchases with approval (RULES §2) and activity inputs, which are issued from stock
 // when their activity is done.
 package stock
@@ -47,6 +47,8 @@ func Register(group func(prefix string) fiber.Router, d *kit.Deps) {
 	r = group("/stock-moves")
 	r.Get("/", perm.Require("stock.view"), m.listMoves)
 	r.Post("/", perm.Require("stock.create"), m.createMove)
+	r.Patch("/:id", perm.Require("stock.edit"), m.updateMove)
+	r.Delete("/:id", perm.Require("stock.delete"), m.deleteMove)
 
 	r = group("/parties")
 	r.Get("/", perm.Require("parties.view"), m.listParties)
@@ -210,7 +212,7 @@ func (m *Module) checkItem(c fiber.Ctx, in *itemIn, creating bool) (map[string]a
 	if in.CatalogID.Set {
 		if !in.CatalogID.Null {
 			ok, err := exists(c, m.d.DB, `SELECT 1 FROM catalog_items WHERE id=$1 AND merged_into IS NULL
-				AND (status='approved' OR (origin_org_id=$2 AND status IN ('private','pending')))`, in.CatalogID.V, org)
+				AND (status='approved' OR (origin_org_id=$2 AND status='private'))`, in.CatalogID.V, org)
 			if err != nil {
 				return nil, err
 			}
@@ -493,8 +495,9 @@ func redact(v map[string]any) map[string]any {
 	return out
 }
 
-// update applies v to the row if version matches (409 with current row otherwise).
-func (m *Module) update(c fiber.Ctx, table string, id uuid.UUID, version int, v map[string]any, fetch func(db.Querier, uuid.UUID) (json.RawMessage, error)) error {
+// update applies v to the row if version matches (409 with current row otherwise). before runs in the same
+// transaction, once the version is checked.
+func (m *Module) update(c fiber.Ctx, table string, id uuid.UUID, version int, v map[string]any, fetch func(db.Querier, uuid.UUID) (json.RawMessage, error), before ...func(pgx.Tx) error) error {
 	org, by := httpx.OrgID(c), httpx.UserID(c)
 	tx, err := m.d.DB.Begin(c)
 	if err != nil {
@@ -513,6 +516,11 @@ func (m *Module) update(c fiber.Ctx, table string, id uuid.UUID, version int, v 
 			return err
 		}
 		return c.Status(409).JSON(fiber.Map{"error": httpx.ErrConflict, "current": j})
+	}
+	for _, f := range before {
+		if err := f(tx); err != nil {
+			return err
+		}
 	}
 	sets, args := []string{"version = version + 1", "updated_by = $3"}, []any{id, org, by}
 	for k, x := range v {
@@ -535,7 +543,7 @@ func (m *Module) update(c fiber.Ctx, table string, id uuid.UUID, version int, v 
 	return sendJSON(c, 200, j)
 }
 
-func (m *Module) softDelete(c fiber.Ctx, table string, guard string) error {
+func (m *Module) softDelete(c fiber.Ctx, table string, guard string, before ...func(pgx.Tx, uuid.UUID) error) error {
 	id, err := idParam(c, "id")
 	if err != nil {
 		return err
@@ -546,6 +554,11 @@ func (m *Module) softDelete(c fiber.Ctx, table string, guard string) error {
 		return err
 	}
 	defer tx.Rollback(c)
+	for _, f := range before {
+		if err := f(tx, id); err != nil {
+			return err
+		}
+	}
 	tag, err := tx.Exec(c, `UPDATE `+table+` SET deleted_at=now(), updated_by=$3, version=version+1 WHERE id=$1 AND org_id=$2 AND deleted_at IS NULL`+guard, id, org, by)
 	if err != nil {
 		return err
@@ -593,11 +606,23 @@ func (m *Module) updateItem(c fiber.Ctx) error {
 	if !perm.FromCtx(c).SeeMoney {
 		delete(v, "default_price")
 	}
-	return m.update(c, "items", id, in.Version, v, func(q db.Querier, id uuid.UUID) (json.RawMessage, error) { return m.fetchItem(c, q, id) })
+	return m.update(c, "items", id, in.Version, v, func(q db.Querier, id uuid.UUID) (json.RawMessage, error) { return m.fetchItem(c, q, id) },
+		func(tx pgx.Tx) error {
+			if u, ok := v["unit"].(string); ok {
+				return changeUnit(c, tx, httpx.OrgID(c), id, u)
+			}
+			return nil
+		})
 }
 
-// deleteItem: an item with stock on hand cannot be deleted (adjust it to zero first).
+// deleteItem: an item with stock on hand is refused, unless ?write_off=true first brings its stock to zero.
+// Past entries stay for the reports.
 func (m *Module) deleteItem(c fiber.Ctx) error {
+	if c.Query("write_off") == "true" {
+		return m.softDelete(c, "items", "", func(tx pgx.Tx, id uuid.UUID) error {
+			return writeOff(c, tx, httpx.OrgID(c), httpx.UserID(c), id)
+		})
+	}
 	return m.softDelete(c, "items", ` AND coalesce((SELECT balance FROM item_stock WHERE item_id=$1),0) = 0`)
 }
 
@@ -644,7 +669,7 @@ func Post(ctx context.Context, tx db.Querier, org, by uuid.UUID, mv Move) (*floa
 	cost := mv.UnitCost
 	if qty < 0 && cost == nil {
 		var err error
-		if cost, err = fifoCost(ctx, tx, org, mv.ItemID, -qty); err != nil {
+		if cost, err = fifoCost(ctx, tx, org, mv.ItemID, -qty, nil); err != nil {
 			return nil, err
 		}
 	}
@@ -671,15 +696,17 @@ func nilIfEmpty(s string) any {
 // everything already taken out. Units beyond the known layers cost the last layer's price
 // (else the item's default price); nil when nothing is known. Layers are item-wide (every store), so a transfer
 // between stores (both legs, sharing transfer_id) changes neither the layers nor their order: moved units keep
-// their place in the queue instead of joining it as the newest layer.
-func fifoCost(ctx context.Context, tx db.Querier, org, item uuid.UUID, qty float64) (*float64, error) {
+// their place in the queue instead of joining it as the newest layer. With editing, it is the cost of that existing
+// entry: only what was taken out before it counts, and it is no layer itself.
+func fifoCost(ctx context.Context, tx db.Querier, org, item uuid.UUID, qty float64, editing *uuid.UUID) (*float64, error) {
 	var out float64
 	var defPrice *float64
 	if err := tx.QueryRow(ctx, `SELECT coalesce(-sum(qty) FILTER (WHERE qty < 0), 0), (SELECT default_price FROM items WHERE id=$2)
-		FROM stock_moves WHERE org_id=$1 AND item_id=$2 AND transfer_id IS NULL`, org, item).Scan(&out, &defPrice); err != nil {
+		FROM stock_moves WHERE org_id=$1 AND item_id=$2 AND transfer_id IS NULL AND ($3::uuid IS NULL OR id < $3)`, org, item, editing).Scan(&out, &defPrice); err != nil {
 		return nil, err
 	}
-	rows, err := tx.Query(ctx, `SELECT qty, unit_cost FROM stock_moves WHERE org_id=$1 AND item_id=$2 AND qty > 0 AND transfer_id IS NULL ORDER BY date, id`, org, item)
+	rows, err := tx.Query(ctx, `SELECT qty, unit_cost FROM stock_moves WHERE org_id=$1 AND item_id=$2 AND qty > 0 AND transfer_id IS NULL
+		AND id IS DISTINCT FROM $3 ORDER BY date, id`, org, item, editing)
 	if err != nil {
 		return nil, err
 	}
@@ -860,7 +887,8 @@ var moveSpec = listquery.Spec{
 
 func (m *Module) listMoves(c fiber.Ctx) error {
 	return m.page(c, moveSpec, "SELECT (to_jsonb(t) - 'org_id'"+moneyless(perm.FromCtx(c), "unit_cost")+
-		" || jsonb_build_object('store_name', (SELECT name FROM features WHERE id=t.store_id)))", " FROM stock_moves t", "t.org_id = $1", nil)
+		` || jsonb_build_object('store_name', (SELECT name FROM features WHERE id=t.store_id),
+			'other_store_id', (SELECT o.store_id FROM stock_moves o WHERE o.transfer_id=t.transfer_id AND o.id<>t.id)))`, " FROM stock_moves t", "t.org_id = $1", nil)
 }
 
 func itoa(n int) string { return strconv.Itoa(n) }

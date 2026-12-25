@@ -1,7 +1,7 @@
 // Package catalog is the shared catalogue (RULES.md §9): crops, varieties, inputs,
-// machines, pests… Farmers search approved items plus their own org's private
-// ones and may add new items, which are usable at once by their org and queued
-// "pending" for platform catalogue editors to approve, reject or merge.
+// machines, pests… Platform editors keep it. Farmers search it plus what their own
+// farm added; a farm's own items are private to it for good: no other farm and no
+// platform editor sees them (there is no review queue).
 // Per-org data (price, supplier) never lives here.
 package catalog
 
@@ -70,11 +70,10 @@ func collect(rows pgx.Rows, err error) ([]Item, error) {
 
 var listSpec = listquery.Spec{
 	Filters: map[string]listquery.Field{
-		"kind":          {Column: "c.kind", Type: listquery.Text},
-		"status":        {Column: "c.status", Type: listquery.Text},
-		"reg_status":    {Column: "c.reg_status", Type: listquery.Text},
-		"parent_id":     {Column: "c.parent_id", Type: listquery.UUID},
-		"origin_org_id": {Column: "c.origin_org_id", Type: listquery.UUID},
+		"kind":       {Column: "c.kind", Type: listquery.Text},
+		"status":     {Column: "c.status", Type: listquery.Text},
+		"reg_status": {Column: "c.reg_status", Type: listquery.Text},
+		"parent_id":  {Column: "c.parent_id", Type: listquery.UUID},
 	},
 	Sorts: map[string]listquery.Field{
 		"created_at": {Column: "c.created_at", Type: listquery.Time},
@@ -103,7 +102,6 @@ type input struct {
 	ParentID     *uuid.UUID     `json:"parent_id"`
 	Attrs        map[string]any `json:"attrs"`
 	RegStatus    *string        `json:"reg_status" validate:"omitempty,oneof=registered restricted banned unknown"`
-	Submit       *bool          `json:"submit"` // org create: false keeps the item private (not queued)
 	Version      int            `json:"version"`
 }
 
@@ -127,8 +125,7 @@ func check(ctx context.Context, q db.Querier, kind string, in *input, visibleTo 
 	if in.ParentID != nil {
 		var ok bool
 		if err := q.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM catalog_items WHERE id=$1 AND kind=$3
-			AND (status='approved' OR ($2::uuid IS NOT NULL AND origin_org_id=$2 AND status IN ('private','pending'))
-			     OR $2::uuid IS NULL AND status<>'merged'))`, *in.ParentID, visibleTo, parentKind(kind)).Scan(&ok); err != nil {
+			AND (status='approved' OR ($2::uuid IS NOT NULL AND origin_org_id=$2 AND status='private')))`, *in.ParentID, visibleTo, parentKind(kind)).Scan(&ok); err != nil {
 			return err
 		}
 		if !ok {
@@ -154,7 +151,6 @@ func Register(r fiber.Router, d *kit.Deps) {
 	r.Get("/", perm.Require("catalog.view"), m.list)
 	r.Post("/", perm.Require("catalog.create"), m.create)
 	r.Get("/:id", perm.Require("catalog.view"), m.get)
-	r.Post("/:id/submit", perm.Require("catalog.create"), m.submit)
 }
 
 func (m *orgModule) kinds(c fiber.Ctx) error {
@@ -169,17 +165,7 @@ func (m *orgModule) kinds(c fiber.Ctx) error {
 	return c.JSON(fiber.Map{"kinds": Kinds(), "attrs": out})
 }
 
-// hideOrigin keeps other orgs' ids out of farmer responses.
-func hideOrigin(org uuid.UUID, x *Item) {
-	if x.OriginOrgID != nil && *x.OriginOrgID != org {
-		x.OriginOrgID = nil
-	}
-	if x.OriginOrgID == nil || *x.OriginOrgID != org {
-		x.ReviewNote = ""
-	}
-}
-
-// list is the typeahead: approved items plus this org's private/pending ones. Banned products are not offered.
+// list is the typeahead: the shared items plus this org's own. Banned products are not offered.
 func (m *orgModule) list(c fiber.Ctx) error {
 	q, err := listquery.Parse(c.Query, listSpec)
 	if err != nil {
@@ -187,30 +173,22 @@ func (m *orgModule) list(c fiber.Ctx) error {
 	}
 	org := httpx.OrgID(c)
 	sql, args := q.SQL("SELECT "+cols+" FROM catalog_items c",
-		`(c.status='approved' OR (c.origin_org_id=$1 AND c.status IN ('private','pending'))) AND c.reg_status<>'banned'`, org)
+		`(c.status='approved' OR (c.origin_org_id=$1 AND c.status='private')) AND c.reg_status<>'banned'`, org)
 	items, err := collect(m.d.DB.Query(c, sql, args...))
 	if err != nil {
 		return err
 	}
-	for i := range items {
-		hideOrigin(org, &items[i])
-	}
 	return page(c, q, items)
 }
 
-// load returns an item the org may see (approved, merged, or its own); others answer 404.
+// load returns an item the org may see (shared or its own); others answer 404.
 func (m *orgModule) load(c fiber.Ctx) (Item, error) {
 	id, err := uuid.Parse(c.Params("id"))
 	if err != nil {
 		return Item{}, httpx.ErrNotFound
 	}
-	org := httpx.OrgID(c)
-	x, err := scan(m.d.DB.QueryRow(c, `SELECT `+cols+` FROM catalog_items c WHERE c.id=$1
-		AND (c.status IN ('approved','merged') OR c.origin_org_id=$2)`, id, org))
-	if err == nil {
-		hideOrigin(org, &x)
-	}
-	return x, err
+	return scan(m.d.DB.QueryRow(c, `SELECT `+cols+` FROM catalog_items c WHERE c.id=$1
+		AND (c.origin_org_id IS NULL OR c.origin_org_id=$2)`, id, httpx.OrgID(c)))
 }
 
 func (m *orgModule) get(c fiber.Ctx) error {
@@ -237,10 +215,6 @@ func (m *orgModule) create(c fiber.Ctx) error {
 	if err := check(c, m.d.DB, *in.Kind, &in, &org); err != nil {
 		return err
 	}
-	status := "pending"
-	if in.Submit != nil && !*in.Submit {
-		status = "private"
-	}
 	if in.Attrs == nil {
 		in.Attrs = map[string]any{}
 	}
@@ -249,43 +223,22 @@ func (m *orgModule) create(c fiber.Ctx) error {
 		return err
 	}
 	defer tx.Rollback(c) //nolint:errcheck
-	// Farmers cannot set registration status: a farmer-added product is "unknown" until reviewed.
+	// Farmers cannot set registration status: a farmer-added product is "unknown".
 	x, err := scan(tx.QueryRow(c, `INSERT INTO catalog_items AS c (kind, name, brand, manufacturer, parent_id, attrs, status,
 			origin_org_id, created_by, updated_by)
-		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$9) RETURNING `+cols,
-		*in.Kind, *in.Name, deref(in.Brand), deref(in.Manufacturer), in.ParentID, in.Attrs, status, org, by))
+		VALUES ($1,$2,$3,$4,$5,$6,'private',$7,$8,$8) RETURNING `+cols,
+		*in.Kind, *in.Name, deref(in.Brand), deref(in.Manufacturer), in.ParentID, in.Attrs, org, by))
 	if err != nil {
 		return err
 	}
 	if err := history.Record(c, tx, history.Entry{OrgID: org, Entity: "catalog_items", EntityID: x.ID, Op: "create", By: by,
-		Diff: map[string]any{"kind": x.Kind, "name": x.Name, "status": status}}); err != nil {
+		Diff: map[string]any{"kind": x.Kind, "name": x.Name}}); err != nil {
 		return err
 	}
 	if err := tx.Commit(c); err != nil {
 		return err
 	}
 	return c.Status(201).JSON(x)
-}
-
-func (m *orgModule) submit(c fiber.Ctx) error {
-	x, err := m.load(c)
-	if err != nil {
-		return err
-	}
-	org := httpx.OrgID(c)
-	if x.OriginOrgID == nil || *x.OriginOrgID != org {
-		return httpx.ErrNotFound
-	}
-	if x.Status != "private" {
-		return httpx.Err(409, "invalid_state", "Only private items can be submitted for review")
-	}
-	if _, err := m.d.DB.Exec(c, `UPDATE catalog_items SET status='pending', version=version+1, updated_by=$2 WHERE id=$1`,
-		x.ID, httpx.UserID(c)); err != nil {
-		return err
-	}
-	_ = history.Record(c, m.d.DB, history.Entry{OrgID: org, Entity: "catalog_items", EntityID: x.ID, Op: "update",
-		By: httpx.UserID(c), Diff: map[string]any{"status": "pending"}})
-	return m.get(c)
 }
 
 // ============================================================ admin side
@@ -300,8 +253,6 @@ func RegisterAdmin(r fiber.Router, d *kit.Deps) {
 	g.Post("/", m.create)
 	g.Get("/:id", m.get)
 	g.Patch("/:id", m.update)
-	g.Post("/:id/approve", m.approve)
-	g.Post("/:id/reject", m.reject)
 	g.Post("/:id/merge", m.merge)
 }
 
@@ -310,7 +261,7 @@ func (m *adminModule) list(c fiber.Ctx) error {
 	if err != nil {
 		return httpx.Err(400, "invalid_query", err.Error())
 	}
-	sql, args := q.SQL("SELECT "+cols+" FROM catalog_items c", "true")
+	sql, args := q.SQL("SELECT "+cols+" FROM catalog_items c", "c.origin_org_id IS NULL")
 	items, err := collect(m.d.DB.Query(c, sql, args...))
 	if err != nil {
 		return err
@@ -318,12 +269,13 @@ func (m *adminModule) list(c fiber.Ctx) error {
 	return page(c, q, items)
 }
 
+// load reads a shared item; what a farm added answers 404.
 func (m *adminModule) load(ctx context.Context, q db.Querier, raw string) (Item, error) {
 	id, err := uuid.Parse(raw)
 	if err != nil {
 		return Item{}, httpx.ErrNotFound
 	}
-	return scan(q.QueryRow(ctx, `SELECT `+cols+` FROM catalog_items c WHERE c.id=$1`, id))
+	return scan(q.QueryRow(ctx, `SELECT `+cols+` FROM catalog_items c WHERE c.id=$1 AND c.origin_org_id IS NULL`, id))
 }
 
 func (m *adminModule) get(c fiber.Ctx) error {
@@ -398,59 +350,10 @@ func (m *adminModule) update(c fiber.Ctx) error {
 	if err != nil {
 		return err
 	}
-	_ = history.Record(c, m.d.DB, history.Entry{OrgID: orgOf(x), Entity: "catalog_items", EntityID: x.ID, Op: "update", By: by,
+	_ = history.Record(c, m.d.DB, history.Entry{Entity: "catalog_items", EntityID: x.ID, Op: "update", By: by,
 		Diff: map[string]any{"name": in.Name, "attrs": in.Attrs, "reg_status": in.RegStatus}})
 	return c.JSON(y)
 }
-
-func orgOf(x Item) uuid.UUID {
-	if x.OriginOrgID == nil {
-		return uuid.Nil
-	}
-	return *x.OriginOrgID
-}
-
-// review moves a private/pending item to approved or rejected.
-func (m *adminModule) review(c fiber.Ctx, to string) error {
-	var in struct {
-		Note string `json:"note" validate:"max=500"`
-	}
-	if len(c.Body()) > 0 {
-		if err := httpx.Bind(c, &in); err != nil {
-			return err
-		}
-	}
-	x, err := m.load(c, m.d.DB, c.Params("id"))
-	if err != nil {
-		return err
-	}
-	if x.Status != "pending" && x.Status != "private" && !(to == "approved" && x.Status == "rejected") {
-		return httpx.Err(409, "invalid_state", "Only pending items can be reviewed")
-	}
-	by := httpx.UserID(c)
-	tx, err := m.d.DB.Begin(c)
-	if err != nil {
-		return err
-	}
-	defer tx.Rollback(c) //nolint:errcheck
-	y, err := scan(tx.QueryRow(c, `UPDATE catalog_items c SET status=$2, review_note=$3, reviewed_by=$4, reviewed_at=now(),
-		version=version+1, updated_by=$4 WHERE id=$1 RETURNING `+cols, x.ID, to, in.Note, by))
-	if err != nil {
-		return err
-	}
-	if err := history.Record(c, tx, history.Entry{OrgID: orgOf(x), Entity: "catalog_items", EntityID: x.ID, Op: "update", By: by,
-		Diff: map[string]any{"status": to}}); err != nil {
-		return err
-	}
-	audit.Log(c, tx, m.d.Log, by, audit.CatalogReviewed, m.d.IPHash(c), map[string]any{"item": x.ID, "status": to})
-	if err := tx.Commit(c); err != nil {
-		return err
-	}
-	return c.JSON(y)
-}
-
-func (m *adminModule) approve(c fiber.Ctx) error { return m.review(c, "approved") }
-func (m *adminModule) reject(c fiber.Ctx) error  { return m.review(c, "rejected") }
 
 // merge folds a duplicate into an approved item of the same kind and re-points references in a job.
 func (m *adminModule) merge(c fiber.Ctx) error {
@@ -498,7 +401,7 @@ func (m *adminModule) merge(c fiber.Ctx) error {
 	if err := refs.Enqueue(c, tx, refs.Catalog, src.ID, dst.ID); err != nil {
 		return err
 	}
-	if err := history.Record(c, tx, history.Entry{OrgID: orgOf(src), Entity: "catalog_items", EntityID: src.ID, Op: "merge", By: by,
+	if err := history.Record(c, tx, history.Entry{Entity: "catalog_items", EntityID: src.ID, Op: "merge", By: by,
 		Diff: map[string]any{"merged_into": dst.ID}}); err != nil {
 		return err
 	}

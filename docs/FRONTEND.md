@@ -87,7 +87,7 @@ wait out snackbars before tapping bottom buttons; respect the 10/min login rate 
 
 ## Admin panel
 `/admin` (`lib/features/admin`, deferred): Farms (enrol, plan, expiry, suspend, reset owner password), Catalogue
-(review queue, approve/reject/merge, registration status), Lookups (filter + list chips; add, rename, deactivate,
+(shared items: edit, merge, registration status), Lookups (filter + list chips; add, rename, deactivate,
 merge), Plans. Long pickers (36 states) are type-to-filter `DropdownMenu`s.
 Settings tab (M15, `admin_settings.dart`): own account, theme, change password, sign out here/everywhere and the demo
 farm card; there is no link to the farmers' More page. Platform staff land there after sign-in; farmers are redirected away. Tabs follow the platform role; the server

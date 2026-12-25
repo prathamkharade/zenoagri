@@ -191,6 +191,12 @@ class PlotGridController extends AsyncNotifier<GridState?> {
     await reload();
   }
 
+  /// Which end row 1 is at (top / bottom) and the texts above and below the grid.
+  Future<void> saveView({String? row1, String? labelTop, String? labelBottom}) async {
+    await _repo.saveGridView(plotId, {'row1': ?row1, 'label_top': ?labelTop, 'label_bottom': ?labelBottom});
+    await reload();
+  }
+
   /// Loads yield / last-activity per plant for the colour modes (online only; the grid keeps the last values).
   Future<void> loadStats() async {
     final s = state.value;
@@ -228,7 +234,7 @@ class PlotGridController extends AsyncNotifier<GridState?> {
     s.grid.apply(action, idx, varietyId: varietyId);
     final sent = await _repo.bulk(plotId, ids, action, blockedReason: blockedReason, varietyId: varietyId, plantedOn: plantedOn);
     state = AsyncData(GridState(s.grid, queued: s.queued + (sent ? 0 : 1))..tick = s.tick + 1);
-    if (sent && (action == 'replant' || action == 'removed')) await reload(); // new plant ids at the same positions
+    if (sent && (action == 'replant' || action == 'plant' || action == 'removed')) await reload(); // new plant ids at the same positions
     return sent;
   }
 }

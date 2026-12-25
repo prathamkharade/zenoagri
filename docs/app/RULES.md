@@ -90,8 +90,14 @@ FCM push for high severity, daily digest. No SMS.
 - Plot grid: create with `rows × plants per row` (+ spacing, stagger, numbering start/direction). Irregular
   shapes: per-row length, or paint cells as vacant/blocked (path, building, well, rock, outside boundary).
   Select by tap, drag-rectangle, rows from–to with optional plants from–to, whole row/column, or filter ("all sick", "variety X"). Bulk actions: mark
-  vacant/blocked/dead/removed, replant (new plant at the same position, history linked), set variety/
+  vacant/blocked/dead/removed, add new plants in gaps, replant (new plant at the same position, history linked), set variety/
   planted date, record observation, create activity or harvest for the selection.
+- Around the grid, inside the zoomed area so it moves with the plants: row numbers on the left (in steps when zoomed
+  out, held at the screen's edge when the left side is scrolled away) and the farmer's own text above and below ("Near
+  the bandh"). Grid menu: row 1 at the top or bottom (plants stay in place, numbers and codes turn), the two texts,
+  start over. A grid without these settings has row 1 at the top and no texts.
+- Plant count: places − vacant − blocked = plants = healthy + sick + dead (dead plants still stand in their place),
+  plus flagged and per variety; counted on the device from the loaded grid.
 - Rendering: one CustomPainter per plot with viewport culling. Labels hidden below 12 px per cell. Heat-map
   level of detail below 4 px. Colour-by switch (status, health, yield vs average, variety, last activity, flag)
   always has a legend, and the colours are backed by shapes/icons. Large plots are not loaded until opened.
@@ -101,14 +107,16 @@ Offline: Today, tasks, activities, observations, harvest lots, attendance, worke
 plant marking, and reading any farm/plot opened before. Client-generated uuidv7 ids allow references
 between offline records. `GET /v1/sync?since=` returns changed reference rows + tombstones per org (scope-filtered).
 Plants come as packed per-plot arrays with an ETag. Writes go through `Outbox` (Idempotency-Key). The ledger
-tables (activities, worker_ledger, stock_moves, readings) are append-mostly, so conflicts are rare. Edits use `version` → 409.
+tables (activities, worker_ledger, stock_moves, readings) are append-mostly, so conflicts are rare. Stock entries a
+person typed can be corrected or deleted online; the item's history keeps what they were. Edits use `version` → 409.
 
 ## 9. Shared catalogue & lookups
 Lookups: admins add, rename, reorder, deactivate or merge values. Records store ids, so renames show
 everywhere. A merge re-points references in a background job. Catalogue: a farmer types → typeahead over
-approved + own-org private items → picks one, and its attrs prefill the form (price, supplier stay per org on
-`items`). "Add new" creates a private item usable at once and queued `pending` for admins. Admins edit,
-approve, reject or merge duplicates (references re-pointed). Attr schemas per kind are defined in code and
+shared + own-org private items → picks one, and its attrs prefill the form (price, supplier stay per org on
+`items`). What a farm adds is private to it for good: farms name things their own way, so there
+is no review queue and neither other farms nor admins see it (a database CHECK holds this). Admins keep the shared
+items: add by API, edit, merge duplicates (references re-pointed). Attr schemas per kind are defined in code and
 validated. Seeds: crops/varieties for top Indian crops, common fertilisers (FCO grades), pesticides
 from the CIB&RC registered and banned lists (status flag: banned/restricted blocks selection), common machines.
 

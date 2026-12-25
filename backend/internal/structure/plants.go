@@ -156,8 +156,7 @@ func (m *Module) grid(c fiber.Ctx) error {
 	// One set-based INSERT: 50k plants in a single statement.
 	_, err = tx.Exec(c, `INSERT INTO plants(org_id, farm_id, block_id, field_id, plot_id, row_no, pos_no, code, variety_id, planted_on, created_by, updated_by)
 		SELECT $1, $2, $3, $4, $5, r.n, pos,
-			$6 || '-R' || lpad(r.n::text, 2, '0') || '-' ||
-				lpad((CASE WHEN $7 AND r.n % 2 = 0 THEN r.len - pos + 1 ELSE pos END)::text, 3, '0'),
+			plant_code($6, r.n::int, pos, r.len, $7),
 			$8, $9::date, $10, $10
 		FROM unnest($11::int[]) WITH ORDINALITY AS r(len, n), generate_series(1, r.len) AS pos`,
 		org, p.FarmID, p.BlockID, p.FieldID, id, prefix, snake, in.VarietyID, in.PlantedOn, by, lengths)
@@ -166,6 +165,11 @@ func (m *Module) grid(c fiber.Ctx) error {
 	}
 	layout := map[string]any{"rows": in.Rows, "per_row": in.PerRow, "row_lengths": lengths, "stagger": in.Stagger,
 		"numbering": in.Numbering, "code_prefix": prefix, "row_spacing": in.RowSpacing, "plant_spacing": in.PlantSpacing}
+	for _, k := range gridViewKeys {
+		if v, ok := p.Layout[k]; ok {
+			layout[k] = v
+		}
+	}
 	lj, _ := json.Marshal(layout)
 	if _, err := tx.Exec(c, `UPDATE plots SET layout=$2, tracking='plant', plants_version=plants_version+1, version=version+1, updated_by=$3
 		WHERE id=$1`, id, lj, by); err != nil {
@@ -188,7 +192,7 @@ func (m *Module) checkVariety(c fiber.Ctx, q db.Querier, id *uuid.UUID, kind, fi
 	}
 	var ok bool
 	if err := q.QueryRow(c, `SELECT EXISTS(SELECT 1 FROM catalog_items WHERE id=$1 AND kind = ANY($3)
-		AND (status='approved' OR (origin_org_id=$2 AND status IN ('private','pending'))))`,
+		AND (status='approved' OR (origin_org_id=$2 AND status = 'private')))`,
 		*id, httpx.OrgID(c), []string{kind, "crop"}).Scan(&ok); err != nil {
 		return err
 	}
@@ -285,7 +289,7 @@ func (m *Module) packed(c fiber.Ctx) error {
 
 type bulkIn struct {
 	IDs           []uuid.UUID `json:"ids" validate:"required,min=1,max=200000"`
-	Action        string      `json:"action" validate:"required,oneof=vacant blocked dead removed alive sick replant set_variety set_planted"`
+	Action        string      `json:"action" validate:"required,oneof=vacant blocked dead removed alive sick replant plant set_variety set_planted"`
 	BlockedReason *uuid.UUID  `json:"blocked_reason"`
 	VarietyID     *uuid.UUID  `json:"variety_id"`
 	PlantedOn     *string     `json:"planted_on"`
@@ -295,6 +299,7 @@ type bulkIn struct {
 // bulk applies one action to selected plants of a plot. "removed" and "replant" end the
 // old plant (status removed, history kept) and put a new row at the same position linked
 // by prev_plant_id: a vacant placeholder after removal, a live tree after replanting.
+// "plant" fills only the gaps (vacant places) of the selection and leaves the other plants alone.
 func (m *Module) bulk(c fiber.Ctx) error {
 	id, err := idParam(c)
 	if err != nil {
@@ -353,7 +358,7 @@ func (m *Module) bulk(c fiber.Ctx) error {
 			return validation(map[string]string{"planted_on": "required"})
 		}
 		err = exec("planted_on=$5::date", in.PlantedOn)
-	case "removed", "replant":
+	case "removed", "replant", "plant":
 		n, err = replace(c, tx, in, id, org, by)
 	}
 	if err != nil {
@@ -382,7 +387,7 @@ func (m *Module) bulk(c fiber.Ctx) error {
 
 func replace(c fiber.Ctx, tx pgx.Tx, in bulkIn, plot, org, by uuid.UUID) (int64, error) {
 	rows, err := tx.Query(c, `UPDATE plants SET status='removed', version=version+1, updated_by=$4
-		WHERE plot_id=$1 AND org_id=$2 AND id = ANY($3) AND status<>'removed' AND deleted_at IS NULL RETURNING id`, plot, org, in.IDs, by)
+		WHERE plot_id=$1 AND org_id=$2 AND id = ANY($3) AND status<>'removed' AND deleted_at IS NULL AND (NOT $5 OR kind='vacant') RETURNING id`, plot, org, in.IDs, by, in.Action == "plant")
 	if err != nil {
 		return 0, err
 	}
@@ -391,7 +396,7 @@ func replace(c fiber.Ctx, tx pgx.Tx, in bulkIn, plot, org, by uuid.UUID) (int64,
 		return 0, err
 	}
 	kind, status := "vacant", "alive"
-	if in.Action == "replant" {
+	if in.Action != "removed" {
 		kind = "tree"
 		if err := checkPlants(c, tx, org, len(old)); err != nil {
 			return 0, err
@@ -400,7 +405,7 @@ func replace(c fiber.Ctx, tx pgx.Tx, in bulkIn, plot, org, by uuid.UUID) (int64,
 	_, err = tx.Exec(c, `INSERT INTO plants(org_id, farm_id, block_id, field_id, plot_id, row_no, pos_no, code, kind, status,
 			variety_id, rootstock_id, planted_on, prev_plant_id, created_by, updated_by, device_time)
 		SELECT org_id, farm_id, block_id, field_id, plot_id, row_no, pos_no, code, $2, $3,
-			CASE WHEN $2='tree' THEN coalesce($4, variety_id) END, CASE WHEN $2='tree' THEN rootstock_id END,
+			CASE WHEN $2='tree' THEN coalesce($4, variety_id, (SELECT variety_id FROM plants o WHERE o.id=plants.prev_plant_id)) END, CASE WHEN $2='tree' THEN rootstock_id END,
 			CASE WHEN $2='tree' THEN coalesce($5::date, org_today(org_id)) END, id, $6, $6, $7
 		FROM plants WHERE id = ANY($1)`, old, kind, status, in.VarietyID, in.PlantedOn, by, in.DeviceTime)
 	return int64(len(old)), err

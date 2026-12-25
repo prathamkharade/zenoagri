@@ -200,6 +200,39 @@ Future<void> _journey(WidgetTester t) async {
     expect(p['status'][i], hit ? 2 : 0, reason: 'row ${p['row'][i]} plant ${p['pos'][i]}');
   }
 
+  step('a gap is planted again; the count adds up');
+  await noSnackBar(t);
+  final one = (p['ids'] as List).first as String;
+  await o.api.call('POST', '$path/bulk', {'ids': [one], 'action': 'vacant'});
+  await tapKey(t, const Key('grid-menu')); // saving the texts reads the grid again
+  await tapKey(t, const Key('grid-texts'));
+  await typeInto(t, find.byKey(const Key('grid-text-top')), 'Near bandh');
+  await tapKey(t, const Key('grid-texts-save'));
+  await pumpUntil(t, find.text('Saved')); // shown once the grid is read again
+  await pollApi(t, o.api, path, (d) => (d['layout'] as Map)['label_top'] == 'Near bandh', 'text saved');
+  await noSnackBar(t);
+  await t.tapAt(t.getTopLeft(find.byKey(const Key('plot-grid'))) + const Offset(12, 12));
+  await tapKey(t, const Key('bulk-actions'));
+  await tapKey(t, const Key('bulk-plant'));
+  await pollApi(t, o.api, path, (d) => (d['kind'] as List).every((k) => k == 0) && !(d['ids'] as List).contains(one), 'a new plant in the gap');
+  await noSnackBar(t);
+  await tapKey(t, const Key('grid-counts'));
+  await pumpUntil(t, find.text('40 places − 0 vacant − 0 blocked = 40 plants'));
+  Navigator.of(t.element(find.byKey(const Key('count-plants')))).pop();
+  await settle(t);
+
+  step('row 1 at the bottom: plants stay, numbers turn');
+  final before = await o.get(path);
+  await tapKey(t, const Key('grid-menu'));
+  await tapKey(t, const Key('grid-row1'));
+  await tapKey(t, const Key('grid-row1-bottom'));
+  final turned = await pollApi(t, o.api, path, (d) => (d['layout'] as Map)['row1'] == 'bottom', 'row 1 at the bottom');
+  for (var i = 0; i < 40; i++) {
+    final k = (turned['ids'] as List).indexOf(before['ids'][i]);
+    expect(turned['row'][k], 6 - (before['row'][i] as int));
+  }
+  await _look(t, 'grid_row1_bottom');
+
   step('wrong grid: start over');
   await noSnackBar(t);
   await tapKey(t, const Key('grid-menu'));

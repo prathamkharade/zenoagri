@@ -161,7 +161,7 @@ func check(ctx context.Context, q db.Querier, org uuid.UUID, in *priceIn) (map[s
 	} else {
 		var ok bool
 		if err := q.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM catalog_items WHERE id=$1 AND kind='crop' AND merged_into IS NULL
-			AND (status='approved' OR (origin_org_id=$2 AND status IN ('private','pending'))))`, *in.CropID, org).Scan(&ok); err != nil {
+			AND (status='approved' OR (origin_org_id=$2 AND status = 'private')))`, *in.CropID, org).Scan(&ok); err != nil {
 			return nil, err
 		} else if !ok {
 			f["crop_id"] = "invalid"

@@ -64,8 +64,8 @@ only the open journeys run again (then once more without it before a release, to
 
 | Journey (`E2E_ONLY=`) | File | Covers |
 |---|---|---|
-| `admin` | `journeys/j01_admin.dart` | admin TOTP sign-in, enrol two farms (UI), forced password change, roles/members + cross-org 404, catalogue approval, lookup add/rename |
-| `farm_map` | `j15_farm_map.dart` | map editor by touch: 7-corner block, road line, wells placed and dragged, reshape, rename, delete + Undo, plants by row/plant range, grid started over |
+| `admin` | `journeys/j01_admin.dart` | admin TOTP sign-in, enrol two farms (UI), forced password change, roles/members + cross-org 404, a farm's own catalogue item stays private, lookup add/rename |
+| `farm_map` | `j15_farm_map.dart` | map editor by touch: 7-corner block, road line, wells placed and dragged, reshape, rename, delete + Undo, plants by row/plant range, a gap planted again, side text, row 1 at the bottom, grid started over |
 | `farm_map_many` | `j16_farm_map_many.dart` | a crowded map: 2 farms, 4 blocks, 12 fields, plots, one of every building/well type; everything dragged around everything else at each level, zoomed too; owners follow, the other farm untouched |
 | `farm_tasks` | `j02_farm_tasks.dart` | add farm (UI), + Record a task, Today overdue, tick done, Work list |
 | `stock_spray` | `j03_stock_spray.dart` | Store item, purchase approval + receive, FIFO spray input, PHI blocks harvest (API + UI), PPE prompt |

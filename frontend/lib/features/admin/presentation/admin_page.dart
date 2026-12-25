@@ -335,7 +335,7 @@ class _FarmSheet extends ConsumerWidget {
 
 // ============================================================ Catalogue
 
-const _statuses = ['pending', 'approved', 'private', 'rejected', 'merged', ''];
+const _statuses = ['approved', 'merged', ''];
 
 class _CatalogTab extends ConsumerWidget {
   const _CatalogTab();
@@ -374,7 +374,7 @@ class _CatalogTab extends ConsumerWidget {
             itemBuilder: (context, x) => ListTile(
               title: Text(x.brand.isEmpty ? x.name : '${x.name} · ${x.brand}'),
               subtitle: Text(
-                '${x.kind} · ${x.status} · registration: ${x.regStatus}${x.fromFarm ? ' · added by a farm' : ''}'
+                '${x.kind} · ${x.status} · registration: ${x.regStatus}'
                 '${x.attrs.isEmpty ? '' : '\n${x.attrs.entries.map((e) => '${e.key}: ${e.value}').join(', ')}'}',
               ),
               isThreeLine: x.attrs.isNotEmpty,
@@ -394,18 +394,10 @@ class _CatalogActions extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final n = ref.read(adminCatalogProvider.notifier);
-    final reviewable = item.status == 'pending' || item.status == 'private' || item.status == 'rejected';
     return PopupMenuButton<String>(
       tooltip: 'Actions',
       onSelected: (a) async {
         switch (a) {
-          case 'approve':
-            await _guard(context, () => n.review(item, 'approve'), done: 'Approved');
-          case 'reject':
-            final note = await _prompt(context, 'Reason for rejecting');
-            if (note != null && context.mounted) {
-              await _guard(context, () => n.review(item, 'reject', note: note), done: 'Rejected');
-            }
           case 'edit':
             final body = await catalogItemForm(context, ref, item);
             if (body != null && body.isNotEmpty && context.mounted) {
@@ -430,9 +422,6 @@ class _CatalogActions extends ConsumerWidget {
         }
       },
       itemBuilder: (_) => [
-        if (reviewable) const PopupMenuItem(value: 'approve', child: Text('Approve')),
-        if (item.status == 'pending' || item.status == 'private')
-          const PopupMenuItem(value: 'reject', child: Text('Reject')),
         const PopupMenuItem(value: 'edit', child: Text('Edit…')),
         const PopupMenuItem(value: 'merge', child: Text('Merge into…')),
         const PopupMenuDivider(),
@@ -497,21 +486,6 @@ class _MergePickerState extends ConsumerState<_MergePicker> {
       ),
     ),
     actions: [TextButton(onPressed: () => Navigator.pop(context), child: const Text('Cancel'))],
-  );
-}
-
-Future<String?> _prompt(BuildContext context, String title, {String initial = ''}) {
-  final c = TextEditingController(text: initial);
-  return showDialog<String>(
-    context: context,
-    builder: (ctx) => AlertDialog(
-      title: Text(title),
-      content: TextField(controller: c, autofocus: true),
-      actions: [
-        TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Cancel')),
-        FilledButton(onPressed: () => Navigator.pop(ctx, c.text.trim()), child: const Text('OK')),
-      ],
-    ),
   );
 }
 

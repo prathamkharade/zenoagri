@@ -34,7 +34,6 @@ const (
 	DeletionRequested    = "privacy.deletion_requested"
 	DeletionCancelled    = "privacy.deletion_cancelled"
 	UserPurged           = "privacy.user_purged"
-	CatalogReviewed      = "catalog.reviewed"
 	CatalogMerged        = "catalog.merged"
 	LookupChanged        = "lookup.changed"
 	RefDataChanged       = "refdata.changed"

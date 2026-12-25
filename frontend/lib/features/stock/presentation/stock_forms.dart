@@ -4,6 +4,7 @@ import 'package:material_ui/material_ui.dart';
 import '../../../core/access/org_access.dart';
 import '../../../core/network/api_exception.dart';
 import '../../../l10n/gen/app_localizations.dart';
+import '../../../shared/widgets/record_form.dart' show ymd;
 import '../data/stock_repository.dart';
 
 /// Units a quantity can be typed in for an item kept in [unit] (same kind only; the server
@@ -87,7 +88,8 @@ void showStockError(BuildContext context, Object e) =>
 
 /// Move stock of one item: issue, return, adjust (signed), damage, transfer between stores or a
 /// direct receipt. Works offline (Outbox). Returns true when saved or queued.
-Future<bool> showStockMoveDialog(BuildContext context, WidgetRef ref, StockRow item, {String kind = 'issue'}) async {
+/// With [entry] (a /v1/stock-moves row) it corrects that entry instead (online): only what changed is sent.
+Future<bool> showStockMoveDialog(BuildContext context, WidgetRef ref, StockRow item, {String kind = 'issue', StockRow? entry}) async {
   final l = AppLocalizations.of(context);
   final repo = ref.read(stockRepositoryProvider);
   final seeMoney = ref.read(seeMoneyProvider);
@@ -96,15 +98,32 @@ Future<bool> showStockMoveDialog(BuildContext context, WidgetRef ref, StockRow i
     stores = await repo.stores();
   } catch (_) {}
   if (!context.mounted) return false;
-  final qty = TextEditingController();
-  final cost = TextEditingController();
-  final notes = TextEditingController();
+  final e = entry?.json;
   final units = entryUnits(item.json);
   var unit = item.unit;
-  var k = kind;
-  String? from = item.json['store_id'] as String?;
+  num? was = e?['qty'] as num?;
+  if (units.contains(e?['entered_unit'])) {
+    unit = e!['entered_unit'] as String;
+    was = e['entered_qty'] as num?;
+  }
+  final kind0 = e?['kind'] as String? ?? kind;
+  if (kind0 != 'adjust') was = was?.abs();
+  String text(num? n) => n == null ? '' : (n == n.roundToDouble() ? '${n.toInt()}' : '$n');
+  final qty = TextEditingController(text: text(was));
+  final cost = TextEditingController(text: text(e?['unit_cost'] as num?));
+  final notes = TextEditingController(text: e?['notes'] as String? ?? '');
+  final (qty0, unit0, cost0, notes0) = (qty.text, unit, cost.text, notes.text);
+  final date0 = e?['date'] as String?;
+  var date = date0;
+  var k = kind0;
+  final incoming = ((e?['qty'] as num?) ?? 0) > 0; // which leg of a transfer was tapped
+  String? from = e == null
+      ? item.json['store_id'] as String?
+      : (kind0 == 'transfer' && incoming ? e['other_store_id'] : e['store_id']) as String?;
   if (!stores.any((s) => s.id == from)) from = null;
-  String? to;
+  String? to = kind0 == 'transfer' && e != null ? (incoming ? e['store_id'] : e['other_store_id']) as String? : null;
+  if (!stores.any((s) => s.id == to)) to = null;
+  final (from0, to0) = (from, to);
   String? error;
   final ok = await showDialog<bool>(
     context: context,
@@ -133,7 +152,7 @@ Future<bool> showStockMoveDialog(BuildContext context, WidgetRef ref, StockRow i
           onChanged: (v) => set(() => on(v)),
         );
         return AlertDialog(
-          title: Text('${l.moveStock}: ${item.name}', overflow: TextOverflow.ellipsis, maxLines: 2),
+          title: Text('${entry == null ? l.moveStock : l.editEntry}: ${item.name}', overflow: TextOverflow.ellipsis, maxLines: 2),
           scrollable: true,
           content: Column(
             mainAxisSize: MainAxisSize.min,
@@ -145,7 +164,8 @@ Future<bool> showStockMoveDialog(BuildContext context, WidgetRef ref, StockRow i
                 decoration: InputDecoration(labelText: l.kind),
                 items: [
                   for (final x in const ['issue', 'return', 'transfer', 'adjust', 'damage', 'purchase_in'])
-                    DropdownMenuItem(
+                    // a move between stores stays one: it is two linked entries
+                    if (entry == null || (x == 'transfer') == (kind0 == 'transfer')) DropdownMenuItem(
                       value: x,
                       child: Text(moveKindLabel(l, x), overflow: TextOverflow.ellipsis),
                     ),
@@ -200,6 +220,24 @@ Future<bool> showStockMoveDialog(BuildContext context, WidgetRef ref, StockRow i
                   keyboardType: const TextInputType.numberWithOptions(decimal: true),
                   decoration: InputDecoration(labelText: l.unitCost(item.unit)),
                 ),
+              if (date != null)
+                ListTile(
+                  key: const Key('move-date'),
+                  contentPadding: EdgeInsets.zero,
+                  title: Text(l.date),
+                  subtitle: Text(date!),
+                  trailing: const Icon(Icons.event_outlined),
+                  onTap: () async {
+                    final now = DateTime.now();
+                    final d = await showDatePicker(
+                      context: dc,
+                      initialDate: DateTime.tryParse(date!) ?? now,
+                      firstDate: DateTime(2000),
+                      lastDate: DateTime(now.year + 1, 12, 31),
+                    );
+                    if (d != null) set(() => date = ymd(d));
+                  },
+                ),
               TextField(
                 controller: notes,
                 maxLength: 2000,
@@ -214,7 +252,8 @@ Future<bool> showStockMoveDialog(BuildContext context, WidgetRef ref, StockRow i
               onPressed: () {
                 final q = parseNum(qty.text);
                 final bad = q == null || q == 0 || (k != 'adjust' && q < 0);
-                final noTarget = transfer && (to == null || to == from);
+                final kept = entry != null && to == to0 && from == from0; // its store may be gone from the list
+                final noTarget = transfer && !kept && (to == null || to == from);
                 if (bad || noTarget) {
                   set(() => error = bad ? l.enterQuantity : l.chooseOtherStore);
                   return;
@@ -230,6 +269,28 @@ Future<bool> showStockMoveDialog(BuildContext context, WidgetRef ref, StockRow i
   );
   if (ok != true || !context.mounted) return false;
   final c = parseNum(cost.text);
+  if (entry != null) {
+    final typed = qty.text != qty0 || unit != unit0 || k != kind0;
+    final priced = seeMoney && (k == 'purchase_in' || k == 'adjust') && cost.text != cost0;
+    final body = <String, dynamic>{
+      if (k != kind0) 'kind': k,
+      if (typed) 'qty': parseNum(qty.text),
+      if (typed && unit != item.unit) 'unit': unit,
+      if (from != from0) 'store_id': from,
+      if (to != to0) 'to_store_id': to,
+      if (priced) 'unit_cost': c,
+      if (date != date0) 'date': date,
+      if (notes.text.trim() != notes0) 'notes': notes.text.trim(),
+    };
+    if (body.isEmpty) return false;
+    try {
+      await repo.editMove(entry.id, {...body, 'version': entry.version});
+      return true;
+    } catch (e) {
+      if (context.mounted) showStockError(context, e);
+      return false;
+    }
+  }
   try {
     final row = await repo.move({
       'item_id': item.id,

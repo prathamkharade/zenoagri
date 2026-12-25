@@ -18,18 +18,13 @@ class AdminOrgsController extends PagedNotifier<AdminOrg> {
 
 final adminOrgsProvider = NotifierProvider<AdminOrgsController, PagedState<AdminOrg>>(AdminOrgsController.new);
 
-/// Catalogue review queue; defaults to pending items, oldest first.
+/// The shared catalogue our team keeps (what a farm adds stays private to it and is never listed here).
 class AdminCatalogController extends PagedNotifier<CatalogItem> {
   @override
-  ListQuery get initialQuery => const ListQuery(filters: {'status': 'pending'}, sort: 'created_at');
+  ListQuery get initialQuery => const ListQuery(filters: {'status': 'approved'}, sort: 'name');
 
   @override
   Future<PageData<CatalogItem>> fetch(ListQuery query, String? cursor) => ref.read(adminRepositoryProvider).catalog(query, cursor);
-
-  Future<void> review(CatalogItem x, String action, {String note = ''}) async {
-    final saved = await ref.read(adminRepositoryProvider).review(x.id, action, note: note);
-    _replace(saved);
-  }
 
   Future<void> merge(CatalogItem x, String into) async => _replace(await ref.read(adminRepositoryProvider).merge(x.id, into));
 

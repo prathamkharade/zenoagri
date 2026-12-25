@@ -1,3 +1,5 @@
+import 'dart:math' as math;
+
 import 'package:flutter/gestures.dart' show DragStartBehavior;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
@@ -29,12 +31,21 @@ class PlotGridPage extends ConsumerWidget {
       appBar: AppBar(
         title: Text(title ?? l.plot),
         actions: [
-          if (async.value != null && ref.watch(canProvider('plants.delete')))
+          if (async.value case final s? when ref.watch(canProvider('plants.edit')) || ref.watch(canProvider('plants.delete')))
             PopupMenuButton<String>(
               key: const Key('grid-menu'),
-              onSelected: (_) => _startOver(context, ref, plotId),
+              onSelected: (v) => switch (v) {
+                'row1' => _editRow1(context, ref, plotId, s.grid),
+                'texts' => _editTexts(context, ref, plotId, s.grid),
+                _ => _startOver(context, ref, plotId),
+              },
               itemBuilder: (_) => [
-                PopupMenuItem(key: const Key('grid-start-over'), value: 'clear', child: Text(l.gridStartOver)),
+                if (ref.read(canProvider('plants.edit'))) ...[
+                  PopupMenuItem(key: const Key('grid-row1'), value: 'row1', child: Text(l.gridRow1)),
+                  PopupMenuItem(key: const Key('grid-texts'), value: 'texts', child: Text(l.gridTexts)),
+                ],
+                if (ref.read(canProvider('plants.delete')))
+                  PopupMenuItem(key: const Key('grid-start-over'), value: 'clear', child: Text(l.gridStartOver)),
               ],
             ),
         ],
@@ -52,6 +63,104 @@ class PlotGridPage extends ConsumerWidget {
         ),
         data: (s) => s == null ? _GridGenerator(plotId: plotId) : PlotGridView(plotId: plotId, state: s),
       ),
+    );
+  }
+}
+
+/// Row 1 at the top or bottom. The plants stay in place; the rows are counted from the other end.
+Future<void> _editRow1(BuildContext context, WidgetRef ref, String plotId, PackedGrid g) async {
+  final l = AppLocalizations.of(context);
+  final now = g.row1AtBottom ? 'bottom' : 'top';
+  final pick = await showDialog<String>(
+    context: context,
+    builder: (dc) => SimpleDialog(
+      title: Text(l.gridRow1Q),
+      children: [
+        for (final (v, label) in [('top', l.gridRow1Top), ('bottom', l.gridRow1Bottom)])
+          SimpleDialogOption(
+            key: Key('grid-row1-$v'),
+            onPressed: () => Navigator.pop(dc, v),
+            child: Row(
+              children: [
+                Icon(v == now ? Icons.radio_button_checked : Icons.radio_button_unchecked),
+                const SizedBox(width: Tokens.md),
+                Expanded(child: Text(label)),
+              ],
+            ),
+          ),
+        Padding(padding: const EdgeInsets.fromLTRB(24, 8, 24, 8), child: Text(l.gridRow1Help)),
+      ],
+    ),
+  );
+  if (pick == null || pick == now || !context.mounted) return;
+  await _saveView(context, ref, plotId, row1: pick);
+}
+
+/// "Near the bandh" above, "Near another field" below: which side of the field the farmer is looking at.
+Future<void> _editTexts(BuildContext context, WidgetRef ref, String plotId, PackedGrid g) async {
+  final r = await showDialog<({String top, String bottom})>(
+    context: context,
+    builder: (_) => _TextsDialog(top: g.labelTop, bottom: g.labelBottom),
+  );
+  if (r == null || !context.mounted) return;
+  await _saveView(context, ref, plotId, labelTop: r.top, labelBottom: r.bottom);
+}
+
+Future<void> _saveView(BuildContext context, WidgetRef ref, String plotId, {String? row1, String? labelTop, String? labelBottom}) async {
+  final l = AppLocalizations.of(context);
+  try {
+    await ref.read(plotGridProvider(plotId).notifier).saveView(row1: row1, labelTop: labelTop, labelBottom: labelBottom);
+    if (context.mounted) showError(context, l.saved);
+  } catch (e) {
+    if (context.mounted) showError(context, ApiException.from(e).message);
+  }
+}
+
+class _TextsDialog extends StatefulWidget {
+  const _TextsDialog({required this.top, required this.bottom});
+  final String top, bottom;
+  @override
+  State<_TextsDialog> createState() => _TextsDialogState();
+}
+
+class _TextsDialogState extends State<_TextsDialog> {
+  late final _top = TextEditingController(text: widget.top), _bottom = TextEditingController(text: widget.bottom);
+
+  @override
+  void dispose() {
+    _top.dispose();
+    _bottom.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final l = AppLocalizations.of(context);
+    return AlertDialog(
+      title: Text(l.gridTextsTitle),
+      scrollable: true,
+      content: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          for (final (key, c, label) in [('grid-text-top', _top, l.gridTextTop), ('grid-text-bottom', _bottom, l.gridTextBottom)])
+            TextField(
+              key: Key(key),
+              controller: c,
+              maxLength: 80,
+              textCapitalization: TextCapitalization.sentences,
+              decoration: InputDecoration(labelText: label),
+            ),
+          Text(l.gridTextsHelp),
+        ],
+      ),
+      actions: [
+        TextButton(onPressed: () => Navigator.pop(context), child: Text(l.cancel)),
+        FilledButton(
+          key: const Key('grid-texts-save'),
+          onPressed: () => Navigator.pop(context, (top: _top.text.trim(), bottom: _bottom.text.trim())),
+          child: Text(l.save),
+        ),
+      ],
     );
   }
 }
@@ -185,6 +294,9 @@ class PlotGridView extends ConsumerStatefulWidget {
 
 class _PlotGridViewState extends ConsumerState<PlotGridView> {
   static const cell = 24.0;
+
+  /// Room around the grid for the row numbers (left) and the side texts (top, bottom).
+  static const margin = EdgeInsets.fromLTRB(36, 44, 12, 44);
   final _tc = TransformationController();
   ColourBy _by = ColourBy.status;
   bool _selectMode = false;
@@ -202,10 +314,65 @@ class _PlotGridViewState extends ConsumerState<PlotGridView> {
 
   Offset _toGrid(Offset local) => local / cell;
 
-  int _hit(Offset gridPt) {
-    final r = gridPt.dy.floor() + 1;
-    final shift = g.stagger && r.isEven ? 0.5 : 0;
-    return g.indexAt(r, (gridPt.dx - shift).floor() + 1);
+  int _hit(Offset gridPt) => g.indexAtPoint(gridPt);
+
+  /// How many plants, by category and variety, counted from the grid itself (works offline too).
+  Future<void> _counts() async {
+    var names = <String, String>{};
+    if (g.varieties.isNotEmpty) {
+      try {
+        names = await ref.read(farmRepositoryProvider).varietyNames();
+      } catch (_) {} // offline without a cached list: numbered varieties
+    }
+    if (!mounted) return;
+    final l = AppLocalizations.of(context);
+    final c = g.counts();
+    final bold = Theme.of(context).textTheme.titleMedium;
+    Widget line(String key, String label, int n, {IconData? icon, bool strong = false}) => ListTile(
+      key: Key('count-$key'),
+      dense: !strong,
+      leading: icon == null ? null : Icon(icon),
+      title: Text(label, style: strong ? bold : null),
+      trailing: Text('$n', style: bold),
+    );
+    await showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      showDragHandle: true,
+      builder: (sheetCtx) => SafeArea(
+        child: ConstrainedBox(
+          constraints: BoxConstraints(maxHeight: MediaQuery.sizeOf(sheetCtx).height * 0.8),
+          child: ListView(
+            shrinkWrap: true,
+            children: [
+              line('plants', l.totalPlants, c.plants, icon: Icons.park_outlined, strong: true),
+              Padding(
+                padding: const EdgeInsets.symmetric(horizontal: Tokens.md),
+                child: Text(l.plantCountSum(c.places, c.vacant, c.blocked, c.plants)),
+              ),
+              line('healthy', l.healthyPlants, c.healthy, icon: Icons.check_circle_outline),
+              line('sick', l.statusSick, c.sick, icon: Icons.coronavirus_outlined),
+              line('dead', l.statusDead, c.dead, icon: Icons.close),
+              if (c.flagged > 0) line('flagged', l.flagged, c.flagged, icon: Icons.flag_outlined),
+              const Divider(),
+              line('places', l.totalPlaces, c.places, icon: Icons.grid_on),
+              line('vacant', l.vacantGaps, c.vacant, icon: Icons.radio_button_unchecked),
+              line('blocked', l.kindBlocked, c.blocked, icon: Icons.block),
+              if (c.byVariety.any((n) => n > 0)) ...[
+                const Divider(),
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(Tokens.md, Tokens.sm, Tokens.md, 0),
+                  child: Text(l.plantsByVariety, style: Theme.of(sheetCtx).textTheme.titleSmall),
+                ),
+                for (var k = 0; k < g.varieties.length; k++)
+                  if (c.byVariety[k] > 0) line('variety-$k', names[g.varieties[k]] ?? l.varietyNumber(k + 1), c.byVariety[k]),
+                if (c.noVariety > 0) line('no-variety', l.noVarietySet, c.noVariety),
+              ],
+            ],
+          ),
+        ),
+      ),
+    );
   }
 
   Future<void> _rowOrColumn(int i) async {
@@ -344,6 +511,7 @@ class _PlotGridViewState extends ConsumerState<PlotGridView> {
 
   Future<void> _actions() async {
     final l = AppLocalizations.of(context);
+    final gaps = widget.state.selected.where((i) => g.kind[i] == PackedGrid.kVacant).length;
     final action = await showModalBottomSheet<String>(
       context: context,
       builder: (sheetCtx) => SafeArea(
@@ -353,6 +521,7 @@ class _PlotGridViewState extends ConsumerState<PlotGridView> {
             children: [
               ListTile(title: Text(l.selectedCount(widget.state.selected.length))),
               for (final (a, label, icon) in [
+                if (gaps > 0) ('plant', l.plantGaps(gaps), Icons.add_circle_outline),
                 ('dead', l.markDead, Icons.close),
                 ('sick', l.markSick, Icons.coronavirus_outlined),
                 ('alive', l.markAlive, Icons.check_circle_outline),
@@ -467,6 +636,12 @@ class _PlotGridViewState extends ConsumerState<PlotGridView> {
                 onPressed: _selectRange,
               ),
               TextButton.icon(onPressed: _selectWhere, icon: const Icon(Icons.filter_alt_outlined), label: Text(l.selectWhere)),
+              ActionChip(
+                key: const Key('grid-counts'),
+                avatar: const Icon(Icons.functions, size: 18),
+                label: Text(l.plantCount),
+                onPressed: _counts,
+              ),
               if (sel.isNotEmpty) TextButton(onPressed: _ctl.clear, child: Text(l.clearSelection)),
               if (widget.state.queued > 0) Chip(avatar: const Icon(Icons.cloud_off, size: 18), label: Text(l.queuedChanges(widget.state.queued))),
             ],
@@ -482,37 +657,42 @@ class _PlotGridViewState extends ConsumerState<PlotGridView> {
                 minScale: 0.02,
                 maxScale: 6,
                 panEnabled: !_selectMode,
-                boundaryMargin: const EdgeInsets.all(400),
-                child: GestureDetector(
-                  dragStartBehavior: DragStartBehavior.down, // the rectangle starts where the finger went down
-                  onTapUp: (d) => _ctl.toggle(_hit(_toGrid(d.localPosition))),
-                  onLongPressStart: (d) {
-                    final i = _hit(_toGrid(d.localPosition));
-                    if (i >= 0) _rowOrColumn(i);
-                  },
-                  onPanStart: _selectMode ? (d) => setState(() => _dragStart = _toGrid(d.localPosition)) : null,
-                  onPanUpdate: _selectMode && _dragStart != null ? (d) => setState(() => _drag = Rect.fromPoints(_dragStart!, _toGrid(d.localPosition))) : null,
-                  onPanEnd: _selectMode
-                      ? (_) {
-                          if (_drag != null) _ctl.select(g.inRect(_drag!));
-                          setState(() => _drag = _dragStart = null);
-                        }
-                      : null,
-                  child: RepaintBoundary(
-                    child: CustomPaint(
-                      key: const Key('plot-grid'),
-                      size: size,
-                      painter: PlotGridPainter(
-                        grid: g,
-                        selected: sel,
-                        colourBy: _by,
-                        palette: palette,
-                        cell: cell,
-                        transform: _tc,
-                        viewportSize: viewport,
-                        tick: widget.state.tick,
-                        dragRect: _drag,
-                        labelStyle: Theme.of(context).textTheme.labelSmall,
+                // a long grid needs more room, or its texts have no place on the screen when zoomed far out
+                boundaryMargin: EdgeInsets.all(math.max(400, size.longestSide * 0.1)),
+                child: Padding(
+                  padding: margin,
+                  child: GestureDetector(
+                    dragStartBehavior: DragStartBehavior.down, // the rectangle starts where the finger went down
+                    onTapUp: (d) => _ctl.toggle(_hit(_toGrid(d.localPosition))),
+                    onLongPressStart: (d) {
+                      final i = _hit(_toGrid(d.localPosition));
+                      if (i >= 0) _rowOrColumn(i);
+                    },
+                    onPanStart: _selectMode ? (d) => setState(() => _dragStart = _toGrid(d.localPosition)) : null,
+                    onPanUpdate: _selectMode && _dragStart != null ? (d) => setState(() => _drag = Rect.fromPoints(_dragStart!, _toGrid(d.localPosition))) : null,
+                    onPanEnd: _selectMode
+                        ? (_) {
+                            if (_drag != null) _ctl.select(g.inRect(_drag!));
+                            setState(() => _drag = _dragStart = null);
+                          }
+                        : null,
+                    child: RepaintBoundary(
+                      child: CustomPaint(
+                        key: const Key('plot-grid'),
+                        size: size,
+                        painter: PlotGridPainter(
+                          grid: g,
+                          selected: sel,
+                          colourBy: _by,
+                          palette: palette,
+                          cell: cell,
+                          transform: _tc,
+                          viewportSize: viewport,
+                          tick: widget.state.tick,
+                          dragRect: _drag,
+                          origin: margin.topLeft,
+                          labelStyle: Theme.of(context).textTheme.labelSmall,
+                        ),
                       ),
                     ),
                   ),

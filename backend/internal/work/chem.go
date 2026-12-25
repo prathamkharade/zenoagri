@@ -86,7 +86,7 @@ func checkChem(ctx context.Context, tx pgx.Tx, a *perm.Access, org, id uuid.UUID
 	var name, regStatus string
 	var attrsRaw []byte
 	err = tx.QueryRow(ctx, `SELECT name, reg_status, attrs FROM catalog_items WHERE id=$1 AND kind = ANY($3) AND merged_into IS NULL
-		AND (status='approved' OR (origin_org_id=$2 AND status IN ('private','pending')))`, pid, org, chemKinds).Scan(&name, &regStatus, &attrsRaw)
+		AND (status='approved' OR (origin_org_id=$2 AND status = 'private'))`, pid, org, chemKinds).Scan(&name, &regStatus, &attrsRaw)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return validation(map[string]string{"chem.product_id": "invalid"})
 	}

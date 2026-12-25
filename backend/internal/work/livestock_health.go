@@ -129,7 +129,7 @@ func parseOffspring(c fiber.Ctx, q db.Querier, org uuid.UUID, m map[string]any) 
 		if o.BreedID != nil {
 			var ok bool
 			if err := q.QueryRow(c, `SELECT EXISTS(SELECT 1 FROM catalog_items WHERE id=$1 AND kind='breed' AND merged_into IS NULL
-				AND (status='approved' OR (origin_org_id=$2 AND status IN ('private','pending'))))`, *o.BreedID, org).Scan(&ok); err != nil {
+				AND (status='approved' OR (origin_org_id=$2 AND status = 'private')))`, *o.BreedID, org).Scan(&ok); err != nil {
 				return nil, err
 			}
 			if !ok {

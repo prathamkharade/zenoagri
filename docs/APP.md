@@ -25,7 +25,7 @@ still gets every report that its existing data supports (RULES.md §3).
 ## Roles
 | Who | How they sign in | Can do |
 |---|---|---|
-| Platform super_admin / support / catalog_editor | username + password + TOTP (mandatory) | super_admin: everything incl. admin users and plans. support: enrol farms, reset owner passwords, view farm *metadata* only. catalog_editor: lookup lists, shared catalogue, approval queue, merges, countries/units |
+| Platform super_admin / support / catalog_editor | username + password + TOTP (mandatory) | super_admin: everything incl. admin users and plans. support: enrol farms, reset owner passwords, view farm *metadata* only. catalog_editor: lookup lists, shared catalogue, merges, countries/units |
 | Farm owner(s) (≥1 per org, several allowed for brothers/partners) | username `<orgcode>.<name>` + password; admin issues a temporary password and the owner must change it at first sign-in | everything in the org; cannot be restricted |
 | Member (manager, supervisor, worker, accountant, storekeeper, family…) | same; owner (or a member with `members.manage`) creates the account and resets its password | whatever their org role allows: toggles per module × action (view/create/edit/delete/approve/export) + "see money amounts" + scope (all farms / chosen farms, blocks, fields) + record visibility (all / assigned to me) |
 | People without login (labourers, contractors, buyers, suppliers) | — | records only; can later be linked to a login |
@@ -33,8 +33,8 @@ Role templates seeded per org (editable, deletable): Partner, Manager, Superviso
 Storekeeper, Viewer. Members have `reports_to` (approval routing, team views) and cover/backup persons.
 
 ## v1 scope (milestones M0–M11) and NON-goals
-In: multi-tenant orgs and roles; admin panel (enrolment, plans/limits, lookups, shared catalogue with approval
-queue and merge, countries/units); farm structure and schematic map editor; plot plant grid with bulk marking;
+In: multi-tenant orgs and roles; admin panel (enrolment, plans/limits, lookups, shared catalogue with
+merge, countries/units); farm structure and schematic map editor; plot plant grid with bulk marking;
 crop batches; activities/tasks with assignment, deadline, priority, status and recurrence; scouting
 observations; inventory and purchases with approvals; workers, attendance and the worker money ledger; expenses,
 budgets, payments; harvest lots, grading, storage, sales and traceability/recall; machinery and maintenance;
@@ -104,7 +104,7 @@ A tab shows only when the role can view one of its parts (`tabViewCodes`); Today
   `app/legacy_routes.dart`; `test/m14_b1_test.dart` checks every old path, every server `FixPath`/search path and
   every old Settings item.
 - Admin shell (platform roles only, `/admin`): Farms (enrol, plan, limits, suspend, reset owner password),
-  Catalogue (search, edit, approve queue, merge duplicates), Lookup lists, Countries & units, Plans, Admin
+  Catalogue (shared items: search, edit, merge duplicates), Lookup lists, Countries & units, Plans, Admin
   users, Audit log, and (M15, every platform role) Settings: own account, theme, change password, sign out here /
   everywhere, the demo farm card (super_admin/support; reset super_admin only). No link to the farmers' More page.
 Large-farm display rule: always aggregate first (farm → block → field tiles with KPIs and badges) and render
@@ -1168,6 +1168,13 @@ that did not move stay the same (tests); no data, API or permission changes exce
   picked and goes before the selected block, the view holds still during a drag, and a feature moved to another
   block belongs to it (`link` in the layout PUT). Limits: Undo is offered only right after deleting; rows cannot
   be lengthened later (start over instead).
+- **Plant grid labels, planting gaps, store corrections (2026-12-25)**: migration 0042. Grid: row numbers and texts
+  above/below that move with it, row 1 at top or bottom, "Add new plants" in gaps, plant count by category
+  (`PATCH /v1/plots/:id/grid`, bulk `plant`). Fixed: plant codes from row 100 (or plant 1000) were cut and repeated;
+  existing ones are corrected. Store: item edit / delete (with write-off), hand-typed entries edit / delete
+  (`PATCH/DELETE /v1/stock-moves/:id`). Catalogue: no review queue, what a farm adds stays private to it; items shared
+  before are private to their farm again. Tests: `TestGridAndStoreEdits`, `test/grid_store_edit_test.dart`, journeys
+  `farm_map`, `admin`, `m14_b3`. Limits: entries booked after a corrected one keep the FIFO cost they had.
 - Before launch (owner): buy the India VPS, follow DEPLOYMENT.md, set
   `DEMO_ENABLED/DEMO_PASSWORD`, make the Play upload key, fill the Play forms from STORE.md.
 - M11 follow-up (2026-12-08): Lighthouse run (results in FRONTEND.md#web-performance): app perf 0 → mobile 58 /

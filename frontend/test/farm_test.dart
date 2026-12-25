@@ -162,7 +162,7 @@ void main() {
       for (var f = 0; f < frames; f++) {
         tc.value = Matrix4.identity()
           ..translateByDouble(-f * 15.0, -f * 30.0, 0, 1)
-          ..scaleByDouble(zoom, zoom, 1, 1);
+          ..scaleByDouble(zoom, zoom, zoom, 1);
         final rec = ui.PictureRecorder();
         sw.start();
         painter.paint(Canvas(rec), const Size(200 * 24, 250 * 24));

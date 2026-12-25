@@ -1,5 +1,5 @@
 // Journey: platform admin (M0–M1). Admin signs in with TOTP, enrols two farms in the UI, the owner must change the
-// temporary password; roles/members and cross-org 404 by API; a farmer's pesticide is approved in the catalogue
+// temporary password; roles/members and cross-org 404 by API; a farmer's pesticide stays private to its farm
 // queue; a lookup value is added and renamed.
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
@@ -82,24 +82,22 @@ Future<void> adminJourney(WidgetTester t) async {
     'attrs': {'active_ingredient': 'Azadirachtin', 'phi_days': 3},
   });
   expect(st3, 201, reason: '$item');
-  expect(item['status'], 'pending');
+  expect(item['status'], 'private');
   bool sees(Map<String, dynamic> page) => (page['items'] as List).any((x) => (x as Map)['id'] == item['id']);
   expect(sees((await a.call('GET', '/v1/catalog?q=${Uri.encodeQueryComponent(pesticide)}')).$2), isTrue);
   expect(sees((await b.call('GET', '/v1/catalog?q=${Uri.encodeQueryComponent(pesticide)}')).$2), isFalse);
 
-  step('admin approves in catalogue UI');
+  step('admin panel: a farm\'s own item is not in the catalogue');
   await t.tap(find.text('More').last);
   await signOutFromSettings(t);
   await signIn(t, e2eAdminUser, e2eAdminPassword, totp: true);
   await openAdminPanel(t);
   await t.tap(find.text('Catalogue'));
-  await settle(t); // let the tab slide in before tapping inside it
-  await pumpUntil(t, find.textContaining(pesticide));
-  await tapMenu(t, pesticide, 'Actions', 'Approve');
-  await pumpUntil(t, find.text('Approved'));
-
-  step('API second org sees item');
-  expect(sees((await b.call('GET', '/v1/catalog?q=${Uri.encodeQueryComponent(pesticide)}')).$2), isTrue);
+  await settle(t); // let the tab slide in before looking inside it
+  await pumpUntil(t, find.textContaining('Banana'));
+  await t.tap(find.widgetWithText(ChoiceChip, 'All'));
+  await settle(t);
+  expect(find.textContaining(pesticide), findsNothing);
 
   step('lookup add + rename UI');
   await t.tap(find.text('Lookups'));

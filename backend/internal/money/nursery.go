@@ -151,7 +151,7 @@ func (m *Module) getNursery(c fiber.Ctx) error {
 // catalogKind reports whether id is a catalogue item of kind visible to the org.
 func catalogKind(c fiber.Ctx, q db.Querier, id uuid.UUID, kind string) (bool, error) {
 	return exists(c, q, `SELECT 1 FROM catalog_items WHERE id=$1 AND kind=$2 AND merged_into IS NULL
-		AND (status='approved' OR (origin_org_id=$3 AND status IN ('private','pending')))`, id, kind, httpx.OrgID(c))
+		AND (status='approved' OR (origin_org_id=$3 AND status = 'private'))`, id, kind, httpx.OrgID(c))
 }
 
 func (m *Module) checkNursery(c fiber.Ctx, q db.Querier, in *nurseryIn, creating bool) (map[string]any, error) {

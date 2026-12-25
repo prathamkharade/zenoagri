@@ -206,6 +206,15 @@ class FarmRepository {
     }
   }
 
+  /// Row 1 at the top or bottom, texts above and below the grid. Plants stay where they are.
+  Future<void> saveGridView(String plotId, Map<String, dynamic> body) async {
+    try {
+      await _dio.patch<void>('/v1/plots/$plotId/grid', data: body);
+    } catch (e) {
+      throw ApiException.from(e);
+    }
+  }
+
   /// Deletes every plant of the plot, so its grid can be created again.
   Future<void> clearGrid(String plotId) async {
     try {

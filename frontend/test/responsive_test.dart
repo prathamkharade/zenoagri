@@ -1123,6 +1123,9 @@ void main() {
     // M10c-B5
     'Stock: parties + party form': () => const StockPage(only: ['parties']),
     'Item + move stock dialog': () => const ItemPage(itemId: 'i1'),
+    'Item: correct an entry': () => const ItemPage(itemId: 'i1'),
+    'Item: edit': () => const ItemPage(itemId: 'i1'),
+    'Item: delete question': () => const ItemPage(itemId: 'i1'),
     'Purchase form': () => const PurchaseFormPage(purchaseId: 'p1'),
     'Approval rules + rule dialog': () => const ApprovalRulesPage(),
     'Money: payments': () => const MoneyPage(),
@@ -1158,6 +1161,8 @@ void main() {
     'Schedule form': () => const ScheduleForm(),
     'Plant page': () => const PlantPage(plantId: 'pl1', code: 'NO-B1-F1-P1-R02-004'),
     'Plot grid: select by variety': () => const PlotGridPage(plotId: 'p1', title: 'North orchard › F1 › P1'),
+    'Plot grid: row 1 + texts': () => const PlotGridPage(plotId: 'p1', title: 'North orchard › F1 › P1'),
+    'Plot grid: plant count': () => const PlotGridPage(plotId: 'p1', title: 'North orchard › F1 › P1'),
     // M10c-B7
     'B7 tab: certifications': () => const RecordsPage(),
     'B7 tab: inspections': () => const RecordsPage(),
@@ -1782,6 +1787,36 @@ void main() {
             case 'Plant page':
               expect(find.byKey(const Key('plant-seasons')), findsOneWidget);
               await reach('plant-event-e4');
+            case 'Plot grid: row 1 + texts':
+              await tapKey('grid-menu');
+              await tapKey('grid-row1');
+              await reach('grid-row1-bottom');
+              await tapKey('grid-row1-top');
+              await tapKey('grid-menu');
+              await tapKey('grid-texts');
+              for (final k in ['grid-text-top', 'grid-text-bottom', 'grid-texts-save']) {
+                await reach(k);
+              }
+            case 'Plot grid: plant count':
+              await tapKey('grid-counts');
+              await reach('count-plants');
+            case 'Item: correct an entry':
+              await t.scrollUntilVisible(find.byKey(const Key('entry-m2')), 120,
+                  scrollable: find.byWidgetPredicate((w) => w is Scrollable && w.axisDirection == AxisDirection.down).first);
+              await tapKey('entry-m2');
+              for (final k in ['move-qty', 'move-unit', 'move-cost', 'move-date', 'move-save']) {
+                await reach(k);
+              }
+            case 'Item: edit':
+              await tapKey('item-menu');
+              await tapKey('item-edit');
+              for (final k in ['item-edit-name', 'item-edit-unit', 'item-edit-min_stock', 'item-edit-save']) {
+                await reachInForm(k);
+              }
+            case 'Item: delete question':
+              await tapKey('item-menu');
+              await tapKey('item-delete');
+              await reach('confirm-delete');
             case 'Plot grid: select by variety':
               await tapKey('grid-colour-by');
               await t.tap(find.text(lang == 'hi' ? 'रंग: इस साल उपज' : 'Colour: yield this year').last);

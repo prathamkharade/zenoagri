@@ -258,14 +258,11 @@ func TestEndpointSweepB9(t *testing.T) {
 		require.Equal(t, "storage_not_configured", errCode(out))
 	}
 
-	// ---- catalogue: farmer submits a private item; admin reads, edits, rejects; admin adds an item
-	item := req(a, "POST", "/v1/catalog", map[string]any{"kind": "fertilizer", "name": "Bio NPK", "submit": false}, 201)
-	require.Equal(t, "private", item["status"])
-	require.Equal(t, "pending", req(a, "POST", "/v1/catalog/"+item["id"].(string)+"/submit", map[string]any{}, 200)["status"])
+	// ---- catalogue: admin adds, reads and edits a shared item
+	item := req(admin, "POST", "/v1/admin/catalog", map[string]any{"kind": "fertilizer", "name": "Bio NPK"}, 201)
 	got := req(admin, "GET", "/v1/admin/catalog/"+item["id"].(string), nil, 200)
 	ed := req(admin, "PATCH", "/v1/admin/catalog/"+item["id"].(string), map[string]any{"brand": "Agro", "version": got["version"]}, 200)
 	require.Equal(t, "Agro", ed["brand"])
-	require.Equal(t, "rejected", req(admin, "POST", "/v1/admin/catalog/"+item["id"].(string)+"/reject", map[string]any{"note": "Duplicate"}, 200)["status"])
 	require.Equal(t, "approved", req(admin, "POST", "/v1/admin/catalog", map[string]any{"kind": "fertilizer", "name": "Zinc sulphate 21%"}, 201)["status"])
 
 	// ---- admin: org detail, owners, owner password reset

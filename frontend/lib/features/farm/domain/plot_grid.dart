@@ -44,8 +44,16 @@ class PackedGrid {
   String get codePrefix => layout['code_prefix'] as String? ?? '';
   bool get snake => layout['numbering'] == 'snake';
 
+  /// Row 1 is drawn at the bottom (nothing saved = top, as every grid made before this setting).
+  bool get row1AtBottom => layout['row1'] == 'bottom';
+  String get labelTop => layout['label_top'] as String? ?? '';
+  String get labelBottom => layout['label_bottom'] as String? ?? '';
+
+  /// Line on the screen (1 = topmost) ↔ row number; the same formula both ways.
+  int lineOf(int r) => row1AtBottom ? rows - r + 1 : r;
+
   void _index() {
-    rows = 0;
+    rows = (layout['rows'] as num?)?.toInt() ?? 0; // rows left empty at the far end keep their number
     maxPos = 0;
     for (var i = 0; i < length; i++) {
       if (row[i] > rows) rows = row[i];
@@ -102,15 +110,59 @@ class PackedGrid {
     return '$codePrefix-R${'$r'.padLeft(2, '0')}-${'$n'.padLeft(3, '0')}';
   }
 
-  /// Top-left of cell i in grid units (1 unit = one plant spacing). Stagger offsets even rows by half.
-  Offset cellOrigin(int r, int p) => Offset(p - 1 + (stagger && r.isEven ? 0.5 : 0), (r - 1).toDouble());
+  /// Half-cell shift of a line in a staggered grid: every second line from the top, whichever end row 1 is at.
+  double lineShift(int line) => stagger && line.isEven ? 0.5 : 0;
+
+  /// Top-left of cell (row, position) in grid units (1 unit = one plant spacing).
+  Offset cellOrigin(int r, int p) {
+    final line = lineOf(r);
+    return Offset(p - 1 + lineShift(line), (line - 1).toDouble());
+  }
+
+  /// Index of the plant under a point in grid units, or -1.
+  int indexAtPoint(Offset at) {
+    final line = at.dy.floor() + 1;
+    return indexAt(lineOf(line), (at.dx - lineShift(line)).floor() + 1);
+  }
+
+  /// Every place counted once: gaps and blocked places are not plants, dead plants still stand in their place.
+  GridCounts counts() {
+    var vacant = 0, blocked = 0, alive = 0, sick = 0, dead = 0, flags = 0;
+    final byVariety = List<int>.filled(varieties.length, 0);
+    var noVariety = 0;
+    for (var i = 0; i < length; i++) {
+      if (kind[i] == kVacant) {
+        vacant++;
+      } else if (kind[i] == kBlocked) {
+        blocked++;
+      } else {
+        switch (status[i]) {
+          case sSick:
+            sick++;
+          case sDead:
+            dead++;
+          default:
+            alive++;
+        }
+        if (flagged.contains(i)) flags++;
+        final v = variety[i];
+        if (v < 0) {
+          noVariety++;
+        } else {
+          byVariety[v]++;
+        }
+      }
+    }
+    return GridCounts(places: length, vacant: vacant, blocked: blocked, healthy: alive, sick: sick, dead: dead, flagged: flags, byVariety: byVariety, noVariety: noVariety);
+  }
 
   Size get extent => Size(maxPos + (stagger ? 0.5 : 0), rows.toDouble());
 
   /// Indexes whose cells intersect [rect] (grid units): drag-rectangle selection.
   Iterable<int> inRect(Rect rect) sync* {
-    final r0 = rect.top.floor() + 1, r1 = rect.bottom.ceil();
-    for (var r = r0 < 1 ? 1 : r0; r <= r1 && r <= rows; r++) {
+    final l0 = rect.top.floor() + 1, l1 = rect.bottom.ceil();
+    for (var line = l0 < 1 ? 1 : l0; line <= l1 && line <= rows; line++) {
+      final r = lineOf(line);
       for (var i = rowStart[r]; i < rowStart[r + 1]; i++) {
         final o = cellOrigin(r, pos[i]);
         if (o.dx + 1 > rect.left && o.dx < rect.right) yield i;
@@ -209,9 +261,12 @@ class PackedGrid {
           status[i] = sSick;
         case 'alive':
           status[i] = sAlive;
-        case 'replant':
+        case 'replant' || 'plant':
+          if (action == 'plant' && kind[i] != kVacant) continue; // only gaps are planted
           kind[i] = kTree;
           status[i] = sAlive;
+          health[i] = -1;
+          flagged.remove(i);
           if (v >= 0) variety[i] = v;
         case 'set_variety':
           if (v >= 0) variety[i] = v;
@@ -252,4 +307,24 @@ class PackedGrid {
     'varieties': varieties,
     'flagged': flagged.toList(),
   };
+}
+
+/// Plants of a plot by category. places = vacant + blocked + plants; plants = healthy + sick + dead.
+class GridCounts {
+  const GridCounts({
+    required this.places,
+    required this.vacant,
+    required this.blocked,
+    required this.healthy,
+    required this.sick,
+    required this.dead,
+    required this.flagged,
+    required this.byVariety,
+    required this.noVariety,
+  });
+
+  final int places, vacant, blocked, healthy, sick, dead, flagged, noVariety;
+  final List<int> byVariety; // same order as PackedGrid.varieties
+
+  int get plants => healthy + sick + dead;
 }

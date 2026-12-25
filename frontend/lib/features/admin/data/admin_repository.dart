@@ -44,7 +44,6 @@ class CatalogItem {
   String get status => json['status'] as String;
   String get regStatus => json['reg_status'] as String? ?? 'unknown';
   Map<String, dynamic> get attrs => (json['attrs'] as Map?)?.cast<String, dynamic>() ?? const {};
-  bool get fromFarm => json['origin_org_id'] != null;
   int get version => json['version'] as int;
 }
 
@@ -104,8 +103,6 @@ class AdminRepository {
   // catalogue
   Future<PageData<CatalogItem>> catalog(ListQuery q, String? cursor) async =>
       PageData.fromJson(await _get('/v1/admin/catalog', q.toParams(cursor)), CatalogItem.new);
-  Future<CatalogItem> review(String id, String action, {String note = ''}) async =>
-      CatalogItem(await _post('/v1/admin/catalog/$id/$action', {'note': note}));
   Future<CatalogItem> merge(String id, String into) async => CatalogItem(await _post('/v1/admin/catalog/$id/merge', {'into': into}));
   Future<CatalogItem> updateItem(CatalogItem x, Map<String, dynamic> body) async =>
       CatalogItem(await _patch('/v1/admin/catalog/${x.id}', {...body, 'version': x.version}));

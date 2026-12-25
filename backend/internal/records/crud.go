@@ -143,7 +143,7 @@ func one(ctx context.Context, q db.Querier, c fiber.Ctx, f field, id uuid.UUID) 
 		return exists(ctx, q, `SELECT 1 FROM lookup_values WHERE id=$1 AND list_key=$2 AND active AND merged_into IS NULL`, id, f.list)
 	case kCatalog, kCatalogs:
 		return exists(ctx, q, `SELECT 1 FROM catalog_items WHERE id=$1 AND merged_into IS NULL AND ($3::text[] IS NULL OR kind = ANY($3))
-			AND (status='approved' OR (origin_org_id=$2 AND status IN ('private','pending')))`, id, org, f.opts)
+			AND (status='approved' OR (origin_org_id=$2 AND status = 'private'))`, id, org, f.opts)
 	case kUser, kUsers:
 		return exists(ctx, q, `SELECT 1 FROM memberships WHERE user_id=$1 AND org_id=$2 AND active AND deleted_at IS NULL`, id, org)
 	case kMedia:

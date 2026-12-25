@@ -108,6 +108,7 @@ class PlotGridPainter extends CustomPainter {
     required this.tick,
     this.dragRect,
     this.labelStyle,
+    this.origin = Offset.zero,
   }) : super(repaint: transform);
 
   final PackedGrid grid;
@@ -121,12 +122,15 @@ class PlotGridPainter extends CustomPainter {
   final Rect? dragRect; // grid units
   final TextStyle? labelStyle;
 
+  /// Where the grid starts inside the zoomed area: the margin for row numbers and side texts is around it.
+  final Offset origin;
+
   /// Visible area in grid units from the InteractiveViewer transform.
   Rect visibleRect() {
     final m = transform.value;
     final scale = m.getMaxScaleOnAxis();
     final tx = m.storage[12], ty = m.storage[13];
-    final left = -tx / scale / cell, top = -ty / scale / cell;
+    final left = (-tx / scale - origin.dx) / cell, top = (-ty / scale - origin.dy) / cell;
     return Rect.fromLTWH(left, top, viewportSize.width / scale / cell, viewportSize.height / scale / cell).inflate(1);
   }
 
@@ -135,6 +139,7 @@ class PlotGridPainter extends CustomPainter {
     final scale = transform.value.getMaxScaleOnAxis();
     final px = cell * scale; // on-screen pixels per cell
     final vis = visibleRect();
+    // lines on the screen from the top; grid.lineOf gives the row number of a line
     final r0 = math.max(1, vis.top.floor() + 1), r1 = math.min(grid.rows, vis.bottom.ceil() + 1);
     final colours = palette.colours(colourBy);
     final batches = List<List<double>>.generate(colours.length, (_) => <double>[]);
@@ -148,7 +153,7 @@ class PlotGridPainter extends CustomPainter {
           var worst = -1;
           for (var dr = 0; dr < k && r + dr <= grid.rows; dr++) {
             for (var dp = 0; dp < k; dp++) {
-              final i = grid.indexAt(r + dr, p + dp);
+              final i = grid.indexAt(grid.lineOf(r + dr), p + dp);
               if (i >= 0) worst = math.max(worst, palette.bucket(grid, i, colourBy));
             }
           }
@@ -158,6 +163,7 @@ class PlotGridPainter extends CustomPainter {
       _drawBatches(canvas, colours, batches, cell * k);
       _drawSelection(canvas, vis, r0, r1, solid: true);
       _drawDrag(canvas);
+      _drawMargins(canvas, scale, r0, r1);
       return;
     }
 
@@ -166,7 +172,8 @@ class PlotGridPainter extends CustomPainter {
     final rings = <double>[];
     final inkIndex = [for (final c in colours) GridPalette.inkOn(c) == Colors.black ? 0 : 1];
     final h = cell / 2, q = cell * 0.22;
-    for (var r = r0; r <= r1; r++) {
+    for (var line = r0; line <= r1; line++) {
+      final r = grid.lineOf(line);
       final start = grid.rowStart[r], end = grid.rowStart[r + 1];
       if (start == end) continue;
       // positions in a row are sorted: binary-search the first visible one
@@ -220,6 +227,7 @@ class PlotGridPainter extends CustomPainter {
     _drawSelection(canvas, vis, r0, r1);
     if (px >= 12 && labelStyle != null) _drawLabels(canvas, vis, r0, r1, colours);
     _drawDrag(canvas);
+    _drawMargins(canvas, scale, r0, r1);
   }
 
   void _drawBatches(Canvas canvas, List<Color> colours, List<List<double>> batches, double side) {
@@ -239,8 +247,8 @@ class PlotGridPainter extends CustomPainter {
       ..strokeWidth = cell * 0.12
       ..color = solid ? palette.scheme.primary.withValues(alpha: 0.6) : palette.scheme.primary;
     for (final i in selected) {
-      final r = grid.row[i];
-      if (r < r0 || r > r1) continue;
+      final r = grid.row[i], line = grid.lineOf(r);
+      if (line < r0 || line > r1) continue;
       final o = grid.cellOrigin(r, grid.pos[i]);
       if (o.dx > vis.right || o.dx + 1 < vis.left) continue;
       canvas.drawRect(Rect.fromLTWH(o.dx * cell, o.dy * cell, cell, cell).deflate(cell * 0.04), paint);
@@ -252,7 +260,8 @@ class PlotGridPainter extends CustomPainter {
     final styles = [
       for (final c in colours) labelStyle!.copyWith(fontSize: cell * 0.28, color: GridPalette.inkOn(c)),
     ];
-    for (var r = r0; r <= r1; r++) {
+    for (var line = r0; line <= r1; line++) {
+      final r = grid.lineOf(line);
       for (var i = grid.rowStart[r]; i < grid.rowStart[r + 1]; i++) {
         final o = grid.cellOrigin(r, grid.pos[i]);
         if (o.dx + 1 < vis.left) continue;
@@ -263,6 +272,62 @@ class PlotGridPainter extends CustomPainter {
           textDirection: TextDirection.ltr,
         )..layout();
         tp.paint(canvas, Offset((o.dx + 0.5) * cell - tp.width / 2, (o.dy + 0.92) * cell - tp.height));
+      }
+    }
+  }
+
+  TextPainter _text(String s, double size, {FontWeight? weight, double maxWidth = double.infinity}) => TextPainter(
+    text: TextSpan(
+      text: s,
+      style: (labelStyle ?? const TextStyle()).copyWith(fontSize: size, color: palette.scheme.onSurface, fontWeight: weight),
+    ),
+    textDirection: TextDirection.ltr,
+    textAlign: TextAlign.center,
+    maxLines: 2,
+    ellipsis: '…',
+  )..layout(maxWidth: maxWidth);
+
+  /// Row numbers left of the grid and the farmer's texts above and below it. They are drawn in the zoomed area,
+  /// so they move with the plants; zoomed out they stay readable and rows are numbered in steps (1, 5, 10…).
+  /// When the left edge is off the screen the numbers stop at the screen's edge, beside their rows.
+  void _drawMargins(Canvas canvas, double scale, int r0, int r1) {
+    if (grid.rows == 0) return;
+    final view = visibleRect().deflate(1); // exactly the screen, in grid units
+    final left = view.left * cell, right = view.right * cell;
+    final gap = 4 / scale;
+
+    final size = math.max(cell * 0.45, 11 / scale);
+    final step = rowNumberStep(size * 1.25 / cell);
+    final back = Paint()..color = palette.scheme.surface.withValues(alpha: 0.85);
+    for (var line = r0; line <= r1; line++) {
+      final r = grid.lineOf(line);
+      if (r != 1 && r != grid.rows && r % step != 0) continue;
+      // the first and last row are always numbered; a step number too close to them gives way
+      if (r != 1 && r != grid.rows && (r < step || (grid.rows - r) * cell < size * 1.25)) continue;
+      final tp = _text('$r', size, weight: FontWeight.w600);
+      final x = math.max(-tp.width - gap, left + gap);
+      final y = (line - 0.5) * cell - tp.height / 2;
+      if (x > -tp.width - gap) canvas.drawRect(Rect.fromLTWH(x - gap, y, tp.width + gap * 2, tp.height), back);
+      tp.paint(canvas, Offset(x, y));
+    }
+
+    final width = grid.extent.width * cell, height = grid.rows * cell;
+    final from = math.max(0.0, left), to = math.min(width, right);
+    if (to <= from) return;
+    for (final (text, above) in [(grid.labelTop, true), (grid.labelBottom, false)]) {
+      if (text.isEmpty) continue;
+      final tp = _text(text, math.max(cell * 0.6, 14 / scale), weight: FontWeight.w600, maxWidth: math.max(right - left - gap * 4, cell));
+      // centred over the part of the grid on the screen, and never cut by its edge
+      final x = math.min(math.max((from + to - tp.width) / 2, left + gap), right - gap - tp.width);
+      tp.paint(canvas, Offset(x, above ? -tp.height - gap : height + gap));
+    }
+  }
+
+  /// Number every row, or every 2nd, 5th, 10th… when [need] rows fit in the height of one number.
+  static int rowNumberStep(double need) {
+    for (var k = 1; ; k *= 10) {
+      for (final s in [1, 2, 5]) {
+        if (s * k >= need) return s * k;
       }
     }
   }
@@ -286,6 +351,7 @@ class PlotGridPainter extends CustomPainter {
       old.colourBy != colourBy ||
       old.tick != tick ||
       old.dragRect != dragRect ||
+      old.origin != origin ||
       old.viewportSize != viewportSize ||
       old.palette.scheme != palette.scheme;
 }

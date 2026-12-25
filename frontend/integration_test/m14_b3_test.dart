@@ -127,6 +127,20 @@ Future<void> flow(WidgetTester t) async {
   final (_, itemNow) = await a.call('GET', '/v1/items/${item['id']}');
   expect(itemNow['balance'], 15, reason: '$itemNow');
 
+  step('Store: the entry was 5 instead of 8: edit it, then delete it');
+  final (_, ms) = await a.call('GET', '/v1/stock-moves?filter[item_id]=${item['id']}&filter[kind]=issue');
+  final entry = ((ms['items'] as List).single as Map)['id'];
+  await tapKey(Key('entry-$entry'));
+  await pumpUntil(t, find.byKey(const Key('move-qty')));
+  await t.enterText(find.byKey(const Key('move-qty')), '8');
+  await tapKey(const Key('move-save'));
+  await pumpUntil(t, find.textContaining('12 kg'));
+  await tapKey(Key('entry-menu-$entry'));
+  await t.tap(find.text('Delete entry'));
+  await settle(t);
+  await tapKey(const Key('confirm-delete'));
+  await pumpUntil(t, find.textContaining('20 kg'));
+
   step('Store › Purchases: a draft purchase of 10 kg urea from the supplier');
   await openStore(t);
   await t.tap(find.descendant(of: find.byType(TabBar), matching: find.text('Purchases')));

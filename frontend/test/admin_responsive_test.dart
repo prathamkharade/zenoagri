@@ -115,9 +115,8 @@ class _Repo extends AdminRepository {
       'kind': 'pesticide',
       'name': 'Imidacloprid 17.8% SL systemic insecticide',
       'brand': 'Confidor',
-      'status': 'pending',
+      'status': 'approved',
       'reg_status': 'registered',
-      'origin_org_id': 'o1',
       'version': 1,
     }),
   ]);

@@ -39,7 +39,7 @@ type ImportError struct {
 func cropByName(ctx context.Context, q db.Querier, org uuid.UUID, name string) (uuid.UUID, bool, error) {
 	var id uuid.UUID
 	err := q.QueryRow(ctx, `SELECT id FROM catalog_items WHERE kind='crop' AND merged_into IS NULL
-			AND (status='approved' OR (origin_org_id=$2 AND status IN ('private','pending')))
+			AND (status='approved' OR (origin_org_id=$2 AND status = 'private'))
 			AND (lower(name) = lower($1) OR id::text = lower($1))
 		ORDER BY origin_org_id = $2 DESC NULLS LAST, status = 'approved' DESC, id LIMIT 1`, strings.TrimSpace(name), org).Scan(&id)
 	if errors.Is(err, pgx.ErrNoRows) {

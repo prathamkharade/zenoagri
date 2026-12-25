@@ -98,6 +98,19 @@ class StockRepository {
     return res == null ? null : StockRow(res);
   }
 
+  /// Corrects or deletes a hand-typed entry (online). Both legs of a transfer change together.
+  Future<StockRow> editMove(String id, Map<String, dynamic> body) => _send('PATCH', '/v1/stock-moves/$id', body);
+  Future<StockRow> deleteMove(String id) => _send('DELETE', '/v1/stock-moves/$id', const {});
+
+  /// Deletes an item; [writeOff] first brings its remaining stock to zero (refused otherwise).
+  Future<void> deleteItem(String id, {bool writeOff = false}) async {
+    try {
+      await _dio.delete<void>('/v1/items/$id', queryParameters: {if (writeOff) 'write_off': 'true'});
+    } catch (e) {
+      throw ApiException.from(e);
+    }
+  }
+
   /// Places that can hold stock (any farm feature: store, shed, cold store…), cached offline.
   Future<List<LookupOption>> stores() async {
     final p = await list('/v1/features', const ListQuery(sort: 'name', limit: 100), null);
