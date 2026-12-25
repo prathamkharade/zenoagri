@@ -107,6 +107,10 @@ func withWorker(t *testing.T, app *fiber.App, method, path, token string, body a
 	return out
 }
 
+// farmNow is the time on the test farms' clock (India). Use it for "today" and "n days ago" dates that the server
+// compares with the farm's day: CI runs in UTC, where the date is a day behind from 00:00 to 05:30 IST.
+func farmNow() time.Time { return time.Now().In(time.FixedZone("IST", 5*3600+1800)) }
+
 func call(t *testing.T, app *fiber.App, method, path, bearer string, body any) (int, map[string]any) {
 	body = withWorker(t, app, method, path, bearer, body)
 	t.Helper()

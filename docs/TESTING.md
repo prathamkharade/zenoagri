@@ -131,3 +131,7 @@ The demo farm is small, so it says nothing about a farm with years of history. T
    per connection), one warm-up call each; mind the per-minute rate limit (429). For slow ones,
    `ALTER SYSTEM SET log_min_duration_statement = 40` and `EXPLAIN ANALYZE` the logged SQL.
 Result 2026-12-22 (after migration 0040): every list ≤ 0.13 s except `/v1/alerts` 0.25 s (200 rows).
+
+**Dates in tests**: the farm's day is India time, CI runs in UTC. From 00:00 to 05:30 IST the two dates differ, so Go tests take
+"today" and "n days ago" from `farmNow()` (`server_test.go`) when the server compares them with the farm's day, and CI's browser
+job runs with `TZ=Asia/Kolkata`.

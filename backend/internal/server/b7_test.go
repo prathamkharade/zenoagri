@@ -51,7 +51,7 @@ func TestRecordsAssetsSensorsB7(t *testing.T) {
 	// Late manual reading 120 days ago, on a day the job froze: folds into reading_daily.
 	m := post(a, "/v1/meters", map[string]any{"kind": "water_level", "name": "Tank level", "unit": "m"})
 	mid := m["id"].(string)
-	old := time.Now().AddDate(0, 0, -120)
+	old := farmNow().AddDate(0, 0, -120)
 	day := old.Format("2006-01-02")
 	_, err := d.DB.Exec(ctx, `INSERT INTO reading_daily(org_id, meter_id, day, min, max, avg, sum, count, first, last)
 		SELECT org_id, id, $2::date, 2, 4, 3, 6, 2, 2, 4 FROM meters WHERE id=$1`, mid, day)
@@ -72,7 +72,7 @@ func TestRecordsAssetsSensorsB7(t *testing.T) {
 	require.EqualValues(t, 6, sum)
 
 	// A reading on a day with no rollup row and old enough: a row is made.
-	older := time.Now().AddDate(0, 0, -150)
+	older := farmNow().AddDate(0, 0, -150)
 	post(a, "/v1/readings", map[string]any{"meter_id": mid, "value": 7, "ts": older.UTC().Format(time.RFC3339)})
 	require.NoError(t, d.DB.QueryRow(ctx, q, mid, older.Format("2006-01-02")).Scan(&mn, &mx, &sum, &avg, &n))
 	require.Equal(t, 1, n)

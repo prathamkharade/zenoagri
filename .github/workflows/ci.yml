@@ -91,15 +91,20 @@ jobs:
           echo "E2E_TOTP_SECRET=$(echo "$uri" | sed -E 's/.*secret=([A-Z2-7]+).*/\1/')" >> "$GITHUB_ENV"
       - name: Run browser test
         working-directory: frontend
+        # The browser is a farmer's: India time. The API above stays in UTC like the production containers.
+        env: { TZ: Asia/Kolkata }
         run: |
+          set -o pipefail
           flutter pub get
           "$CHROMEWEBDRIVER/chromedriver" --port=4444 &
           flutter drive --driver=test_driver/integration_test.dart --target=integration_test/regression_test.dart --dart-define=E2E_ONLY=flow \
             -d chrome --web-port 5000 --web-browser-flag=--headless=new \
             --dart-define=ENV=dev --dart-define=E2E_ADMIN_USER=e2eadmin \
-            --dart-define=E2E_ADMIN_PASSWORD="$E2E_ADMIN_PASSWORD" --dart-define=E2E_TOTP_SECRET="$E2E_TOTP_SECRET"
+            --dart-define=E2E_ADMIN_PASSWORD="$E2E_ADMIN_PASSWORD" --dart-define=E2E_TOTP_SECRET="$E2E_TOTP_SECRET" | tee /tmp/e2e.log
       - if: failure()
-        run: tail -100 /tmp/api.log
+        run: |
+          grep -aE 'E2E (JOURNEY FAIL|SUMMARY)' /tmp/e2e.log | sort -u | cut -c1-900 | sed 's/^/::error::/' || true
+          tail -100 /tmp/api.log
 
   secrets-scan:
     runs-on: ubuntu-latest

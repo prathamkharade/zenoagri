@@ -187,7 +187,7 @@ func TestWorkFlow(t *testing.T) {
 	require.Len(t, list["items"], 1)
 
 	// ---- schedule: daily from 3 days ago → occurrences up to tomorrow, generated once
-	start := time.Now().AddDate(0, 0, -3).Format("2006-01-02")
+	start := farmNow().AddDate(0, 0, -3).Format("2006-01-02")
 	sch := post(a, "/v1/schedules", map[string]any{"field_id": field["id"], "title": "Check drip", "type": lookup("activity_type", "irrigation"),
 		"rrule": map[string]any{"freq": "daily"}, "next_run": start})
 	st, _ = call(t, app, "POST", "/v1/schedules", a, map[string]any{"field_id": field["id"], "title": "x", "type": lookup("activity_type", "irrigation"),
