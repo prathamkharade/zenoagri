@@ -103,4 +103,29 @@ Future<void> settingsPagesJourney(WidgetTester t) async {
   await pumpUntil(t, find.byKey(const Key('batch-detail')));
   expect(find.byKey(const Key('batch-log-stage')), findsOneWidget);
   expect(find.textContaining('Batch $run'), findsWidgets);
+
+  step('names UI: the farm adds a pest, corrects it and deletes it');
+  await popAll(t);
+  await goMore(t, 'more-names');
+  await pumpUntil(t, find.byKey(const Key('names-add')));
+  await settle(t);
+  await t.tap(find.byKey(const Key('names-add')));
+  await pumpUntil(t, find.byKey(const Key('name-kind')));
+  await settle(t);
+  await t.tap(find.byKey(const Key('name-kind')));
+  await settle(t);
+  await t.tap(find.text('Pest').last);
+  await settle(t);
+  await typeInto(t, find.byKey(const Key('name-name')), 'Wevil $run');
+  await tapKey(t, const Key('name-save'));
+  await tapKey(t, Key('name-menu-Wevil $run'));
+  await tapKey(t, const Key('menu-edit'));
+  await pumpUntil(t, find.byKey(const Key('name-name')));
+  await settle(t);
+  await typeInto(t, find.byKey(const Key('name-name')), 'Weevil $run');
+  await tapKey(t, const Key('name-save'));
+  await tapKey(t, Key('name-menu-Weevil $run'));
+  await tapKey(t, const Key('menu-delete'));
+  await tapKey(t, const Key('confirm-ok'));
+  await pollApi(t, o.api, '/v1/catalog?own=1', (x) => (x['items'] as List).isEmpty, 'own name deleted');
 }

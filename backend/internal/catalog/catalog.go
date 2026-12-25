@@ -149,6 +149,8 @@ func Register(r fiber.Router, d *kit.Deps) {
 	r.Get("/", perm.Require("catalog.view"), m.list)
 	r.Post("/", perm.Require("catalog.create"), m.create)
 	r.Get("/:id", perm.Require("catalog.view"), m.get)
+	r.Patch("/:id", perm.Require("catalog.edit"), m.update)
+	r.Delete("/:id", perm.Require("catalog.delete"), m.delete)
 }
 
 func (m *orgModule) kinds(c fiber.Ctx) error {
@@ -170,8 +172,11 @@ func (m *orgModule) list(c fiber.Ctx) error {
 		return httpx.Err(400, "invalid_query", err.Error())
 	}
 	org := httpx.OrgID(c)
-	sql, args := q.SQL("SELECT "+cols+" FROM catalog_items c",
-		`(c.status='approved' OR (c.origin_org_id=$1 AND c.status='private'))`, org)
+	cond := `(c.status='approved' OR (c.origin_org_id=$1 AND c.status='private'))`
+	if c.Query("own") == "1" { // only what this farm added
+		cond = `c.origin_org_id=$1 AND c.status='private'`
+	}
+	sql, args := q.SQL("SELECT "+cols+" FROM catalog_items c", cond, org)
 	items, err := collect(m.d.DB.Query(c, sql, args...))
 	if err != nil {
 		return err
@@ -195,6 +200,103 @@ func (m *orgModule) get(c fiber.Ctx) error {
 		return err
 	}
 	return c.JSON(x)
+}
+
+// own loads one of the names this farm added, to change it. Shared names are kept by our team (403).
+func (m *orgModule) own(c fiber.Ctx) (Item, error) {
+	x, err := m.load(c)
+	if err != nil {
+		return x, err
+	}
+	if x.Status == "approved" {
+		return x, httpx.Err(403, "shared_name", "This name is shared by all farms and cannot be changed here")
+	}
+	if x.Status != "private" {
+		return x, httpx.ErrNotFound
+	}
+	return x, nil
+}
+
+// update corrects a name this farm added (its kind stays).
+func (m *orgModule) update(c fiber.Ctx) error {
+	var in input
+	if err := httpx.Bind(c, &in); err != nil {
+		return err
+	}
+	if in.Version == 0 {
+		return &httpx.APIError{Status: 422, Code: "validation_failed", Message: "version is required", Fields: map[string]string{"version": "required"}}
+	}
+	trim(in.Name)
+	trim(in.Brand)
+	trim(in.Manufacturer)
+	if in.Name != nil && *in.Name == "" {
+		return &httpx.APIError{Status: 422, Code: "validation_failed", Message: "A name is required", Fields: map[string]string{"name": "required"}}
+	}
+	x, err := m.own(c)
+	if err != nil {
+		return err
+	}
+	org, by := httpx.OrgID(c), httpx.UserID(c)
+	in.Kind = nil
+	if err := check(c, m.d.DB, x.Kind, &in, &org); err != nil {
+		return err
+	}
+	if in.ParentID != nil && *in.ParentID == x.ID {
+		return &httpx.APIError{Status: 422, Code: "validation_failed", Message: "An item cannot be its own parent", Fields: map[string]string{"parent_id": "invalid"}}
+	}
+	tx, err := m.d.DB.Begin(c)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback(c) //nolint:errcheck
+	y, err := scan(tx.QueryRow(c, `UPDATE catalog_items c SET name=coalesce($3,name), brand=coalesce($4,brand), manufacturer=coalesce($5,manufacturer),
+			parent_id=coalesce($6,parent_id), attrs=coalesce($7,attrs), version=version+1, updated_by=$8
+		WHERE id=$1 AND version=$2 RETURNING `+cols, x.ID, in.Version, in.Name, in.Brand, in.Manufacturer, in.ParentID, in.Attrs, by))
+	if errors.Is(err, httpx.ErrNotFound) {
+		return httpx.ErrConflict
+	}
+	if err != nil {
+		return err
+	}
+	if err := history.Record(c, tx, history.Entry{OrgID: org, Entity: "catalog_items", EntityID: x.ID, Op: "update", By: by,
+		Diff: map[string]any{"name": y.Name, "was": x.Name}}); err != nil {
+		return err
+	}
+	if err := tx.Commit(c); err != nil {
+		return err
+	}
+	return c.JSON(y)
+}
+
+// delete takes a name this farm added off its lists, once none of its records uses it.
+func (m *orgModule) delete(c fiber.Ctx) error {
+	x, err := m.own(c)
+	if err != nil {
+		return err
+	}
+	tx, err := m.d.DB.Begin(c)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback(c) //nolint:errcheck
+	uses, err := refs.LiveUse(c, tx, refs.Catalog, x.ID)
+	if err != nil {
+		return err
+	}
+	if uses != "" {
+		return refs.ErrInUse(uses, "Rename it, or change those records first.")
+	}
+	org, by := httpx.OrgID(c), httpx.UserID(c)
+	if _, err := tx.Exec(c, `UPDATE catalog_items SET status='deleted', version=version+1, updated_by=$2 WHERE id=$1`, x.ID, by); err != nil {
+		return err
+	}
+	if err := history.Record(c, tx, history.Entry{OrgID: org, Entity: "catalog_items", EntityID: x.ID, Op: "delete", By: by, Diff: map[string]any{"kind": x.Kind, "name": x.Name}}); err != nil {
+		return err
+	}
+	if err := tx.Commit(c); err != nil {
+		return err
+	}
+	return c.SendStatus(204)
 }
 
 func (m *orgModule) create(c fiber.Ctx) error {

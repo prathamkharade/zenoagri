@@ -29,6 +29,7 @@ import 'package:app/features/farm/domain/plot_grid.dart';
 import 'package:app/features/farm/domain/treemap.dart';
 import 'package:app/features/farm/presentation/farm_map_page.dart';
 import 'package:app/features/farm/presentation/farms_page.dart';
+import 'package:app/features/farm/presentation/names_page.dart';
 import 'package:app/features/farm/presentation/plant_page.dart';
 import 'package:app/features/farm/presentation/plot_grid_page.dart';
 import 'package:app/features/harvest/data/harvest_repository.dart';
@@ -2335,6 +2336,9 @@ class _Entity extends EntityApi {
         {'id': 'dv1', 'name': 'Neck collar $_long', 'version': 1, 'model': {'code': 'livestock_collar'}},
         {'id': 'dv2', 'name': 'Milk meter stall 4', 'version': 1, 'model': {'code': 'milk_meter'}, 'target_id': 'an1'},
       ]),
+      '/v1/catalog' => _items([
+        {'id': 'cn1', 'kind': 'variety', 'name': _long, 'parent_id': 'c1', 'version': 1},
+      ]),
       '/v1/certifications' => _items([
         {'id': 'c1', 'body': _long, 'number': 'NPOP/2026/000123456789', 'valid_to': '2027-03-31', 'scope': _long},
       ]),
@@ -2794,6 +2798,16 @@ final _m16 = <String, ({Widget Function() page, List<String> taps, List<String> 
     page: () => const NurseryPage(batchId: 'nb1'),
     taps: ['nursery-log-menu-nl3', 'menu-edit'],
     reach: ['nlog-qty', 'nlog-notes', 'nlog-save'],
+  ),
+  'Names: add a breed': (
+    page: () => const NamesPage(),
+    taps: ['names-add'],
+    reach: ['name-kind', 'name-name', 'name-save'],
+  ),
+  'Names: edit': (
+    page: () => const NamesPage(),
+    taps: ['name-menu-$_long', 'menu-edit'],
+    reach: ['name-name', 'name-crop_id', 'name-save'],
   ),
   'Worker: give': (
     page: () => const WorkerPage(personId: 'w1'),

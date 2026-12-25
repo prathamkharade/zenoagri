@@ -4,12 +4,15 @@ import 'dart:io';
 import 'package:app/core/access/org_access.dart';
 import 'package:app/core/network/api_exception.dart';
 import 'package:app/core/offline/outbox.dart';
+import 'package:app/core/pagination/paged.dart';
 import 'package:app/core/storage/local_cache.dart';
 import 'package:app/features/admin/data/admin_repository.dart';
 import 'package:app/features/admin/presentation/admin_page.dart';
+import 'package:app/features/admin/presentation/admin_sensor_models.dart';
 import 'package:app/features/assets/data/assets_repository.dart';
 import 'package:app/features/assets/presentation/assets_page.dart';
 import 'package:app/features/auth/application/auth_controller.dart';
+import 'package:app/features/farm/presentation/names_page.dart';
 import 'package:app/features/farm/presentation/plant_page.dart';
 import 'package:app/features/harvest/application/harvest_controllers.dart';
 import 'package:app/features/harvest/data/harvest_repository.dart';
@@ -42,7 +45,14 @@ class _Api extends EntityApi {
   Future<Map<String, dynamic>> get(String path, [Map<String, dynamic>? q]) async => {'items': <Map<String, dynamic>>[]};
   @override
   Future<FieldOptions> options(String path, String Function(Map<String, dynamic>) label, {String id = 'id'}) async =>
-      const [];
+      path.contains('kind]=crop') ? const [('c1', 'Mango'), ('c2', 'Guava')] : const [];
+  @override
+  Future<PageData<ApiRow>> list(String path, ListQuery q, String? cursor) async => PageData([
+    if (path == '/v1/catalog?own=1') ApiRow({'id': 'n1', 'kind': 'variety', 'name': 'Kesar X', 'parent_id': 'c1', 'version': 5}),
+  ]);
+  @override
+  Future<Map<String, dynamic>> patch(String path, int version, Map<String, dynamic> body) =>
+      patchAt(path, {...body, 'version': version});
   @override
   Future<Map<String, dynamic>> patchAt(String path, Map<String, dynamic> body) async {
     calls.add(('PATCH', path, body));
@@ -448,6 +458,33 @@ void main() {
     expect(t.takeException(), isNull);
     expect(repo.edits.last, 'delete y1');
     expect(repo.loads, greaterThan(before));
+  });
+
+  test('sensor model spec lines keep words as words and round-trip', () {
+    const m = {'key': 'stop', 'label': 'Stop, now', 'fport': 10, 'payload_hex': '00', 'safe': true, 'state': 0.5};
+    expect(parseSpecLine(specLine(m)), m);
+  });
+
+  testWidgets('own names: a variety moves to another crop; delete refused while in use', (t) async {
+    final api = _Api(refuse: ApiException('in_use', 'Still used by 2 plants.'));
+    await pump(t, const NamesPage(), [entityApiProvider.overrideWithValue(api)]);
+    await tap(t, 'name-menu-Kesar X');
+    await tap(t, 'menu-edit');
+    expect(find.byKey(const Key('name-kind')), findsNothing, reason: 'the type is fixed');
+    expect(find.byKey(const Key('name-species_id')), findsNothing);
+    await t.enterText(find.byKey(const Key('name-name')), 'Kesar');
+    await tap(t, 'name-crop_id');
+    await t.tap(find.text('Guava').last);
+    await t.pumpAndSettle();
+    await tap(t, 'name-save');
+    expect(api.calls.single.$2, '/v1/catalog/n1');
+    expect(api.calls.single.$3, {'name': 'Kesar', 'parent_id': 'c2', 'version': 5});
+    ScaffoldMessenger.of(t.element(find.byType(NamesPage))).clearSnackBars();
+    await t.pumpAndSettle();
+    await tap(t, 'name-menu-Kesar X');
+    await tap(t, 'menu-delete');
+    await tap(t, 'confirm-ok');
+    expect(find.text('Still used by 2 plants.'), findsOneWidget);
   });
 
   testWidgets('a task line opens with its values, also when its item is not in the list any more', (t) async {

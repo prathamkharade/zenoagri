@@ -10,19 +10,23 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 
+	"app/internal/platform/audit"
 	"app/internal/platform/httpx"
 	"app/internal/platform/kit"
+	"app/internal/platform/refs"
 	"app/internal/sensors/decode"
 )
 
 // RegisterAdmin mounts the sensor-model catalogue editor (platform admins: super_admin, catalog_editor).
-// Models are never deleted (devices point at them): set active=false to hide one from new devices.
+// A model no device ever used can be deleted; the others, and those that come with the app, are switched off
+// (active=false hides one from new devices).
 func RegisterAdmin(r fiber.Router, d *kit.Deps) {
 	m := &Module{d: d}
 	g := r.Group("/sensor-models", httpx.RequireRole("super_admin", "catalog_editor"))
 	g.Get("/", m.adminList)
 	g.Post("/", m.adminCreate)
 	g.Patch("/:id", m.adminUpdate)
+	g.Delete("/:id", m.adminDelete)
 	g.Get("/decoders", func(c fiber.Ctx) error { return c.JSON(fiber.Map{"items": decode.Names()}) })
 }
 
@@ -194,4 +198,43 @@ func (m *Module) adminUpdate(c fiber.Ctx) error {
 		return err
 	}
 	return sendJSON(c, 200, j)
+}
+
+func (m *Module) adminDelete(c fiber.Ctx) error {
+	id, err := idParam(c)
+	if err != nil {
+		return err
+	}
+	tx, err := m.d.DB.Begin(c)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback(c)
+	var builtIn bool
+	var code string
+	err = tx.QueryRow(c, `SELECT built_in, code FROM sensor_models WHERE id=$1 FOR UPDATE`, id).Scan(&builtIn, &code)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return notFound()
+	}
+	if err != nil {
+		return err
+	}
+	if builtIn {
+		return refs.ErrBuiltIn
+	}
+	uses, err := refs.InUse(c, tx, "sensor_models", id)
+	if err != nil {
+		return err
+	}
+	if uses != "" {
+		return refs.ErrInUse(uses, "Switch it off instead.")
+	}
+	if _, err := tx.Exec(c, `DELETE FROM sensor_models WHERE id=$1`, id); err != nil {
+		return err
+	}
+	audit.Log(c, tx, m.d.Log, httpx.UserID(c), audit.RefDataChanged, m.d.IPHash(c), map[string]any{"what": "sensor_model", "code": code, "deleted": true})
+	if err := tx.Commit(c); err != nil {
+		return err
+	}
+	return c.SendStatus(204)
 }

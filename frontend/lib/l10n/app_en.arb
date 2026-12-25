@@ -2233,5 +2233,16 @@
   "renameFile": "Rename file",
   "fileName": "File name",
   "owedOnlyHelp": "No money changes hands: it only changes what is owed.",
-  "correctionHelp": "Plus: the worker owes more. Minus (-): the worker owes less."
+  "correctionHelp": "Plus: the worker owes more. Minus (-): the worker owes less.",
+  "addName": "Add name",
+  "namesHelp": "Names your farm added. Only your farm sees them, in every list of crops, varieties, pests and animals.",
+  "noOwnNames": "No names added yet",
+  "name_name": "Name",
+  "name_breed": "Breed",
+  "name_pest": "Pest",
+  "name_disease": "Disease",
+  "name_weed": "Weed",
+  "name_pollinator": "Pollinator",
+  "name_machineModel": "Machine model",
+  "name_equipment": "Equipment"
 }

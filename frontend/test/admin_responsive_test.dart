@@ -10,6 +10,8 @@ import 'package:app/features/admin/data/admin_repository.dart';
 import 'package:app/features/admin/presentation/admin_page.dart';
 import 'package:app/features/admin/presentation/admin_settings.dart';
 import 'package:app/features/auth/application/auth_controller.dart';
+import 'package:app/l10n/gen/app_localizations.dart';
+import 'package:app/shared/data/entity_api.dart';
 import 'package:dio/dio.dart';
 import 'package:flutter_dotenv/flutter_dotenv.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -50,6 +52,31 @@ final _lists = [
   'Waste handling',
   'Certification',
 ];
+
+class _Models extends EntityApi {
+  _Models() : super(Dio());
+  @override
+  Future<Map<String, dynamic>> get(String path, [Map<String, dynamic>? q]) async => {
+    'items': path.endsWith('/decoders')
+        ? ['fixed', 'json']
+        : [
+            {
+              'id': 'm1',
+              'code': 'soil_probe',
+              'vendor': _long,
+              'model': 'Soil moisture + temperature + EC, 2 depths',
+              'transport': 'lorawan',
+              'decoder': 'fixed',
+              'version': 1,
+              'active': true,
+              'devices': 1234,
+              'metrics': [
+                {'key': 'moisture_15', 'kind': 'soil_moisture', 'unit': '%', 'bytes': 2, 'scale': 0.1, 'min': 0, 'max': 100},
+              ],
+            },
+          ],
+  };
+}
 
 class _Repo extends AdminRepository {
   _Repo() : super(Dio());
@@ -165,8 +192,11 @@ Future<void> _pump(WidgetTester t, Size size, double scale) async {
       overrides: [
         authControllerProvider.overrideWith(_SignedInAdmin.new),
         adminRepositoryProvider.overrideWithValue(_Repo()),
+        entityApiProvider.overrideWithValue(_Models()),
       ],
       child: MaterialApp(
+        localizationsDelegates: AppLocalizations.localizationsDelegates,
+        supportedLocales: AppLocalizations.supportedLocales,
         builder: (c, child) => MediaQuery(
           data: MediaQuery.of(c).copyWith(textScaler: TextScaler.linear(scale)),
           child: child!,
@@ -282,6 +312,30 @@ void main() {
       await t.tap(menu);
       await t.pumpAndSettle();
       _onScreen(find.text('Delete'), 'delete a plan');
+    },
+    'Sensor models': (t) async {
+      await _tab(t, 'Sensor models');
+      final menu = find.byKey(const Key('model-menu-soil_probe'));
+      await Scrollable.ensureVisible(t.element(menu));
+      await t.pumpAndSettle();
+      _onScreen(menu, 'model menu');
+      await t.tap(menu);
+      await t.pumpAndSettle();
+      _onScreen(find.text('Delete'), 'delete');
+      await t.tap(find.text('Edit'));
+      await t.pumpAndSettle();
+      _onScreen(find.byKey(const Key('model-save')), 'save');
+      final last = find.byKey(const Key('model-active'));
+      // moved by its position: a drag that starts on a multi-line field scrolls that field instead
+      final list = find.ancestor(of: find.byKey(const Key('model-vendor')), matching: find.byType(Scrollable)).first;
+      final pos = t.state<ScrollableState>(list).position;
+      while (last.evaluate().isEmpty && pos.pixels < pos.maxScrollExtent) {
+        pos.jumpTo((pos.pixels + 100).clamp(0, pos.maxScrollExtent));
+        await t.pumpAndSettle();
+      }
+      await t.ensureVisible(last);
+      await t.pumpAndSettle();
+      _onScreen(last, 'last field reachable');
     },
     'Farm: delete dialog (M16)': (t) async {
       await t.tap(find.textContaining(_long));

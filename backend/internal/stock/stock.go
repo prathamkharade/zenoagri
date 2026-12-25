@@ -64,7 +64,6 @@ func Register(group func(prefix string) fiber.Router, d *kit.Deps) {
 	r.Delete("/:id", perm.Require("purchases.delete"), m.deletePurchase)
 	r.Post("/:id/submit", perm.Require("purchases.create"), m.submitPurchase)
 	r.Post("/:id/receive", perm.Require("purchases.view"), m.receivePurchase) // purchases.edit or stock.create, checked inside
-	r.Post("/:id/pay", perm.Require("purchases.edit"), m.payPurchase)
 	r.Post("/:id/cancel", perm.Require("purchases.edit"), m.cancelPurchase)
 	r.Post("/:id/order", perm.Require("purchases.edit"), m.orderPurchase)
 	r.Post("/:id/receipts", perm.Require("purchases.view"), m.createReceipt)        // purchases.edit or stock.create, checked inside

@@ -426,6 +426,7 @@ then the app says what to undo first. A new entity ships with both. Every change
 |---|---|---|---|
 | Workers, members (More → People & access) | yes | yes | worker still has a login; owner, yourself, or a role above yours |
 | Attendance (calendar) | tap the day | "Clear this day" | marked by someone else without attendance.edit |
+| Crop, pest and animal names the farm added (More → Crop and animal names) | yes | yes | a record uses it; names shared by all farms |
 | Farm account | owner: name (the code stays) | owner, super admin: after a grace period, code typed | – |
 | Plants | yes | yes: the place is empty, history and harvest stay | already removed |
 | Worker money entries (Money and People & access) | yes | yes | pay from a task (change the task); locked period |
@@ -452,4 +453,4 @@ then the app says what to undo first. A new entity ships with both. Every change
 | Alerts, pump commands | – | off the list (an alert returns while its cause is true) | a command not finished yet |
 | Manual journals | yes: reversed and entered again | yes: reversed | entries of other records (change the record); locked year |
 | Accounting years | name and dates | yes | closed |
-| **Admin panel**: plans, countries, units, states, lists and values, crop and animal names | yes | yes | something uses it (merge or deactivate instead); what the app's code needs |
+| **Admin panel**: plans, countries, units, states, lists and values, crop and animal names, sensor models | yes | yes | something uses it (merge or deactivate instead); what the app's code needs |

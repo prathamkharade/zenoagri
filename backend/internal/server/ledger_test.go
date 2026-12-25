@@ -98,7 +98,8 @@ func TestLedgerB1(t *testing.T) {
 	require.Equal(t, 12600.0, bal["stock"])
 	require.Equal(t, 12600.0, bal["ap"])
 	tbZero(a)
-	req(a, "POST", "/v1/purchases/"+purID+"/pay", map[string]any{"amount": 600}, 200)
+	req(a, "POST", "/v1/payments", map[string]any{"party_id": supplier["id"], "direction": "out", "amount": 600, "method": "cash", "date": "2026-11-03",
+		"allocations": []any{map[string]any{"purchase_id": purID, "amount": 600}}}, 201)
 	req(a, "POST", "/v1/payments", map[string]any{"party_id": supplier["id"], "direction": "out", "amount": 12000, "method": "bank", "date": "2026-11-03",
 		"allocations": []any{map[string]any{"purchase_id": purID, "amount": 12000}}}, 201)
 	bal = balances(a)
@@ -107,7 +108,7 @@ func TestLedgerB1(t *testing.T) {
 	require.Equal(t, -12000.0, bal["bank"])
 	var entries int
 	require.NoError(t, d.DB.QueryRow(ctx, `SELECT count(*) FROM journal_entries WHERE source_entity='purchases' AND source_id=$1`, purID).Scan(&entries))
-	require.Equal(t, 2, entries, "received + paid, one entry each")
+	require.Equal(t, 1, entries, "received; what was paid is on the payments")
 
 	// ---- issue at FIFO cost (incl. tax) → Dr inputs used / Cr stock
 	req(a, "POST", "/v1/stock-moves", map[string]any{"item_id": item["id"], "kind": "issue", "qty": 10, "date": "2026-11-04"}, 201)
@@ -174,7 +175,7 @@ func TestLedgerB1(t *testing.T) {
 	require.Equal(t, -4960.0, bs["profit_to_date"])
 	cb := req(a, "GET", "/v1/ledger/reports/cash-book?from=2026-11-01&to=2026-11-30", nil, 200)
 	books := cb["books"].([]any)
-	require.Equal(t, -200.0, books[0].(map[string]any)["closing"], "the 600 paid on the purchase is dated today, after November")
+	require.Equal(t, -800.0, books[0].(map[string]any)["closing"], "both cash payments are in November")
 	require.Equal(t, -12000.0, books[1].(map[string]any)["closing"])
 	apLedger := req(a, "GET", "/v1/ledger/reports/account/"+acctID(a, "ap")+"?from=2026-11-01&to=2026-12-31", nil, 200)
 	require.Len(t, apLedger["lines"].([]any), 3)

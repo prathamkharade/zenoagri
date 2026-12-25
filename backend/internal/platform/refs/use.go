@@ -25,6 +25,15 @@ var labels = map[string]string{
 // every foreign key to the table from the catalogue, so new tables count without a change here, and the declared array
 // columns, which have none. owned tables are left out (they go with the row).
 func InUse(ctx context.Context, q db.Querier, table string, id any, owned ...string) (string, error) {
+	return inUse(ctx, q, table, id, false, owned)
+}
+
+// LiveUse is InUse without deleted records: for a row that is only taken off the lists, not removed.
+func LiveUse(ctx context.Context, q db.Querier, table string, id any) (string, error) {
+	return inUse(ctx, q, table, id, true, nil)
+}
+
+func inUse(ctx context.Context, q db.Querier, table string, id any, live bool, owned []string) (string, error) {
 	rows, err := q.Query(ctx, `SELECT c.conrelid::regclass::text, a.attname::text FROM pg_constraint c
 		JOIN pg_attribute a ON a.attrelid=c.conrelid AND a.attnum=c.conkey[1]
 		WHERE c.contype='f' AND c.confrelid=$1::regclass AND c.conparentid=0 AND cardinality(c.conkey)=1 AND c.confdeltype IN ('a','r')
@@ -54,8 +63,11 @@ func InUse(ctx context.Context, q db.Querier, table string, id any, owned ...str
 		if c.Array {
 			cond = "$1 = ANY(" + c.Column + ")"
 		}
+		if live { // rows without a deleted_at column have no such key and count
+			cond += " AND to_jsonb(t)->>'deleted_at' IS NULL AND coalesce(to_jsonb(t)->>'status','') <> 'deleted'"
+		}
 		var k int
-		if err := q.QueryRow(ctx, `SELECT count(*) FROM (SELECT 1 FROM `+c.Table+` WHERE `+cond+` LIMIT 1000) x`, id).Scan(&k); err != nil {
+		if err := q.QueryRow(ctx, `SELECT count(*) FROM (SELECT 1 FROM `+c.Table+` t WHERE `+cond+` LIMIT 1000) x`, id).Scan(&k); err != nil {
 			return "", fmt.Errorf("in use %s.%s: %w", c.Table, c.Column, err)
 		}
 		if k == 0 {

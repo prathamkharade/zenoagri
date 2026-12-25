@@ -39,7 +39,7 @@ var Registry = []Module{
 	{"tasks_assign", "work", []string{View, Create, Edit}, false},
 	{"harvest", "work", crudExp, false},
 	{"stock", "stock", crud, false},
-	{"catalog", "stock", []string{View, Create}, false}, // shared catalogue: search + add private items
+	{"catalog", "stock", crud, false}, // shared catalogue: search; the farm's own names: add, edit, delete
 	{"purchases", "stock", crud, true},
 	{"parties", "stock", crud, false},
 	{"trips", "stock", crud, false}, // M13-B4: trips, loads, cold chain, delivery proof (freight amounts need see_money)

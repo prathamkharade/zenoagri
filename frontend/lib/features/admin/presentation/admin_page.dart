@@ -12,6 +12,7 @@ import '../application/admin_controllers.dart';
 import '../data/admin_repository.dart';
 import 'admin_legal.dart';
 import 'admin_ref.dart';
+import 'admin_sensor_models.dart';
 import 'admin_settings.dart';
 
 /// Platform admin panel (/admin). Staff-only and English-only: farmers never see it.
@@ -32,6 +33,7 @@ class AdminPage extends ConsumerWidget {
       if (catalog) (const Tab(icon: Icon(Icons.public), text: 'Countries'), const CountriesTab()),
       if (catalog) (const Tab(icon: Icon(Icons.straighten), text: 'Units'), const UnitsTab()),
       if (catalog) (const Tab(icon: Icon(Icons.map_outlined), text: 'Regions'), const RegionsTab()),
+      if (catalog) (const Tab(icon: Icon(Icons.sensors), text: 'Sensor models'), const SensorModelsTab()),
       if (ops)
         (
           const Tab(icon: Icon(Icons.workspace_premium_outlined), text: 'Plans'),

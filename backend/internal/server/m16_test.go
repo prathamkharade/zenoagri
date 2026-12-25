@@ -767,3 +767,48 @@ func TestM16Admin(t *testing.T) {
 	_ = cb
 	require.Equal(t, "in_use", errCode(adm("DELETE", "/catalog/"+id(crop), nil, 409)))
 }
+
+// The names a farm added itself, and sensor models in the admin panel.
+func TestM16NamesAndModels(t *testing.T) {
+	m := newM16(t, "m16names")
+	farm, _, _ := m.place()
+	crop := m.req("POST", "/v1/catalog", obj{"kind": "crop", "name": "Dragon frut"}, 201)
+	cp := "/v1/catalog/" + id(crop)
+	require.Len(t, m.req("GET", "/v1/catalog?own=1", nil, 200)["items"], 1)
+	crop = m.req("PATCH", cp, obj{"name": " Dragon fruit ", "version": crop["version"]}, 200)
+	require.Equal(t, "Dragon fruit", crop["name"])
+	m.req("PATCH", cp, obj{"name": "x", "version": 1}, 409)
+	m.req("PATCH", cp, obj{"name": " ", "version": crop["version"]}, 422)
+	batch := m.req("POST", "/v1/crop-batches", obj{"farm_id": farm, "name": "DF", "crop_id": id(crop), "start_date": m.today}, 201)
+	require.Equal(t, "in_use", m.refused("DELETE", cp, nil, 409))
+	m.req("DELETE", "/v1/crop-batches/"+id(batch), nil, 204)
+	// shared names are ours; another farm sees nothing; a viewer may not
+	mango := m.one(`SELECT id::text FROM catalog_items WHERE kind='crop' AND name='Mango' AND origin_org_id IS NULL`)
+	require.Equal(t, "shared_name", m.refused("PATCH", "/v1/catalog/"+mango, obj{"name": "Mine", "version": 1}, 403))
+	require.Equal(t, "shared_name", m.refused("DELETE", "/v1/catalog/"+mango, nil, 403))
+	other := m.enrol("m16names2")
+	m.as(other, "PATCH", cp, obj{"name": "Mine", "version": crop["version"]}, 404)
+	m.as(other, "DELETE", cp, nil, 404)
+	m.as(m.member("Vik", "vik", "Viewer"), "DELETE", cp, nil, 403)
+	m.req("DELETE", cp, nil, 204) // only a deleted batch named it
+	require.Empty(t, m.req("GET", "/v1/catalog?own=1", nil, 200)["items"])
+	m.req("DELETE", cp, nil, 404)
+	require.Equal(t, 422, statusOf(m, "POST", "/v1/crop-batches", obj{"farm_id": farm, "name": "DF2", "crop_id": id(crop), "start_date": m.today}), "gone from the pickers")
+
+	adm := func(method, path string, body any, want int) map[string]any {
+		t.Helper()
+		return m.as(m.admin, method, "/v1/admin/sensor-models"+path, body, want)
+	}
+	model := adm("POST", "", obj{"code": "probe_x", "vendor": "X", "model": "Probe", "transport": "http", "decoder": "json",
+		"metrics": []any{obj{"key": "level", "kind": "water_level", "unit": "%", "min": 0, "max": 100}}}, 201)
+	dev := m.req("POST", "/v1/devices", obj{"farm_id": farm, "name": "P", "model_id": id(model), "ext_id": "0011223344556688"}, 201)
+	require.NotEmpty(t, dev)
+	require.Equal(t, "in_use", errCode(adm("DELETE", "/"+id(model), nil, 409)))
+	model = adm("PATCH", "/"+id(model), obj{"active": false, "version": model["version"]}, 200)
+	require.Equal(t, false, model["active"])
+	unused := adm("POST", "", obj{"code": "probe_y", "vendor": "Y", "model": "Probe", "transport": "http", "decoder": "json",
+		"metrics": []any{obj{"key": "level", "kind": "water_level", "unit": "%", "min": 0, "max": 100}}}, 201)
+	adm("DELETE", "/"+id(unused), nil, 204)
+	adm("DELETE", "/"+id(unused), nil, 404)
+	require.Equal(t, "built_in", errCode(adm("DELETE", "/"+m.one(`SELECT id::text FROM sensor_models WHERE code='pump_controller'`), nil, 409)))
+}

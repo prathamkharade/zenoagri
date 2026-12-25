@@ -16,6 +16,7 @@ import '../features/auth/presentation/change_password_page.dart' deferred as cha
 import '../features/auth/presentation/sign_in_page.dart';
 import '../features/farm/presentation/farm_map_page.dart' deferred as farm_map;
 import '../features/farm/presentation/farms_page.dart' deferred as farms;
+import '../features/farm/presentation/names_page.dart' deferred as names_page;
 import '../features/farm/presentation/plant_page.dart' deferred as plant_page;
 import '../features/farm/presentation/plot_grid_page.dart' deferred as plot_grid;
 import '../features/harvest/presentation/harvest_page.dart' deferred as harvest;
@@ -426,6 +427,7 @@ final routerProvider = Provider<GoRouter>((ref) {
                       ),
                     ],
                   ),
+                  GoRoute(path: 'names', builder: (_, _) => DeferredPage(names_page.loadLibrary, () => names_page.NamesPage())),
                   GoRoute(path: 'files', builder: (_, _) => DeferredPage(media.loadLibrary, () => media.MediaPage())),
                   GoRoute(
                     path: 'notifications',

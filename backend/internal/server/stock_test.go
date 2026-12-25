@@ -167,9 +167,11 @@ func TestStockFlow(t *testing.T) {
 	require.Equal(t, 102.0, balance(a, itemID))
 	st, _ = call(t, app, "POST", "/v1/purchases/"+bigID+"/receive", keeper, map[string]any{})
 	require.Equal(t, http.StatusConflict, st)
-	st, out = call(t, app, "POST", "/v1/purchases/"+bigID+"/pay", a, map[string]any{"amount": 15000})
-	require.Equal(t, http.StatusOK, st, out)
-	require.Equal(t, "paid", out["status"])
+	_, big = call(t, app, "GET", "/v1/purchases/"+bigID, a, nil)
+	post(a, "/v1/payments", map[string]any{"party_id": big["party_id"], "direction": "out", "amount": 15000,
+		"allocations": []any{map[string]any{"purchase_id": bigID, "amount": 15000}}})
+	_, big = call(t, app, "GET", "/v1/purchases/"+bigID, a, nil)
+	require.Equal(t, "paid", big["status"])
 
 	// ---- spray with inputs, issued at FIFO cost when done
 	farm := post(a, "/v1/farms", map[string]any{"name": "Home"})
@@ -246,7 +248,7 @@ func TestStockFlow(t *testing.T) {
 	// ---- history and manual stock moves
 	var n int
 	require.NoError(t, d.DB.QueryRow(ctx, `SELECT count(*) FROM record_history WHERE entity='purchases' AND entity_id=$1`, bigID).Scan(&n))
-	require.GreaterOrEqual(t, n, 3) // create, receive, pay
+	require.GreaterOrEqual(t, n, 2) // create, receive (what is paid is recorded on the payment)
 	st, out = call(t, app, "POST", "/v1/stock-moves", keeper, map[string]any{"item_id": itemID, "kind": "damage", "qty": 2})
 	require.Equal(t, http.StatusCreated, st, out)
 	require.Equal(t, 100.0, out["balance"])

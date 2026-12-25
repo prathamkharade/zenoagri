@@ -45,6 +45,7 @@ var roleMatrixPaths = map[string]string{
 	"/v1/lab-tests":    "tests",
 	"/v1/lots":         "harvest",
 	"/v1/observations": "observations",
+	"/v1/catalog":      "catalog",
 	"/v1/parties":      "parties",
 	"/v1/payments":     "payments",
 	"/v1/people":       "people",

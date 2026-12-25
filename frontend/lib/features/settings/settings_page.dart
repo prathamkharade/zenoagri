@@ -226,6 +226,7 @@ final moreEntries = <MoreEntry>[
   MoreEntry('more-parties', Icons.handshake_outlined, (l) => l.nav_vendorsParties, '/more/buying/parties', const ['parties.view']),
   MoreEntry('more-prices', Icons.trending_up, (l) => l.mp_tab, '/more/buying/prices', const ['market.view']),
   MoreEntry('more-h-settings', Icons.settings_outlined, (l) => l.settings, null, const []),
+  MoreEntry('more-names', Icons.label_outline, (l) => l.mod_catalog, '/more/names', const ['catalog.create', 'catalog.edit']),
   MoreEntry('more-alert-settings', Icons.rule_outlined, (l) => l.alertsCosts, '/more/alerts', const ['alerts.view']),
   MoreEntry('more-notifications', Icons.notifications_outlined, (l) => l.notifications, '/more/notifications', const []),
 ];

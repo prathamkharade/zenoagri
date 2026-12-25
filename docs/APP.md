@@ -1257,6 +1257,10 @@ the test Postgres runs. **Done when** every row above works on screen, docs are 
   after a corrected one keep the FIFO cost they had. Open TODOs: none.
 - **Worker money: type and date (2026-12-25)**: Give and Received ask for the type (all eight types of the filter) and the
   date, Pay wages for the date. Bonus, earned wages, deduction and correction have no payment method: only what is owed changes.
+- **Last three edit/delete gaps closed (2026-12-26)**: migration 0045. More → Crop and animal names (`names_page.dart`): the names a
+  farm added, with add / edit / delete (catalog.edit / catalog.delete). Admin panel → Sensor models tab: add, edit, switch off,
+  delete. `POST /v1/purchases/:id/pay` is gone (the app never used it; payments are made in Money → Payments and can be corrected
+  there); `paid_direct` stays for old rows. Found by comparing every POST route with its PATCH / DELETE.
 - Before launch (owner): buy the India VPS, follow DEPLOYMENT.md, set
   `DEMO_ENABLED/DEMO_PASSWORD`, make the Play upload key, fill the Play forms from STORE.md.
 - M11 follow-up (2026-12-08): Lighthouse run (results in FRONTEND.md#web-performance): app perf 0 → mobile 58 /
