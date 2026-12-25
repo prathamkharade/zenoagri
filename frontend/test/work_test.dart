@@ -1,6 +1,9 @@
+import 'dart:io';
+
 import 'package:app/core/access/org_access.dart';
 import 'package:app/core/network/api_exception.dart';
 import 'package:app/core/offline/outbox.dart';
+import 'package:app/core/storage/local_cache.dart';
 import 'package:app/features/work/application/work_controllers.dart';
 import 'package:app/features/work/data/work_repository.dart';
 import 'package:app/features/work/presentation/today_page.dart';
@@ -57,6 +60,7 @@ class _FieldViewer extends OrgAccessController {
 }
 
 void main() {
+  setUpAll(() async => LocalCache.initAt(Directory.systemTemp.createTempSync('work').path));
   testWidgets('Today shows overdue tasks first and ticks one done', (t) async {
     final repo = _FakeRepo();
     await t.pumpWidget(

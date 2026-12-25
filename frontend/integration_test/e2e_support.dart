@@ -531,7 +531,8 @@ class E2EOrg {
       final roles = await get('/v1/org/roles');
       roleId = (roles['items'] as List).cast<Map<String, dynamic>>().firstWhere((r) => r['name'] == role)['id'] as String;
     }
-    final m = await post('/v1/org/members', {'name': name, 'login': login, 'role_id': roleId, 'age_confirmed': true});
+    final worker = await post('/v1/people', {'name': name}); // a login is given to a worker
+    final m = await post('/v1/org/members', {'person_id': worker['id'], 'login': login, 'role_id': roleId, 'age_confirmed': true});
     final temp = await Api.login('$code.$login', m['temporary_password'] as String);
     final (st, _) = await temp.call('POST', '/v1/auth/password/change',
         {'current_password': m['temporary_password'], 'new_password': e2eNewPassword});

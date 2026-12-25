@@ -94,7 +94,7 @@ tasks:
       - TEST_DATABASE_URL={{.TEST_DB}} go test -count=1 ./...
   test:web:
     dir: frontend
-    cmds: [flutter test]
+    cmds: [bash tool/test_all.sh]
   test:e2e:
     desc: Device end-to-end regression (every journey, one build) on the Android emulator with a real API + throwaway DB; E2E_ONLY=<journeys>, E2E_RESUME=1 (docs/TESTING.md)
     cmds: [bash frontend/tool/e2e_android.sh]

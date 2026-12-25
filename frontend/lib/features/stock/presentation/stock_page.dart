@@ -7,6 +7,7 @@ import '../../../core/network/api_exception.dart';
 import '../../../l10n/gen/app_localizations.dart';
 import '../../../shared/data/entity_api.dart' show entityApiProvider;
 import '../../../shared/widgets/adaptive_fab.dart';
+import '../../../shared/widgets/confirm.dart';
 import '../../../shared/widgets/paged_list_view.dart';
 import '../application/stock_controllers.dart';
 import '../data/stock_repository.dart';
@@ -294,7 +295,11 @@ class _StockPageState extends ConsumerState<StockPage> with TickerProviderStateM
                         if (r.json['kind'] == 'supplier') scoreText(l, r.json['score']),
                       ].join(' · '),
                     ),
-                    trailing: ref.watch(canProvider('parties.edit')) ? const Icon(Icons.edit_outlined) : null,
+                    trailing: EditDeleteMenu(
+                      key: Key('party-menu-${r.id}'),
+                      onEdit: ref.watch(canProvider('parties.edit')) ? () => _party(r) : null,
+                      onDelete: ref.watch(canProvider('parties.delete')) ? () => _remove('/v1/parties', r) : null,
+                    ),
                     onTap: ref.watch(canProvider('parties.edit')) ? () => _party(r) : null,
                   ),
                 ),
@@ -350,6 +355,16 @@ class _StockPageState extends ConsumerState<StockPage> with TickerProviderStateM
     if (!mounted) return;
     ref.invalidate(stockListProvider('/v1/rfqs'));
     ref.invalidate(stockListProvider('/v1/purchases'));
+  }
+
+  Future<void> _remove(String path, StockRow r) async {
+    if (!await confirmDelete(context) || !mounted) return;
+    try {
+      await ref.read(entityApiProvider).delete('$path/${r.id}');
+    } catch (e) {
+      if (mounted) _snack(context, e);
+    }
+    if (mounted) await ref.read(stockListProvider(path).notifier).refresh();
   }
 
   Future<void> _party(StockRow? r) async {
@@ -455,6 +470,22 @@ class _RequestTile extends ConsumerWidget {
               ].join(' · '),
             ),
             onTap: r.status == 'open' ? onEdit : null,
+            trailing: r.json['rfq_id'] == null && ref.watch(canProvider('purchases.delete'))
+                ? IconButton(
+                    key: Key('request-delete-${r.id}'),
+                    tooltip: l.delete,
+                    icon: const Icon(Icons.delete_outline),
+                    onPressed: () async {
+                      if (!await confirmDelete(context) || !context.mounted) return;
+                      try {
+                        await ref.read(entityApiProvider).delete('/v1/purchase-requests/${r.id}');
+                      } catch (e) {
+                        if (context.mounted) _snack(context, e);
+                      }
+                      await ref.read(stockListProvider('/v1/purchase-requests').notifier).refresh();
+                    },
+                  )
+                : null,
           ),
           if ((r.status == 'open' && canRFQ) || (r.status != 'open' && r.json['rfq_id'] != null))
             Padding(

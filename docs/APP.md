@@ -27,8 +27,8 @@ still gets every report that its existing data supports (RULES.md §3).
 |---|---|---|
 | Platform super_admin / support / catalog_editor | username + password + TOTP (mandatory) | super_admin: everything incl. admin users and plans. support: enrol farms, reset owner passwords, view farm *metadata* only. catalog_editor: lookup lists, shared catalogue, merges, countries/units |
 | Farm owner(s) (≥1 per org, several allowed for brothers/partners) | username `<orgcode>.<name>` + password; admin issues a temporary password and the owner must change it at first sign-in | everything in the org; cannot be restricted |
-| Member (manager, supervisor, worker, accountant, storekeeper, family…) | same; owner (or a member with `members.manage`) creates the account and resets its password | whatever their org role allows: toggles per module × action (view/create/edit/delete/approve/export) + "see money amounts" + scope (all farms / chosen farms, blocks, fields) + record visibility (all / assigned to me) |
-| People without login (labourers, contractors, buyers, suppliers) | — | records only; can later be linked to a login |
+| Member (manager, supervisor, worker, accountant, storekeeper, family…) | same; added by the owner (or a member with `members.create`), on their own or from the workers; the same person resets the password | whatever their org role allows: toggles per module × action (view/create/edit/delete; export and approve where they exist) + "see money amounts" + scope (all farms / chosen farms, blocks, fields) + record visibility (all / assigned to me) |
+| People without login (labourers, contractors, buyers, suppliers) | — | records only; a worker can be given a login (Members → Add) |
 Role templates seeded per org (editable, deletable): Partner, Manager, Supervisor, Field worker, Accountant,
 Storekeeper, Viewer. Members have `reports_to` (approval routing, team views) and cover/backup persons.
 
@@ -94,7 +94,8 @@ A tab shows only when the role can view one of its parts (`tabViewCodes`); Today
   menu) · Work `/more/work` (tasks, observations, schedules) · Harvest & sales `/more/sales` (lots, sales, scan, recall) · Insights `/more/insights` · Ask your farm
   `/more/ask` · Weather `/more/weather` · Machines & meters `/more/machines` · Records & cover `/more/records` ·
   Visitor register `/more/visitors` · Files `/more/files` · Books `/more/books` (`ledger.view` + `see_money`, M15) ·
-  Team `/more/team` (tabs Members · Roles · Attendance, the last with `attendance.create`) · Approvals
+  People & access `/more/team` (tabs Members · Workers · Roles · Attendance, `?tab=`; a worker's records at
+  `/more/team/worker/:id`) · Approvals
   `/more/approvals`; heading **Buying & transport**: Purchase requests,
   RFQs & quotes, Trips, Vendors & parties, Market prices (`/more/buying/{requests,rfqs,trips,parties,prices}`, each
   its own one-list screen, no tab bar, the list's name as title; forms
@@ -162,6 +163,7 @@ Full rules: RULES.md §15. Vulnerability reports: `SECURITY.md` (GitHub private 
 | M13 | Business & site: double-entry ledger, loans + finance records, procurement (RFQ/quotes/PO/GRN/vendor scores), trips + cold chain, nursery batches, weather damage, electricity bills, solar ROI, market prices, visitor register — batches B1–B8 below ("Start M13-B<n>") | each batch: its check + `task test` + `task lint` + Android e2e; B8 = full regression ×3 |
 | M14 | Simpler daily journey: new navigation (Today · Store · Money · Animals · More; Farm, Work, Sales and buying inside More as separate entries), one Record sheet for every daily entry, dark-mode fixes — batches B1–B6 below ("Start M14-B<n>"); no feature removed | each batch: its check + `task test` + `task lint` + its Android e2e + screen matrix; B6 = full regression ×3 |
 | M15 | Tidier Money and More (no batches): Money only tabs (Workers · Expenses · Payments · Dues · Budgets · Loans · Insurance & schemes), attendance a Team tab, Books / Team / Approvals own More rows; admin panel Settings tab (own account, demo card) instead of the gear to the farmers' More page | `task test` + `task lint` + affected Android journeys + screen matrices |
+| M16 | **Done 2026-12-25.** Edit and delete for every record still missing them, and add/edit/delete for every admin record (one milestone, no batches; plan below) | every row of the M16 plan done on screen; Go + Flutter + the touched Android journeys pass; **one commit that includes the uncommitted 2026-12-25 work** |
 
 ### M10c backlog plan (decided 2026-12-07; "Start M10c-B<n>")
 Decisions (user, 2026-12-07): **FCM push** built fully, tested against a fake FCM server, off until a service
@@ -366,6 +368,55 @@ the outbox); server `fix_path` values move to the new paths in the same batch.
   farm (Today → record harvest → sell → pay a worker) timed end to end.
 Defaults (until the owner says otherwise): tab label "Store" (Hindi "भंडार"); widget keys of items
 that did not move stay the same (tests); no data, API or permission changes except `FixPath` values.
+
+### M16 plan (decided and done 2026-12-25; one milestone, no batches)
+**Before starting**: the work of 2026-12-25 (Progress: "Workers, members, products out, edit and delete everywhere", migration
+0043) is finished and tested but **uncommitted in the working tree**. Do not discard it. M16 builds on it and one commit at
+the end (no push) holds both. 0043 has not shipped, but put M16's schema changes in a new 0044.
+Since the last phone run: members can be added on their own again (worker optional), incident delete, waste edit/delete;
+so journeys `money_workers`, `cover_records`, `admin`, `roles` must be run again.
+
+**Rules**: RULES §18 (update its table row by row). Correct in place, keep `record_history`; quantities, balances and books
+follow in the same transaction (`ledger_post` re-posts by itself when a money row changes); refuse with a clear 409 only when
+something later depends on the record. Gate with the module's `.edit` / `.delete`; every new code must be in the registry.
+Reuse `editEntity`, `EditDeleteMenu`, `confirmDelete`, `deleteWorkRow`, `LedgerTile`; en + hi labels; API.md per route.
+
+*A. Farm side: add what is missing*
+| Record | To add | How / watch for |
+|---|---|---|
+| Plants | edit and delete one plant from its page | variety, rootstock, planted on, status, notes; delete = the bulk "removed" rules (harvest history stays) |
+| Items, labour, machines, energy on a task | edit | PATCH on `/v1/activity-inputs` and `/v1/activity-lines`; on a done task re-issue stock (FIFO), re-freeze costs, re-post piece wages |
+| Nursery log entries | edit | undo + redo in one tx, then `nurseryRebuild` + `nurseryCheckCounts` |
+| Loan payments | edit | amount, date, method; schedule is rebuilt as on delete |
+| Typed meter readings, typed rain | edit | value and time; roll-ups (`foldFrozenDay`) take the old value out first |
+| Photos and files | edit | name/caption only |
+| Irrigation | edit and delete from the water tab | same task underneath; keep "open the task" |
+| Quote requests (RFQ) | delete | only when no purchase came from it; its requests open again |
+| Supplier reviews | delete | score recomputed |
+| Accounting years | edit | name and dates while unlocked, no overlap |
+| Manual journals | edit, delete | journals are append-only in the database: edit = reverse + new entry, delete = reverse; hide the pair by default |
+| Goods received | edit, delete | stock layers, PO received/open quantities, price and landed cost, vendor score; refuse when the goods are already used below zero |
+| Sale returns | edit, delete | lot quantity, stock item, credit on the sale, its linked refund payment, books |
+| Lot split / move / merge / spoiled / processed | edit, delete (undo) | quantities return to the parent; refuse when the child lot was sold, moved or loaded |
+| Trip temperature readings | edit, delete | typed ones; excursions and lot flags recomputed |
+| Worker money entries | edit and delete in Money too | same menu as People & access |
+| Sensor readings | delete a wrong one; edit marks it corrected (keep the raw value) | rollups and alerts follow |
+| Pump commands, alerts | delete = remove from the list | a command already sent is not undone; an alert comes back if its cause is still true |
+| Farm account name | owner edits it in Farm settings | `PATCH /v1/org/settings` {name}; the code stays |
+
+*B. Admin panel: add, edit and delete for every record*
+| Record | Today | To add |
+|---|---|---|
+| Farm accounts | add, edit, suspend | delete (reuse the owner's deletion flow with its grace period, typed code; super_admin only) |
+| Plans, countries, units | add, edit | delete, 409 `in_use` naming what uses it |
+| States and districts | all | check only |
+| Dropdown lists and their values | add, edit, deactivate, merge | delete, 409 `in_use` → offer merge or deactivate |
+| Crop and animal names (catalogue) | edit, merge | add button (POST exists), delete, 409 `in_use` → offer merge |
+
+**Tests**: one Go flow per part (each edit/delete with stock, balance and `ledger_drift` = 0 checked, plus a refusal), role matrix +
+platform-role rows for new routes, widget tests, screen matrix for new forms, journeys `harvest_sales`, `procurement`,
+`stock_spray`, `books_loans`, `admin` extended. Run suites split in parallel (4 databases); on Windows keep WSL awake while
+the test Postgres runs. **Done when** every row above works on screen, docs are updated, everything is committed.
 
 ## Progress
 - Phase 1–2 done; spec approved 2026-12-05 with edits (ZenoAgri, OpenWeatherMap with village→district,
@@ -1175,6 +1226,35 @@ that did not move stay the same (tests); no data, API or permission changes exce
   (`PATCH/DELETE /v1/stock-moves/:id`). Catalogue: no review queue, what a farm adds stays private to it; items shared
   before are private to their farm again. Tests: `TestGridAndStoreEdits`, `test/grid_store_edit_test.dart`, journeys
   `farm_map`, `admin`, `m14_b3`. Limits: entries booked after a corrected one keep the FIFO cost they had.
+- **Workers, members, products out, edit and delete everywhere (2026-12-25)**: migration 0043.
+  *Products*: the input-product list is gone for farmers and admins (catalogue kinds fertilizer/pesticide/fungicide/
+  herbicide/bio_input/seed, registration status, `items.catalog_id`, recall by product). A spray is a task of type spray
+  with store items as inputs; old records keep the product name and dose in their notes. With the labels went the checks
+  that hung on them: banned product, maximum dose, waiting period before harvest (PHI), re-entry (REI) and their alerts. The
+  spray approval rule and the protective-gear question stay. Livestock "product" (milk, eggs…) is unrelated and stays.
+  *People & access*: tabs Members · Workers · Roles · Attendance. Workers are added, edited and deleted here (with or
+  without their records); a worker's page edits and deletes money entries. Members are added on their own or picked from the workers. Attendance has
+  a day roster and a month calendar per worker (marks, totals, tap a day to correct).
+  *Edit/delete audit*: RULES §18 lists every record; added where missing: expenses, payments, sales, harvest lots, crop
+  batches, stage logs, scouting, schedules, nursery batches, suppliers, purchases, purchase requests, complaints, damage,
+  away days, meter readings, rain, incidents, waste.
+  *Roles audit*: 36 export/approve switches nothing checked are gone; nobody can give rights they do not hold; module names
+  translated; field workers can open the attendance roster (`/v1/attendance-roster`); Accountant template sees attendance.
+  Fixed on the way: multi-select chips in forms never stayed selected (cover-plan backups); deleting a lot left its weight
+  in the store item; re-marking a day wiped its overtime and notes.
+- **M16 done (2026-12-25)**: edit and delete for every record, one commit with the work above. Migration 0044. Every row of the M16
+  plan (RULES §18 is the table; API.md has a row per route marked M16). *Farm side*: plants, task lines, nursery entries, loan
+  payments, meter / weather / trip readings, irrigation, photo captions, RFQs, supplier reviews, accounting years, manual journals
+  (reversed; the pair is hidden, "Corrected entries" shows it), goods receipts (and receiving in one go), sale returns, lot
+  split / store / spoiled / processed / merge, worker money in Money too, pump commands and alerts off the list, the account's
+  name. *Admin*: delete for farm accounts (typed code, grace period), plans, countries, units, lists, values and catalogue names;
+  409 `in_use` names what uses it and the panel offers merge or deactivate; `built_in` protects what the code reads.
+  Fixed on the way: splitting a lot without choosing a grade failed (500); a split lot lost its stock item, so selling it left
+  the store too high; a wrong typed reading stayed in min/max of an old day; an "Edit…" entry in the admin lists did nothing;
+  inactive units could not be switched on again; deleting a loan payment raised an error on screen. Tests: `m16_test.go` (5 flows), `test/m16_test.dart`, 15 screens + 2 admin
+  screens in the matrix, journeys `harvest_sales`, `procurement`, `stock_spray`, `books_loans`, `admin`, `m13_b8` extended.
+  Tools: `frontend/tool/test_all.sh`, `backend/tool/test_api.sh` (suites side by side). Limit: entries booked
+  after a corrected one keep the FIFO cost they had. Open TODOs: none.
 - Before launch (owner): buy the India VPS, follow DEPLOYMENT.md, set
   `DEMO_ENABLED/DEMO_PASSWORD`, make the Play upload key, fill the Play forms from STORE.md.
 - M11 follow-up (2026-12-08): Lighthouse run (results in FRONTEND.md#web-performance): app perf 0 → mobile 58 /
@@ -1270,7 +1350,7 @@ that did not move stay the same (tests); no data, API or permission changes exce
   area first). Plant page done in M10c-B6 (long-press a plant on the grid → Open plant page).
   (15) Done in M10c-B6: select by variety, colour by yield this year (fifths by rank) and by last done task
   (`/v1/plots/:id/plant-stats`, loaded when picked; online only). Variety names: first 100 catalogue varieties.
-  (16) Done in M10c-B2. Role editor names modules by their API key ("Tasks assign"), not translated.
+  (16) Done in M10c-B2. Role editor names modules as the screens are named, en + hi (2026-12-25).
   (17) M3 scope cuts: multi-place records and activity lines done in M10c-B4, list filters match any place and `/v1/work-sync` carries targets + lines since M10c-B11; `sop_id` for M9. Done in M10c-B6: task page
   (edit title/type/status/priority/due/assignee/notes, delete, line list with remove; adding inputs/labour/machine/
   energy-fuel lines since M10c-B10), board + month calendar views, crop-batch create/edit + stage log (offline),

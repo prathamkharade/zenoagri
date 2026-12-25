@@ -61,7 +61,7 @@ var attachable = map[string][2]string{
 // (view / create / edit for delete) instead of documents.* (M10c-B6 observation photos; M13-B4 trip delivery photos).
 var fieldPhotos = map[string]bool{"observations": true, "activities": true, "trips": true}
 
-var photoAction = map[string]string{"view": "view", "create": "create", "delete": "edit"}
+var photoAction = map[string]string{"view": "view", "create": "create", "edit": "edit", "delete": "edit"}
 
 // attachGate is the route gate: documents.<action>, or the action on one of the field-record modules.
 // The handler then checks the exact entity with canAttach.
@@ -262,6 +262,62 @@ func (m *Module) createAttachment(c fiber.Ctx) error {
 	}
 	return c.Status(201).JSON(fiber.Map{"id": id, "entity": in.Entity, "entity_id": in.EntityID, "media_id": in.MediaID,
 		"document_id": in.DocumentID, "caption": in.Caption})
+}
+
+// updateAttachment: PATCH /v1/attachments/:id {caption}. The file itself is replaced by deleting it and adding another.
+func (m *Module) updateAttachment(c fiber.Ctx) error {
+	id, err := idParam(c)
+	if err != nil {
+		return err
+	}
+	var in struct {
+		Caption *string `json:"caption"`
+	}
+	if err := json.Unmarshal(c.Body(), &in); err != nil {
+		return httpx.Err(400, "bad_request", "Malformed request body")
+	}
+	if in.Caption == nil {
+		return validation(map[string]string{"caption": "required"})
+	}
+	caption := strings.TrimSpace(*in.Caption)
+	if len([]rune(caption)) > 200 {
+		return validation(map[string]string{"caption": "too_long"})
+	}
+	org, by := httpx.OrgID(c), httpx.UserID(c)
+	tx, err := m.d.DB.Begin(c)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback(c)
+	var entity string
+	var entityID uuid.UUID
+	err = tx.QueryRow(c, `SELECT entity, entity_id FROM attachments WHERE id=$1 AND org_id=$2 AND deleted_at IS NULL FOR UPDATE`, id, org).Scan(&entity, &entityID)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return httpx.ErrNotFound
+	}
+	if err != nil {
+		return err
+	}
+	if !canAttach(c, entity, "edit") {
+		return perm.ErrDenied
+	}
+	if _, err := m.target(c, entity, entityID); err != nil { // the row it hangs on must be visible to the caller
+		var ae *httpx.APIError
+		if errors.As(err, &ae) {
+			return httpx.ErrNotFound
+		}
+		return err
+	}
+	if _, err := tx.Exec(c, `UPDATE attachments SET caption=$3, updated_by=$4, version=version+1 WHERE id=$1 AND org_id=$2`, id, org, caption, by); err != nil {
+		return err
+	}
+	if err := history.Record(c, tx, history.Entry{OrgID: org, Entity: "attachments", EntityID: id, Op: "update", By: by, Diff: map[string]any{"caption": caption}}); err != nil {
+		return err
+	}
+	if err := tx.Commit(c); err != nil {
+		return err
+	}
+	return c.JSON(fiber.Map{"id": id, "entity": entity, "entity_id": entityID, "caption": caption})
 }
 
 func (m *Module) deleteAttachment(c fiber.Ctx) error {

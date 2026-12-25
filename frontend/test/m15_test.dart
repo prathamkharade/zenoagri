@@ -33,6 +33,9 @@ class _Money extends MoneyRepository {
       const PageData([]);
 
   @override
+  Future<MoneyRow> get(String path) async => MoneyRow({'items': <Map<String, dynamic>>[]});
+
+  @override
   Future<Map<String, String>> attendanceOn(String day) async => const {};
 }
 
@@ -71,6 +74,7 @@ const _l10n = [
 
 const _owner = {
   'people.view',
+  'attendance.view',
   'attendance.create',
   'expenses.view',
   'payments.view',
@@ -86,6 +90,7 @@ Widget _app(Widget home, Set<String> codes) => ProviderScope(
   overrides: [
     moneyRepositoryProvider.overrideWithValue(_Money()),
     orgAccessProvider.overrideWith(() => _Access(codes)),
+    authControllerProvider.overrideWith(() => _Admin('none')),
   ],
   child: MaterialApp(localizationsDelegates: _l10n, supportedLocales: AppLocalizations.supportedLocales, home: home),
 );
@@ -104,17 +109,17 @@ void main() {
     expect(find.byKey(const Key('money-add-budget')), findsOneWidget, reason: 'the Budgets tab has its add button');
   });
 
-  testWidgets('Team with attendance.create only: just the roster, no tab bar', (t) async {
-    await t.pumpWidget(_app(const TeamPage(), {'attendance.create'}));
+  testWidgets('Team with attendance only: just the roster, no tab bar', (t) async {
+    await t.pumpWidget(_app(const TeamPage(), {'attendance.view', 'attendance.create'}));
     await t.pumpAndSettle();
     expect(find.byType(TabBar), findsNothing);
     expect(find.text('No workers yet'), findsOneWidget, reason: 'the roster (empty crew)');
   });
 
-  testWidgets('Team for an owner: three tabs', (t) async {
+  testWidgets('Team for an owner: four tabs', (t) async {
     await t.pumpWidget(_app(const TeamPage(), _owner));
     await t.pumpAndSettle();
-    for (final k in ['members', 'roles', 'attendance']) {
+    for (final k in ['members', 'workers', 'roles', 'attendance']) {
       expect(find.byKey(Key('team-tab-$k')), findsOneWidget, reason: k);
     }
   });
@@ -131,7 +136,7 @@ void main() {
     expect(books.visible((c) => c == 'ledger.view'), isTrue);
     expect(books.visible((c) => c == 'ledger.view', seeMoney: false), isFalse);
     final team = moreEntries.firstWhere((e) => e.key == 'more-team');
-    expect(team.visible((c) => c == 'attendance.create'), isTrue, reason: 'attendance lives in Team');
+    expect(team.visible((c) => c == 'attendance.view'), isTrue, reason: 'attendance lives in Team');
   });
 
   test('old Books links go to More › Books; Money tab opens for any of its tabs', () {

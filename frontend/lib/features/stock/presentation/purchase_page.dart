@@ -6,7 +6,10 @@ import 'package:printing/printing.dart';
 import '../../../app/theme/app_theme.dart';
 import '../../../core/access/org_access.dart';
 import '../../../core/network/api_client.dart';
+import '../../../core/network/api_exception.dart';
 import '../../../l10n/gen/app_localizations.dart';
+import '../../../shared/data/entity_api.dart';
+import '../../../shared/widgets/confirm.dart';
 import '../../../shared/widgets/paged_list_view.dart';
 import '../../ledger/presentation/books_widgets.dart';
 import '../application/stock_controllers.dart';
@@ -57,6 +60,21 @@ class PurchasePage extends ConsumerWidget {
       appBar: AppBar(
         title: Text(po == null ? l.pc_purchase : '${po['po_no'] ?? po['party_name'] ?? l.pc_purchase}'),
         actions: [
+          if (po != null && const ['draft', 'cancelled', 'rejected'].contains(po['status']) && ref.watch(canProvider('purchases.delete')))
+            IconButton(
+              key: const Key('po-delete'),
+              tooltip: l.deletePurchase,
+              icon: const Icon(Icons.delete_outline),
+              onPressed: () async {
+                if (!await confirmDelete(context, title: l.deletePurchase) || !context.mounted) return;
+                try {
+                  await ref.read(entityApiProvider).delete('/v1/purchases/${po['id']}');
+                  if (context.mounted) Navigator.of(context).pop();
+                } catch (e) {
+                  if (context.mounted) showError(context, ApiException.from(e).message);
+                }
+              },
+            ),
           if (po != null && po['po_no'] != null)
             IconButton(
               key: const Key('po-print'),
@@ -171,7 +189,35 @@ class PurchasePage extends ConsumerWidget {
                       ),
                     ),
                   if (receipts.isNotEmpty) ReportHeading(l.pc_receipts),
-                  for (final r in receipts) _ReceiptCard(receipt: r, canEdit: canEdit, onChanged: () => _reload(ref)),
+                  for (final r in receipts)
+                    _ReceiptCard(
+                      receipt: r,
+                      canEdit: canEdit,
+                      onEdit: canEdit || ref.watch(canProvider('stock.edit'))
+                          ? () async {
+                              if (await showReceiptDialog(context, ref, j, old: r) && context.mounted) await _reload(ref);
+                            }
+                          : null,
+                      onDelete: _canUndo(ref)
+                          ? () => _undo(context, ref, '$_path/receipts/${r['id']}', l.deleteReceipt)
+                          : null,
+                      onChanged: () => _reload(ref),
+                    ),
+                  // received in one go (no goods receipt): taken back here
+                  if (receipts.isEmpty && (status == 'received' || status == 'paid') && _canUndo(ref))
+                    Padding(
+                      padding: const EdgeInsets.all(Tokens.md),
+                      child: Align(
+                        alignment: AlignmentDirectional.centerStart,
+                        child: OutlinedButton.icon(
+                          key: const Key('po-undo-receive'),
+                          style: OutlinedButton.styleFrom(minimumSize: const Size(0, Tokens.touch)),
+                          icon: const Icon(Icons.undo),
+                          label: Text(l.undoReceive),
+                          onPressed: () => _undo(context, ref, '$_path/receive', l.undoReceive),
+                        ),
+                      ),
+                    ),
                 ],
               ),
             ),
@@ -179,6 +225,13 @@ class PurchasePage extends ConsumerWidget {
         },
       ),
     );
+  }
+
+  bool _canUndo(WidgetRef ref) => ref.watch(canProvider('purchases.delete')) || ref.watch(canProvider('stock.delete'));
+
+  Future<void> _undo(BuildContext context, WidgetRef ref, String path, String title) async {
+    final l = AppLocalizations.of(context);
+    if (await deleteRow(context, ref, path, title: title, body: l.deleteReceiptBody)) await _reload(ref);
   }
 
   Future<String?> _pickDate(BuildContext context, String help) async {
@@ -227,7 +280,8 @@ class PurchasePage extends ConsumerWidget {
 }
 
 class _ReceiptCard extends ConsumerWidget {
-  const _ReceiptCard({required this.receipt, required this.canEdit, required this.onChanged});
+  const _ReceiptCard({required this.receipt, required this.canEdit, required this.onChanged, this.onEdit, this.onDelete});
+  final VoidCallback? onEdit, onDelete;
   final Map<String, dynamic> receipt;
   final bool canEdit;
   final VoidCallback onChanged;
@@ -245,7 +299,14 @@ class _ReceiptCard extends ConsumerWidget {
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            Text('${receipt['no']} · ${receipt['date']}', style: Theme.of(context).textTheme.titleSmall),
+            Row(
+              children: [
+                Expanded(
+                  child: Text('${receipt['no']} · ${receipt['date']}', style: Theme.of(context).textTheme.titleSmall),
+                ),
+                EditDeleteMenu(key: Key('receipt-menu-${receipt['no']}'), onEdit: onEdit, onDelete: onDelete),
+              ],
+            ),
             for (final x in rowsOf(receipt['lines']))
               Text(
                 [
@@ -283,6 +344,17 @@ class _ReceiptCard extends ConsumerWidget {
                         if (await showReviewDialog(context, ref, rv)) onChanged();
                       },
                     ),
+                  if (ref.watch(canProvider('purchases.delete')))
+                    TextButton.icon(
+                      key: Key('review-delete-${receipt['no']}'),
+                      icon: const Icon(Icons.delete_outline),
+                      label: Text(l.deleteReview),
+                      onPressed: () async {
+                        if (await deleteRow(context, ref, '/v1/vendor-reviews/${rv['id']}', title: l.deleteReview, body: l.deleteReviewBody)) {
+                          onChanged();
+                        }
+                      },
+                    ),
                 ],
               ),
               Text(
@@ -306,20 +378,27 @@ final _num = FilteringTextInputFormatter.allow(RegExp(r'[0-9.,]'));
 
 /// Goods received against a purchase: per line, the quantity that arrived and how much of it was rejected
 /// (with a reason). Goes through the Outbox (works offline). True when saved or queued.
-Future<bool> showReceiptDialog(BuildContext context, WidgetRef ref, Map<String, dynamic> po) async {
+/// [old] corrects a receipt: what it says now is filled in; a line left empty is taken off it (online only).
+Future<bool> showReceiptDialog(BuildContext context, WidgetRef ref, Map<String, dynamic> po, {Map<String, dynamic>? old}) async {
   final l = AppLocalizations.of(context);
   final lines = rowsOf(po['lines']);
-  final recv = [for (final _ in lines) TextEditingController()];
-  final rej = [for (final _ in lines) TextEditingController()];
-  final reason = [for (final _ in lines) TextEditingController()];
-  final notes = TextEditingController();
+  final was = {for (final x in rowsOf(old?['lines'])) x['purchase_line_id']: x};
+  String had(Map<String, dynamic> x, String k) {
+    final v = was[x['id']]?[k];
+    return v == null || v == 0 ? '' : (v is num ? fmtQ(v) : '$v');
+  }
+
+  final recv = [for (final x in lines) TextEditingController(text: had(x, 'qty_received'))];
+  final rej = [for (final x in lines) TextEditingController(text: had(x, 'qty_rejected'))];
+  final reason = [for (final x in lines) TextEditingController(text: had(x, 'reason'))];
+  final notes = TextEditingController(text: '${old?['notes'] ?? ''}');
   String? error;
-  var date = ymd(DateTime.now());
+  var date = '${old?['date'] ?? ymd(DateTime.now())}';
   final saved = await showDialog<bool>(
     context: context,
     builder: (dc) => StatefulBuilder(
       builder: (dc, set) => AlertDialog(
-        title: Text(l.pc_addReceipt),
+        title: Text(old == null ? l.pc_addReceipt : l.editReceipt),
         scrollable: true,
         content: Column(
           mainAxisSize: MainAxisSize.min,
@@ -393,6 +472,15 @@ Future<bool> showReceiptDialog(BuildContext context, WidgetRef ref, Map<String, 
                 return;
               }
               try {
+                if (old != null) {
+                  await ref.read(entityApiProvider).patchAt('/v1/purchases/${po['id']}/receipts/${old['id']}', {
+                    'date': date,
+                    'lines': body,
+                    'notes': notes.text.trim(),
+                  });
+                  if (dc.mounted) Navigator.pop(dc, true);
+                  return;
+                }
                 final res = await ref.read(procurementRepositoryProvider).receipt('${po['id']}', {
                   'date': date,
                   'lines': body,

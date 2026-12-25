@@ -39,8 +39,8 @@ Every run has a hard time limit. If a run is not finished inside its limit, stop
 |---|---|---|---|---|
 | Go unit | every change | `go test ./internal/<pkg>/...` | seconds | 2 min |
 | Screen sizes | any UI change | `flutter test test/responsive_test.dart` (every farmer screen and its dialogs, incl. farm map edit mode and Records, × 9 sizes 320×568 → 1920×1080 incl. 568×320 and 1280×800 landscape × text 1.0/1.5/Hindi 1.3, plus a dark-theme pass (`AppTheme.dark()`) at 360×800 and 1920×1080; fails on overflow or a hidden key control; dark screenshot tour: `DARK_TOUR=<dir> flutter test test/responsive_test.dart --plain-name dark` writes a PNG per screen with the real fonts and icons) + `test/theme_test.dart` (contrast: both schemes, `StatusColors`, plot-grid markers and their black/white labels, painter colours on dark surfaces) + `test/admin_responsive_test.dart` (admin panel: tabs, farm detail, enrol, merge, lookups with 25 lists × 9 sizes × text 1.0/1.5) | 90 s | 3 min |
-| Flutter unit/widget | every Flutter change | `flutter test test/<file>` · all: `flutter test` | < 1 min | 3 min |
-| API end-to-end (all milestones) | backend changes, end of milestone | `TEST_DATABASE_URL=… go test -count=1 -p 1 ./...` (DB: Postgres 18; M10 sensors: `-run TestSensorsFlow ./internal/server/`, ~6 s; M10b automation: `-run TestAutomationFlow`, ~5 s; M10c-B8 Ask your farm / vendor clouds / timed stops: `-run TestIntegrationsAIB8`, ~4 s, fake Claude + vendor servers; live OWM: `OPENWEATHER_API_KEY=… go test -run OWMLive ./internal/weather`) | ~65 s | 5 min |
+| Flutter unit/widget | every Flutter change | `flutter test test/<file>` · all: `bash frontend/tool/test_all.sh` (the screen matrix cut into slices that run side by side; `screens` / `rest` for one half, `NAME='M16'` for matching tests) | < 1 min; all ~4 min | 5 min |
+| API end-to-end (all milestones) | backend changes, end of milestone | `bash backend/tool/test_api.sh` (every test on its own copy of a migrated in-memory database, side by side, + route coverage; `… TestM16` for matching ones), or one after another: `TEST_DATABASE_URL=… go test -count=1 -p 1 ./...` (DB: Postgres 18; M10 sensors: `-run TestSensorsFlow ./internal/server/`, ~6 s; M10b automation: `-run TestAutomationFlow`, ~5 s; M10c-B8 Ask your farm / vendor clouds / timed stops: `-run TestIntegrationsAIB8`, ~4 s, fake Claude + vendor servers; live OWM: `OPENWEATHER_API_KEY=… go test -run OWMLive ./internal/weather`) | ~1 min | 5 min |
 | Device end-to-end, one milestone | end of each batch (M13-B4 on) | `E2E_TEST=m13_b5 bash frontend/tool/e2e_android.sh` (`integration_test/m13_b<n>_test.dart`: own farm by API, owner signs in, only that batch's steps; m13_b4 trips, m13_b5 nursery + weather damage, m13_b6 bills + solar + market prices, m13_b7 visitor register, m13_b8 books reports + account ledger + journal reversal + manual market price, m14_b2 Today cards + one of each Record entry found in its list; `E2E_TEST=calc`: one batch with known numbers end to end, FIFO through a transfer, unpriced energy at the org rate, planned work excluded, sale discount + return, Insights card cost/kg · revenue/kg · profit, weeks = batch cost, books balanced — run after changing any cost/revenue/stock/ledger formula) | ~1 min + build | 20 min |
 | Device end-to-end, one journey | a fix in one area, a failed journey | `E2E_ONLY=livestock bash frontend/tool/e2e_android.sh` (names below; several: `E2E_ONLY=insights,roles`) | 1–5 min + build | 20 min |
 | Device end-to-end, regression (every journey) | before a release / when shared flows change — not per fix | `bash frontend/tool/e2e_android.sh`; after fixing what failed, `E2E_RESUME=1 bash frontend/tool/e2e_android.sh` runs only the journeys not yet passed | ~15 min + build (23 journeys, 2026-12-23) | 60 min (`E2E_TIMEOUT`) |
@@ -64,21 +64,21 @@ only the open journeys run again (then once more without it before a release, to
 
 | Journey (`E2E_ONLY=`) | File | Covers |
 |---|---|---|
-| `admin` | `journeys/j01_admin.dart` | admin TOTP sign-in, enrol two farms (UI), forced password change, roles/members + cross-org 404, a farm's own catalogue item stays private, lookup add/rename |
+| `admin` | `journeys/j01_admin.dart` | admin TOTP sign-in, enrol two farms (UI), forced password change, roles/members + cross-org 404, a farm's own catalogue item stays private, lookup add/rename, a value in use → deactivate, free → deleted |
 | `farm_map` | `j15_farm_map.dart` | map editor by touch: 7-corner block, road line, wells placed and dragged, reshape, rename, delete + Undo, plants by row/plant range, a gap planted again, side text, row 1 at the bottom, grid started over |
 | `farm_map_many` | `j16_farm_map_many.dart` | a crowded map: 2 farms, 4 blocks, 12 fields, plots, one of every building/well type; everything dragged around everything else at each level, zoomed too; owners follow, the other farm untouched |
 | `farm_tasks` | `j02_farm_tasks.dart` | add farm (UI), + Record a task, Today overdue, tick done, Work list |
-| `stock_spray` | `j03_stock_spray.dart` | Store item, purchase approval + receive, FIFO spray input, PHI blocks harvest (API + UI), PPE prompt |
-| `money_workers` | `j04_money_workers.dart` | worker, advance / paid back ledger, attendance |
-| `harvest_sales` | `j05_harvest_sales.dart` | harvest lot, scan code → trace, QR label, sale, sale-line trace |
+| `stock_spray` | `j03_stock_spray.dart` | Store item, purchase approval + receive, FIFO spray input, PPE prompt, a done task's input corrected |
+| `money_workers` | `j04_money_workers.dart` | worker added in People & access, advance / paid back, attendance day + calendar correction, entry edited, login given and deleted, worker deleted with records |
+| `harvest_sales` | `j05_harvest_sales.dart` | harvest lot, scan code → trace, QR label, sale, sale-line trace, sale corrected and deleted, spoiled weight corrected and taken back, return corrected and deleted |
 | `machines_weather` | `j06_machines_weather.dart` | tractor, pump on one field, search + place filter, Vendors & parties opens and filters, hours reading opens service, breakdown, rain, asset page, meter chart |
 | `insights` | `j07_insights.dart` | cost/kg, missing-area reason, low-stock alert ack, global search |
 | `cover_records` | `j08_cover_records.dart` | cover plan + away moves the task, incident, risk |
 | `sensors_pump` | `j09_sensors_pump.dart` | soil sensor token + dry alert, pump interlocks (block, confirm, auto stop, audit), device pages |
 | `settings_pages` | `j10_settings_pages.dart` | role rename, digest off, threshold, budget, Work board + task rename, crop batch page |
 | `livestock` | `j11_livestock.dart` | the whole M12 livestock walk, module on/off |
-| `books_loans` | `j12_books_loans.dart` | Ask not set up, trial balance, journal, year close/reopen, loan + prepayment, insurance |
-| `procurement` | `j13_procurement.dart` | RFQ to three suppliers, award lowest landed cost → PO, partial/late receipts score |
+| `books_loans` | `j12_books_loans.dart` | Ask not set up, trial balance, journal, year close/reopen, loan + prepayment, insurance, journal corrected, year renamed, prepayment corrected |
+| `procurement` | `j13_procurement.dart` | RFQ to three suppliers, award lowest landed cost → PO, partial/late receipts score, RFQ delete refused, goods receipt corrected and deleted |
 | `roles` | `j14_roles.dart` | field worker / viewer / accountant on the phone |
 | `m13_b4` … `m14_b4`, `calc` | `m*_test.dart`, `calc_test.dart` | the batch files (row above); each also runs alone with `E2E_TEST=<name>` |
 

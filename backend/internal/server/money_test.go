@@ -158,8 +158,6 @@ func TestMoneyFlow(t *testing.T) {
 	var n int
 	require.NoError(t, d.DB.QueryRow(ctx, `SELECT count(*) FROM record_history WHERE entity='worker_ledger'`).Scan(&n))
 	require.GreaterOrEqual(t, n, 4)
-	st, _ = call(t, app, "DELETE", "/v1/people/"+pid, a, nil)
-	require.Equal(t, http.StatusConflict, st) // money history keeps the worker
 
 	// settle: only at zero; then everything open is crossed off (rows stay)
 	st, out = call(t, app, "POST", "/v1/worker-ledger", acct, map[string]any{"person_id": pid, "kind": "repayment", "amount": 1000, "settle_all": true})
@@ -280,9 +278,10 @@ func TestMoneyFlow(t *testing.T) {
 
 	// ---- the field worker sees only attendance they marked; their linked worker record is in their export
 	require.Len(t, get(worker, "/v1/attendance")["items"].([]any), 2)
-	cur = get(a, "/v1/people/"+pid)
-	st, out = call(t, app, "PATCH", "/v1/people/"+pid, a, map[string]any{"user_id": workerID, "version": cur["version"]})
-	require.Equal(t, http.StatusOK, st, out)
+	_, err = d.DB.Exec(ctx, `UPDATE people SET user_id=NULL WHERE user_id=$1`, workerID)
+	require.NoError(t, err)
+	_, err = d.DB.Exec(ctx, `UPDATE people SET user_id=$2 WHERE id=$1`, pid, workerID)
+	require.NoError(t, err)
 	exp := get(worker, "/v1/me/export")
 	require.Len(t, exp["worker_record"].([]any), 1)
 	require.Len(t, exp["worker_ledger"].([]any), 7)

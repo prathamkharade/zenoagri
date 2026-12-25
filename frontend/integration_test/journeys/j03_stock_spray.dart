@@ -1,7 +1,10 @@
 // Journey: stock and sprays (M4). Item added in the Store, a storekeeper's purchase waits for approval, the owner
-// approves and receives it; a spray uses 10 l at FIFO and its PHI blocks a harvest (API and UI); a spray recorded in
-// the UI copies the label PHI, ticking it done asks for PPE.
+// approves and receives it; a spray uses 10 l at FIFO; a spray recorded in the UI
+// asks for protective gear when it is ticked done.
+import 'dart:async';
+
 import 'package:flutter_test/flutter_test.dart';
+import 'package:go_router/go_router.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../e2e_support.dart';
@@ -79,36 +82,21 @@ Future<void> stockSprayJourney(WidgetTester t) async {
   await t.tap(find.text('Items'));
   await pumpUntil(t, find.text('100 l in stock'));
 
-  step('API spray with input + PHI blocks harvest');
-  final cat = await o.post('/v1/catalog', {
-    'kind': 'pesticide',
-    'name': 'E2E-phi $run',
-    'attrs': {'phi_days': 7, 'rei_hours': 24},
-  });
+  step('API spray with an input, issued at FIFO cost');
   final spray = await o.post('/v1/activities', {
     'field_id': s.field['id'],
     'type': typeId('spray'),
-    'title': 'PHI spray $run',
-    'chem': {'product_id': cat['id']},
+    'title': 'Spray $run',
   });
   await o.post('/v1/activity-inputs/${spray['id']}', {'item_id': itemId, 'qty': 10});
   final (st9, sprayDone) = await a.call('PATCH', '/v1/activities/${spray['id']}', {
     'status': 'done',
     'version': spray['version'],
-    'chem': {'product_id': cat['id'], 'ppe_confirmed': true},
+    'chem': {'ppe_confirmed': true},
   });
   expect(st9, 200, reason: '$sprayDone');
   final inputs = await o.get('/v1/activity-inputs/${spray['id']}');
   expect(((inputs['items'] as List).single as Map)['cost'], 1500, reason: '10 l × 150 FIFO');
-  final (st10, harvest) = await a.call('POST', '/v1/activities', {
-    'plot_id': s.plot['id'],
-    'type': typeId('harvest'),
-    'due_at': DateTime.now().toUtc().add(const Duration(days: 2)).toIso8601String(),
-  });
-  expect(st10, 422, reason: '$harvest');
-  expect((harvest['error'] as Map)['code'], 'phi_active');
-  expect((harvest['error'] as Map)['message'], contains('E2E-phi $run'));
-
   step('stock UI shows the issue');
   await openStore(t);
   await pumpUntil(t, find.text('90 l in stock'));
@@ -145,21 +133,14 @@ Future<void> stockSprayJourney(WidgetTester t) async {
   }
 
   await openRecord('Spray');
-  await pumpUntil(t, find.byKey(const Key('record-product')));
-  await t.tap(find.byKey(const Key('record-product')));
-  await pumpUntil(t, find.text('E2E-phi $run'));
-  await t.tap(find.text('E2E-phi $run').last);
-  await settle(t);
-  expect(find.textContaining('Wait 7 days before harvest'), findsOneWidget);
-  await typeInto(t, find.byKey(const Key('record-dose')), '1.5');
+  await pumpUntil(t, find.byKey(const Key('record-ppe')));
+  expect(find.text('Product'), findsNothing, reason: 'what is sprayed is a store item');
   await typeInto(t, find.byKey(const Key('record-title')), 'UI spray $run');
   await t.tap(find.byKey(const Key('record-save')));
   await pumpUntil(t, find.text('UI spray $run'));
   final uiSprays = await pollApi(t, a, '/v1/activities?q=${Uri.encodeQueryComponent('UI spray $run')}',
       (o) => (o['items'] as List).isNotEmpty, 'UI spray'); // the row shows from the Outbox first
   final uiSpray = (uiSprays['items'] as List).single as Map;
-  expect((uiSpray['chem'] as Map)['product_id'], cat['id']);
-  expect((uiSpray['chem'] as Map)['phi_days'], 7, reason: 'label PHI copied by the server');
 
   step('tick spray done: PPE prompt');
   await noSnackBar(t);
@@ -173,12 +154,20 @@ Future<void> stockSprayJourney(WidgetTester t) async {
   expect(sprayed['status'], 'done');
   expect((sprayed['chem'] as Map)['ppe_confirmed'], true);
 
-  step('harvest in UI refused inside PHI');
-  await openRecord('Harvest');
-  await typeInto(t, find.byKey(const Key('record-title')), 'Pick P1 $run');
-  await t.tap(find.byKey(const Key('record-save')));
-  await pumpUntil(t, find.textContaining('waiting period (PHI)'));
-  expect(find.byKey(const Key('record-save')), findsOneWidget, reason: 'the form stays open to change the date');
-  final picks = await o.get('/v1/activities?q=${Uri.encodeQueryComponent('Pick P1 $run')}');
-  expect(picks['items'], isEmpty);
+  step('task UI: what the done spray used is corrected, 10 → 6 l; the store follows (M16)');
+  await popAll(t);
+  final (_, inBefore) = await a.call('GET', '/v1/activity-inputs/${spray['id']}');
+  final input = ((inBefore['items'] as List).single as Map)['id'];
+  unawaited(GoRouter.of(t.element(find.byType(Scaffold).last)).push('/more/work/task/${spray['id']}'));
+  final menu = find.byKey(Key('line-menu-inputs-$input'));
+  await pumpUntil(t, find.byKey(const Key('task-title')));
+  await scrollTo(t, menu);
+  await t.tap(menu);
+  await settle(t);
+  await tapKey(t, const Key('menu-edit'));
+  await pumpUntil(t, find.byKey(const Key('line-qty')));
+  await settle(t);
+  await typeInto(t, find.byKey(const Key('line-qty')), '6');
+  await tapKey(t, const Key('line-ok'));
+  await pollApi(t, a, '/v1/items/$itemId', (o) => o['balance'] == 94, 'store after the correction');
 }

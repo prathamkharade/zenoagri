@@ -107,6 +107,7 @@ func Register(group func(prefix string) fiber.Router, d *kit.Deps) {
 	// documents.<action>, or for field records (observation/task photos) that record's own module (attachGate).
 	r.Get("/", attachGate("view"), m.listAttachments)
 	r.Post("/", attachGate("create"), m.createAttachment)
+	r.Patch("/:id", attachGate("edit"), m.updateAttachment)
 	r.Delete("/:id", attachGate("delete"), m.deleteAttachment)
 }
 

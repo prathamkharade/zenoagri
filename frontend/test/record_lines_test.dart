@@ -63,8 +63,6 @@ class _Farm extends FarmRepository {
     },
   ];
   @override
-  Future<List<Map<String, dynamic>>> chemProducts() async => const [];
-  @override
   Future<int> sync() async => 0;
 }
 

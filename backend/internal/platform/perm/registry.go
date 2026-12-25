@@ -23,27 +23,29 @@ type Module struct {
 }
 
 var (
-	crud    = []string{View, Create, Edit, Delete, Export}
-	crudApp = []string{View, Create, Edit, Delete, Approve, Export}
+	crud    = []string{View, Create, Edit, Delete}
+	crudExp = []string{View, Create, Edit, Delete, Export} // has a CSV export (insights/export.go)
 )
 
-// Registry lists every module. Add a module here in the milestone that adds its endpoints.
+// Registry lists every module. Add a module here in the milestone that adds its endpoints. List only actions a route
+// checks: a switch in the role editor that does nothing misleads the owner (TestPermissionCodesUsed). Approvals of every
+// kind are decided with approvals.approve.
 var Registry = []Module{
 	{"structure", "farm", crud, false},
 	{"plants", "farm", crud, false},
 	{"crops", "farm", crud, false},
 	{"observations", "farm", crud, false},
-	{"activities", "work", crudApp, false},
+	{"activities", "work", crudExp, false},
 	{"tasks_assign", "work", []string{View, Create, Edit}, false},
-	{"harvest", "work", crud, false},
+	{"harvest", "work", crudExp, false},
 	{"stock", "stock", crud, false},
 	{"catalog", "stock", []string{View, Create}, false}, // shared catalogue: search + add private items
-	{"purchases", "stock", crudApp, true},
+	{"purchases", "stock", crud, true},
 	{"parties", "stock", crud, false},
 	{"trips", "stock", crud, false}, // M13-B4: trips, loads, cold chain, delivery proof (freight amounts need see_money)
-	{"sales", "money", crudApp, true},
-	{"expenses", "money", crudApp, true},
-	{"payments", "money", crudApp, true},
+	{"sales", "money", crudExp, true},
+	{"expenses", "money", crudExp, true},
+	{"payments", "money", crud, true},
 	{"budgets", "money", crud, true},
 	{"finance_records", "money", crud, true},
 	{"loans", "money", crud, true},                                           // M13-B2: loans, schedules (money moves through payments)
@@ -51,10 +53,10 @@ var Registry = []Module{
 	{"market", "money", crud, false},                                         // M13-B6: mandi prices (org rows private, api rows shared)
 	{"people", "people", crud, false},
 	{"attendance", "people", crud, false},
-	{"worker_money", "people", crudApp, true},
+	{"worker_money", "people", crud, true},
 	{"cover", "people", []string{View, Create, Edit, Delete}, false}, // cover plans + absences (M9)
 	{"visitors", "people", crud, false},                              // M13-B7: visitor register (gate check-in/out)
-	{"assets", "assets", crudApp, false},
+	{"assets", "assets", crud, false},
 	{"water", "assets", crud, false},
 	{"energy", "assets", crud, false},
 	{"weather", "assets", crud, false},
@@ -65,11 +67,11 @@ var Registry = []Module{
 	{"knowledge", "records", crud, false},
 	{"waste", "records", crud, false},
 	{"ecology", "records", crud, false},
-	{"livestock", "farm", crud, false}, // M12: herds, flocks, animals (optional module, off until switched on)
+	{"livestock", "farm", crudExp, false}, // M12: herds, flocks, animals (optional module, off until switched on)
 	{"compliance", "records", crud, false},
 	{"risks", "records", crud, false},
 	{"reports", "records", []string{View, Export}, false},
-	{"alerts", "records", []string{View, Edit}, false},
+	{"alerts", "records", []string{View, Edit, Delete}, false},
 	{"members", "admin", []string{View, Create, Edit, Delete}, false},
 	{"roles", "admin", []string{View, Create, Edit, Delete}, false},
 	{"approvals", "admin", []string{View, Approve}, false},
@@ -164,7 +166,7 @@ func Templates() []Template {
 				append(pick([]string{"catalog", "structure", "plants", "crops", "knowledge", "weather"}, []string{View}),
 					pick([]string{"livestock"}, []string{View, Create})...)...)},
 		{Name: "Accountant", SeeMoney: true, Visibility: "all",
-			Permissions: append(pick(moneyMods, nil), pick([]string{"people", "trips", "catalog", "reports", "documents", "alerts", "livestock"}, []string{View, Export})...)},
+			Permissions: append(pick(moneyMods, nil), pick([]string{"people", "attendance", "trips", "catalog", "reports", "documents", "alerts", "livestock"}, []string{View, Export})...)},
 		{Name: "Storekeeper", Visibility: "all",
 			Permissions: append(pick([]string{"stock", "parties", "catalog", "trips"}, rw), append(pick([]string{"purchases", "harvest", "assets"}, []string{View, Create}), "market.view")...)},
 		{Name: "Viewer", Visibility: "all", Permissions: pick(except(allMods, "members", "roles", "settings", "approvals"), []string{View})},

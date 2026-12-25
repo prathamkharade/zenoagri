@@ -30,7 +30,6 @@ type Module struct{ d *kit.Deps }
 
 func init() {
 	refs.Declare(refs.Lookup, refs.Column{Table: "items", Column: "category"})
-	refs.Declare(refs.Catalog, refs.Column{Table: "items", Column: "catalog_id"})
 }
 
 // Register mounts items, stock moves, parties, purchases and activity inputs.
@@ -68,7 +67,10 @@ func Register(group func(prefix string) fiber.Router, d *kit.Deps) {
 	r.Post("/:id/pay", perm.Require("purchases.edit"), m.payPurchase)
 	r.Post("/:id/cancel", perm.Require("purchases.edit"), m.cancelPurchase)
 	r.Post("/:id/order", perm.Require("purchases.edit"), m.orderPurchase)
-	r.Post("/:id/receipts", perm.Require("purchases.view"), m.createReceipt) // purchases.edit or stock.create, checked inside
+	r.Post("/:id/receipts", perm.Require("purchases.view"), m.createReceipt)        // purchases.edit or stock.create, checked inside
+	r.Patch("/:id/receipts/:rid", perm.Require("purchases.view"), m.updateReceipt)  // purchases.edit or stock.edit
+	r.Delete("/:id/receipts/:rid", perm.Require("purchases.view"), m.deleteReceipt) // purchases.delete or stock.delete
+	r.Delete("/:id/receive", perm.Require("purchases.view"), m.undoReceive)         // purchases.delete or stock.delete
 	r.Post("/:id/close", perm.Require("purchases.edit"), m.closePurchase)
 
 	// procurement (M13-B3)
@@ -97,11 +99,13 @@ func Register(group func(prefix string) fiber.Router, d *kit.Deps) {
 	r = group("/vendor-reviews")
 	r.Get("/", perm.Require("parties.view"), m.listReviews)
 	r.Patch("/:id", perm.Require("purchases.edit"), m.updateReview)
+	r.Delete("/:id", perm.Require("purchases.delete"), m.deleteReview)
 
 	// Under its own prefix: a second group on /activities would run the middleware twice.
 	r = group("/activity-inputs")
 	r.Get("/:id", perm.Require("activities.view"), m.listInputs)
 	r.Post("/:id", perm.Require("activities.edit"), m.addInput)
+	r.Patch("/:id/:input", perm.Require("activities.edit"), m.updateInput)
 	r.Delete("/:id/:input", perm.Require("activities.edit"), m.deleteInput)
 
 	approvals.OnDecision("purchases", decidePurchase)
@@ -155,7 +159,6 @@ func exists(ctx context.Context, q db.Querier, sql string, args ...any) (bool, e
 type itemIn struct {
 	Name         opt[string]    `json:"name"`
 	Category     opt[uuid.UUID] `json:"category"`
-	CatalogID    opt[uuid.UUID] `json:"catalog_id"`
 	Unit         opt[string]    `json:"unit"`
 	MinStock     opt[float64]   `json:"min_stock"`
 	ReorderQty   opt[float64]   `json:"reorder_qty"`
@@ -208,19 +211,6 @@ func (m *Module) checkItem(c fiber.Ctx, in *itemIn, creating bool) (map[string]a
 		v["unit"] = in.Unit.V
 	} else if creating {
 		f["unit"] = "required"
-	}
-	if in.CatalogID.Set {
-		if !in.CatalogID.Null {
-			ok, err := exists(c, m.d.DB, `SELECT 1 FROM catalog_items WHERE id=$1 AND merged_into IS NULL
-				AND (status='approved' OR (origin_org_id=$2 AND status='private'))`, in.CatalogID.V, org)
-			if err != nil {
-				return nil, err
-			}
-			if !ok {
-				f["catalog_id"] = "invalid"
-			}
-		}
-		v["catalog_id"] = in.CatalogID.val()
 	}
 	if in.StoreID.Set {
 		if !in.StoreID.Null {
@@ -314,7 +304,7 @@ func (m *Module) fetchItem(c fiber.Ctx, q db.Querier, id uuid.UUID) (json.RawMes
 var itemSpec = listquery.Spec{
 	Filters: map[string]listquery.Field{"low_stock": {Column: "(t.min_stock IS NOT NULL AND coalesce(s.balance,0) < t.min_stock)", Type: listquery.Bool},
 		"expiring": {Column: "coalesce(s.next_expiry <= org_today(t.org_id) + 30 AND s.balance > 0, false)", Type: listquery.Bool},
-		"category": {Column: "t.category", Type: listquery.UUID}, "catalog_id": {Column: "t.catalog_id", Type: listquery.UUID},
+		"category": {Column: "t.category", Type: listquery.UUID},
 		"store_id": {Column: "t.store_id", Type: listquery.UUID}},
 	Sorts:       map[string]listquery.Field{"name": {Column: "t.name", Type: listquery.Text}, "updated_at": {Column: "t.updated_at", Type: listquery.Time}},
 	DefaultSort: "name", IDColumn: "t.id", SearchColumn: "t.search", FuzzyColumn: "t.name",

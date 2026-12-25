@@ -259,11 +259,11 @@ func TestEndpointSweepB9(t *testing.T) {
 	}
 
 	// ---- catalogue: admin adds, reads and edits a shared item
-	item := req(admin, "POST", "/v1/admin/catalog", map[string]any{"kind": "fertilizer", "name": "Bio NPK"}, 201)
+	item := req(admin, "POST", "/v1/admin/catalog", map[string]any{"kind": "pest", "name": "Bio beetle"}, 201)
 	got := req(admin, "GET", "/v1/admin/catalog/"+item["id"].(string), nil, 200)
 	ed := req(admin, "PATCH", "/v1/admin/catalog/"+item["id"].(string), map[string]any{"brand": "Agro", "version": got["version"]}, 200)
 	require.Equal(t, "Agro", ed["brand"])
-	require.Equal(t, "approved", req(admin, "POST", "/v1/admin/catalog", map[string]any{"kind": "fertilizer", "name": "Zinc sulphate 21%"}, 201)["status"])
+	require.Equal(t, "approved", req(admin, "POST", "/v1/admin/catalog", map[string]any{"kind": "pest", "name": "Zinc beetle"}, 201)["status"])
 
 	// ---- admin: org detail, owners, owner password reset
 	org := req(admin, "GET", "/v1/admin/orgs/"+orgIDs[0], nil, 200)
@@ -292,7 +292,7 @@ func TestEndpointSweepB9(t *testing.T) {
 	require.Equal(t, "Bagmati Province", renamed["name"])
 	require.Equal(t, "NP-P3", renamed["code"], "code stays")
 	req(a, "PATCH", "/v1/admin/regions/"+npID, map[string]any{"name": "Mine"}, 403)
-	require.Equal(t, "region_in_use", errCode(req(admin, "DELETE", "/v1/admin/regions/"+npID, nil, 409)))
+	require.Equal(t, "in_use", errCode(req(admin, "DELETE", "/v1/admin/regions/"+npID, nil, 409)))
 	req(admin, "DELETE", "/v1/admin/regions/"+dist["id"].(string), nil, 204)
 	req(admin, "DELETE", "/v1/admin/regions/"+dist["id"].(string), nil, 404)
 	req(admin, "DELETE", "/v1/admin/regions/"+npID, nil, 204)

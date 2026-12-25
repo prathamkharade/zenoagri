@@ -147,7 +147,7 @@ func TestLateRoleCodesMigration(t *testing.T) {
 		require.NoError(t, d.DB.QueryRow(ctx, `SELECT r.permissions FROM roles r JOIN orgs o ON o.id=r.org_id WHERE o.code='oldfarm' AND r.name=$1`, role).Scan(&c))
 		return c
 	}
-	require.Subset(t, codes("Manager"), []string{"automation.create", "catalog.view", "compliance.export"})
+	require.Subset(t, codes("Manager"), []string{"automation.create", "catalog.view", "compliance.edit"})
 	require.Contains(t, codes("Viewer"), "automation.view")
 	sup := codes("Supervisor")
 	require.Contains(t, sup, "catalog.create")

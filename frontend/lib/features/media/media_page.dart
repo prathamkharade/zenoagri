@@ -8,7 +8,10 @@ import '../../core/network/api_client.dart';
 import '../../core/network/api_exception.dart';
 import '../../core/pagination/paged.dart';
 import '../../l10n/gen/app_localizations.dart';
+import '../../shared/data/entity_api.dart';
+import '../../shared/widgets/confirm.dart';
 import '../../shared/widgets/paged_list_view.dart';
+import '../../shared/widgets/record_form.dart';
 
 class MediaItem {
   const MediaItem(this.json);
@@ -46,11 +49,6 @@ class MediaController extends PagedNotifier<MediaItem> {
     );
     await dio.post<void>('/v1/media/${body['id']}/complete');
     await refresh();
-  }
-
-  Future<void> delete(String id) async {
-    removeLocal((m) => m.id == id);
-    await ref.read(dioProvider).delete<void>('/v1/media/$id');
   }
 
   static String _mime(String? ext) => switch (ext?.toLowerCase()) {
@@ -136,7 +134,25 @@ class _MediaPageState extends ConsumerState<MediaPage> {
             title: Text(m.name, maxLines: 1, overflow: TextOverflow.ellipsis),
             subtitle: Text(m.status == 'ready' ? '${_fmt(m.size)} → ${_fmt(m.stored)} stored' : m.status),
             onTap: m.url == null ? null : () => launchUrl(Uri.parse(m.url!)),
-            trailing: IconButton(tooltip: AppLocalizations.of(context).delete, icon: const Icon(Icons.delete_outline), onPressed: () => ctrl.delete(m.id)),
+            trailing: EditDeleteMenu(
+              key: Key('file-menu-${m.id}'),
+              onEdit: () async {
+                final l = AppLocalizations.of(context);
+                final ok = await patchRow(
+                  context,
+                  ref,
+                  path: '/v1/media/${m.id}',
+                  title: l.renameFile,
+                  keyPrefix: 'file',
+                  row: {'name': m.name},
+                  fields: [FieldSpec('name', l.fileName, FieldKind.text, required: true)],
+                );
+                if (ok) await ctrl.refresh();
+              },
+              onDelete: () async {
+                if (await deleteRow(context, ref, '/v1/media/${m.id}')) await ctrl.refresh();
+              },
+            ),
           ),
         ),
       ),

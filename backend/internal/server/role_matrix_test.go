@@ -66,6 +66,31 @@ var roleMatrixNoPost = map[string]bool{"/v1/alerts": true, "/v1/approvals": true
 	"/v1/water-sources": true}
 var roleMatrixNoGet = map[string]bool{}
 
+// roleMatrixNested: routes that correct a record inside another (M16) and the codes of which one is enough; sees = the
+// view code without which the route answers 404.
+var roleMatrixNested = []struct {
+	method, path, sees string
+	any                []string
+}{
+	{"PATCH", "/v1/activity-inputs/:id/:id", "activities.view", []string{"activities.edit"}},
+	{"PATCH", "/v1/activity-lines/:id/labour/:id", "activities.view", []string{"activities.edit"}},
+	{"PATCH", "/v1/nursery-batches/:id/logs/:id", "crops.view", []string{"crops.edit"}},
+	{"PATCH", "/v1/trips/:id/readings/:id", "trips.view", []string{"trips.edit"}},
+	{"DELETE", "/v1/trips/:id/readings/:id", "trips.view", []string{"trips.edit"}},
+	{"PATCH", "/v1/purchases/:id/receipts/:id", "purchases.view", []string{"purchases.edit", "stock.edit"}},
+	{"DELETE", "/v1/purchases/:id/receipts/:id", "purchases.view", []string{"purchases.delete", "stock.delete"}},
+	{"DELETE", "/v1/purchases/:id/receive", "purchases.view", []string{"purchases.delete", "stock.delete"}},
+	{"DELETE", "/v1/vendor-reviews/:id", "purchases.view", []string{"purchases.delete"}},
+	{"DELETE", "/v1/rfqs/:id", "purchases.view", []string{"purchases.delete"}},
+	{"PATCH", "/v1/lots/:id/moves/:id", "harvest.view", []string{"harvest.edit"}},
+	{"DELETE", "/v1/lots/:id/moves/:id", "harvest.view", []string{"harvest.edit"}},
+	{"PATCH", "/v1/sales/:id/returns/:id", "sales.view", []string{"sales.edit"}},
+	{"DELETE", "/v1/sales/:id/returns/:id", "sales.view", []string{"sales.edit"}},
+	{"PATCH", "/v1/ledger/journals/:id", "ledger.view", []string{"ledger.edit"}},
+	{"DELETE", "/v1/ledger/journals/:id", "ledger.view", []string{"ledger.edit"}},
+	{"PATCH", "/v1/ledger/periods/:id", "ledger.view", []string{"ledger.edit"}},
+}
+
 // roleMatrixExports: CSV export entity -> the permission it needs (internal/insights/export.go).
 var roleMatrixExports = map[string]string{
 	"activities": "activities.export", "lots": "harvest.export", "sales": "sales.export", "expenses": "expenses.export",
@@ -178,6 +203,16 @@ func TestRoleMatrix(t *testing.T) {
 			checks++
 			if want != got || st >= 500 {
 				bad = append(bad, fmt.Sprintf("%-12s GET  /v1/export/%-16s %s=%v -> %d", tp.Name, entity, code, want, st))
+			}
+		}
+		// corrections on a record inside another (M16): refused = 403, permitted = 404 / 400 / 422
+		for _, x := range roleMatrixNested {
+			st, _ := probe(t, app, x.method, strings.ReplaceAll(x.path, ":id", missing), tok, map[string]any{"version": 1})
+			want := can(x.sees) && slices.ContainsFunc(x.any, can)
+			got := st != http.StatusForbidden && !(st == http.StatusNotFound && !can(x.sees))
+			checks++
+			if want != got || st >= 500 {
+				bad = append(bad, fmt.Sprintf("%-12s %-6s %-40s %v=%v -> %d", tp.Name, x.method, x.path, x.any, want, st))
 			}
 		}
 		// deciding an approval

@@ -257,7 +257,7 @@ areas in square metres unless a field says otherwise (1 acre = 4046.86 m², 1 he
 returns not_found or forbidden, this person may not see that part of the farm: say so plainly, and do not guess.
 If the records do not hold the answer, say what is missing. Be short and concrete: numbers with units, names of
 fields, crops and items as the records spell them. You are an AI assistant; say so if asked. Do not give
-pesticide doses or medical advice beyond what the farm's own records and product labels say.`
+pesticide doses or medical advice beyond what the farm's own records say.`
 
 type tool struct {
 	name, desc string

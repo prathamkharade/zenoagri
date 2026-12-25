@@ -60,7 +60,7 @@ section **#delete** ("Delete your account or farm", incl. a way without the app)
 for: `https://<host>/privacy.html#delete`. It mirrors DATA_CATALOG/COMPLIANCE: change them together.
 **Terms**: `backend/internal/legal/templates/terms.html` at `https://<host>/terms.html` (`TERMS_URL`): accounts and owner duties,
 acceptable use, data ownership/export, processing for the farm (DPA terms), plans with the 14-day grace then
-read-only, "not advice" (PHI/REI checks, AI answers), sensors/pumps safety, liability cap, ending the service (30-day
+read-only, "not advice" (AI answers, alerts), sensors/pumps safety, liability cap, ending the service (30-day
 deletion), Indian law. Lighthouse 100 ×4. Its details come from Admin → Legal pages too (legal name, address,
 contact, prices/payment, liability amount, court city) — and have a lawyer read it. Bump `TERMS_VERSION` when it changes.
 

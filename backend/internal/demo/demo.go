@@ -186,7 +186,8 @@ func (s *seeder) run(password string) error {
 	}
 
 	fieldWorker := s.one(`SELECT id::text FROM roles WHERE org_id=$1 AND name='Field worker'`, org)
-	wk := s.post("/v1/org/members", obj{"name": "Demo Worker", "login": "worker", "role_id": fieldWorker, "age_confirmed": true})
+	hand := s.post("/v1/people", obj{"name": "Demo Worker", "type": "permanent", "wage_type": "monthly", "wage_rate": 14000})
+	wk := s.post("/v1/org/members", obj{"person_id": id(hand), "login": "worker", "role_id": fieldWorker, "age_confirmed": true})
 	if s.err != nil {
 		return s.err
 	}
@@ -218,10 +219,10 @@ func (s *seeder) farm(worker string) {
 	// stock, parties, people, machines
 	fert, pest, fung, fuel := s.lookup("item_category", "fertilizer"), s.lookup("item_category", "pesticide"),
 		s.lookup("item_category", "fungicide"), s.lookup("item_category", "fuel")
-	urea := s.post("/v1/items", obj{"name": "Urea", "category": fert, "unit": "kg", "catalog_id": s.catalog("fertilizer", "Urea")})
-	npk := s.post("/v1/items", obj{"name": "NPK 19-19-19", "category": fert, "unit": "kg", "catalog_id": s.catalog("fertilizer", "NPK 19-19-19")})
-	mancozeb := s.post("/v1/items", obj{"name": "Mancozeb 75% WP", "category": fung, "unit": "kg", "catalog_id": s.catalog("fungicide", "Mancozeb 75% WP")})
-	imida := s.post("/v1/items", obj{"name": "Imidacloprid 17.8% SL", "category": pest, "unit": "l", "catalog_id": s.catalog("pesticide", "Imidacloprid 17.8% SL")})
+	urea := s.post("/v1/items", obj{"name": "Urea", "category": fert, "unit": "kg"})
+	npk := s.post("/v1/items", obj{"name": "NPK 19-19-19", "category": fert, "unit": "kg"})
+	mancozeb := s.post("/v1/items", obj{"name": "Mancozeb 75% WP", "category": fung, "unit": "kg"})
+	imida := s.post("/v1/items", obj{"name": "Imidacloprid 17.8% SL", "category": pest, "unit": "l"})
 	diesel := s.post("/v1/items", obj{"name": "Diesel", "category": fuel, "unit": "l"})
 	supplier := s.post("/v1/parties", obj{"kind": "supplier", "name": "Krishi Seva Kendra", "credit_days": 30})
 	mandi := s.post("/v1/parties", obj{"kind": "buyer", "name": "Nashik APMC trader", "credit_days": 7})
@@ -273,16 +274,16 @@ func (s *seeder) farm(worker string) {
 				s.post(fmt.Sprintf("/v1/activity-inputs/%v", id(a)), in)
 			}
 		}
-		spray := func(place obj, placeKey, title string, daysAgo int, product string, item obj, qty, dose float64) {
+		spray := func(place obj, placeKey, title string, daysAgo int, item obj, qty float64) {
 			a := s.post("/v1/activities", obj{placeKey: id(place), "type": t("spray"), "title": title, "status": "done",
-				"done_at": s.at(daysAgo, 7), "due_at": s.at(daysAgo, 7), "chem": obj{"product_id": product, "dose": dose, "ppe_confirmed": true}})
+				"done_at": s.at(daysAgo, 7), "due_at": s.at(daysAgo, 7), "chem": obj{"ppe_confirmed": true}})
 			s.post(fmt.Sprintf("/v1/activity-inputs/%v", id(a)), obj{"item_id": id(item), "qty": qty})
 		}
 		// mango: pruning after harvest, fertiliser, flowering sprays, irrigation, harvest
 		done(orchard, "field_id", "pruning", "Prune after harvest", end+320)
 		done(orchard, "field_id", "fertiliser", "Basal dose", end+300, obj{"item_id": id(urea), "qty": s.vary(120, 0.1, 5)}, obj{"item_id": id(npk), "qty": 40})
-		spray(orchard, "field_id", "Hopper control at flowering", end+150, s.catalog("pesticide", "Imidacloprid 17.8% SL"), imida, 1.5, 0.3)
-		spray(orchard, "field_id", "Powdery mildew cover", end+120, s.catalog("fungicide", "Mancozeb 75% WP"), mancozeb, 6, 2.5)
+		spray(orchard, "field_id", "Hopper control at flowering", end+150, imida, 1.5)
+		spray(orchard, "field_id", "Powdery mildew cover", end+120, mancozeb, 6)
 		for w := 0; w < 8; w++ {
 			done(m1, "plot_id", "irrigation", "Irrigate orchard", end+110-w*10)
 		}
@@ -292,7 +293,7 @@ func (s *seeder) farm(worker string) {
 		done(v2, "plot_id", "sowing", "Transplant seedlings", end+139)
 		done(veg, "field_id", "fertiliser", "Top dressing", end+110, obj{"item_id": id(urea), "qty": s.vary(60, 0.1, 5)})
 		done(veg, "field_id", "weeding", "Hand weeding", end+100)
-		spray(veg, "field_id", "Early blight", end+90, s.catalog("fungicide", "Mancozeb 75% WP"), mancozeb, 4, 2.5)
+		spray(veg, "field_id", "Early blight", end+90, mancozeb, 4)
 		for w := 0; w < 6; w++ {
 			done(veg, "field_id", "irrigation", "Drip irrigation", end+85-w*7)
 		}

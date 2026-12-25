@@ -5,6 +5,7 @@ import 'package:material_ui/material_ui.dart';
 import '../../../app/theme/app_theme.dart';
 import '../../../core/access/org_access.dart';
 import '../../../l10n/gen/app_localizations.dart';
+import '../../../shared/widgets/confirm.dart';
 import '../../../shared/widgets/paged_list_view.dart';
 import '../../ledger/presentation/books_widgets.dart';
 import '../data/loans_repository.dart';
@@ -195,6 +196,14 @@ class _LoanPaymentsState extends ConsumerState<_LoanPayments> {
     }
   }
 
+  Future<void> _edit(Json p) async {
+    if (!await showLoanPaymentForm(context, ref, widget.loan, '${p['direction']}', old: p) || !mounted) return;
+    setState(() {
+      _f = _load();
+    });
+    await widget.onChanged();
+  }
+
   Future<void> _delete(Json p) async {
     final l = AppLocalizations.of(context);
     final ok = await showDialog<bool>(
@@ -214,7 +223,11 @@ class _LoanPaymentsState extends ConsumerState<_LoanPayments> {
     if (ok != true) return;
     try {
       await ref.read(loansRepositoryProvider).deletePayment(p['id'] as String);
-      setState(() => _f = _load());
+      if (mounted) {
+        setState(() {
+          _f = _load();
+        });
+      }
       await widget.onChanged();
     } catch (e) {
       if (mounted) showBookError(context, e);
@@ -225,6 +238,7 @@ class _LoanPaymentsState extends ConsumerState<_LoanPayments> {
   Widget build(BuildContext context) {
     final l = AppLocalizations.of(context);
     final canDelete = ref.watch(canProvider('payments.delete'));
+    final canEdit = ref.watch(canProvider('payments.edit'));
     return FutureBuilder<List<Json>>(
       future: _f,
       builder: (c, s) {
@@ -259,11 +273,11 @@ class _LoanPaymentsState extends ConsumerState<_LoanPayments> {
                           amount: (a['amount'] as num?) ?? (p['amount'] as num? ?? 0),
                         ),
                       ),
-                      if (canDelete && p['sale_return_id'] == null)
-                        IconButton(
-                          tooltip: l.delete,
-                          icon: const Icon(Icons.delete_outline),
-                          onPressed: () => _delete(p),
+                      if ((canDelete || canEdit) && p['sale_return_id'] == null)
+                        EditDeleteMenu(
+                          key: Key('loanpay-menu-${p['id']}'),
+                          onEdit: canEdit && ((p['allocations'] as List?) ?? const []).length == 1 ? () => _edit(p) : null,
+                          onDelete: canDelete ? () => _delete(p) : null,
                         ),
                     ],
                   );

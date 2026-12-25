@@ -6,6 +6,7 @@ import '../../../app/theme/app_theme.dart';
 import '../../../core/access/org_access.dart';
 import '../../../core/network/api_exception.dart';
 import '../../../l10n/gen/app_localizations.dart';
+import '../../../shared/widgets/confirm.dart';
 import '../../../shared/widgets/paged_list_view.dart' show ContentWidth, EmptyState;
 import '../../../shared/widgets/photo_strip.dart';
 import '../application/work_controllers.dart';
@@ -280,10 +281,11 @@ class _Lines extends ConsumerWidget {
             subtitle: parts.isEmpty ? null : Text(parts.join(' · ')),
             trailing: !canEdit
                 ? null
-                : IconButton(
-                    tooltip: l.delete,
-                    icon: const Icon(Icons.delete_outline),
-                    onPressed: () async {
+                : EditDeleteMenu(
+                    key: Key('line-menu-$kind-${x['id']}'),
+                    onEdit: () => _add(context, ref, kind, line: x),
+                    onDelete: () async {
+                      if (!await confirmDelete(context) || !context.mounted) return;
                       try {
                         final sent = await ref
                             .read(workRepositoryProvider)
@@ -325,8 +327,9 @@ class _Lines extends ConsumerWidget {
     );
   }
 
-  /// Adds one line to this task (through the Outbox: works offline, replayed once).
-  Future<void> _add(BuildContext context, WidgetRef ref, String kind) async {
+  /// Adds one line to this task, or corrects [line] (through the Outbox: works offline, replayed once).
+  Future<void> _add(BuildContext context, WidgetRef ref, String kind, {Map<String, dynamic>? line}) async {
+    final old = line;
     final l = AppLocalizations.of(context);
     final repo = ref.read(workRepositoryProvider);
     Future<List<Map<String, dynamic>>> pick(String path) async {
@@ -341,18 +344,22 @@ class _Lines extends ConsumerWidget {
     final people = kind == 'labour' ? await pick('/v1/people') : const <Map<String, dynamic>>[];
     final assets = kind == 'machine' ? await pick('/v1/assets') : const <Map<String, dynamic>>[];
     if (!context.mounted) return;
-    final line = await askLine(
+    line = await askLine(
       context,
       kind,
       items: items,
       people: people,
       assets: assets,
       seeMoney: ref.read(seeMoneyProvider),
+      initial: old,
     );
     if (line == null || !context.mounted) return;
     line.remove('_label');
+    if (old?['area_covered_m2'] != null) line['area_covered_m2'] = old!['area_covered_m2'];
     try {
-      final sent = await repo.addLine(taskId, kind, line);
+      final sent = old == null
+          ? await repo.addLine(taskId, kind, line)
+          : await repo.updateLine(taskId, kind, old['id'] as String, line);
       ref.invalidate(_linesProvider(taskId));
       if (context.mounted) {
         ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(sent ? l.saved : l.savedOffline)));

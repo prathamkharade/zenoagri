@@ -3,6 +3,7 @@
 // test; key controls must be on screen and tappable. English only (the admin panel is not translated).
 import 'dart:io';
 
+import 'package:app/core/network/api_exception.dart';
 import 'package:app/core/pagination/paged.dart';
 import 'package:app/core/storage/local_cache.dart';
 import 'package:app/features/admin/data/admin_repository.dart';
@@ -112,14 +113,16 @@ class _Repo extends AdminRepository {
   Future<PageData<CatalogItem>> catalog(ListQuery q, String? cursor) async => const PageData([
     CatalogItem({
       'id': 'c1',
-      'kind': 'pesticide',
-      'name': 'Imidacloprid 17.8% SL systemic insecticide',
-      'brand': 'Confidor',
+      'kind': 'machine_model',
+      'name': 'Mahindra 575 DI XP Plus tractor',
+      'brand': 'Mahindra',
       'status': 'approved',
-      'reg_status': 'registered',
       'version': 1,
     }),
   ]);
+  @override
+  Future<void> deleteItem(String id) async =>
+      throw ApiException('in_use', 'Still used by 1234 machines, 56 values merged into it. Merge it into another name instead.');
   @override
   Future<List<Map<String, dynamic>>> lookupLists() async => [
     for (final n in _lists)
@@ -212,7 +215,7 @@ void main() {
     },
     'Catalogue': (t) async {
       await _tab(t, 'Catalogue');
-      expect(find.textContaining('Imidacloprid'), findsOneWidget);
+      expect(find.textContaining('Mahindra'), findsOneWidget);
     },
     'Catalogue: merge dialog': (t) async {
       await _tab(t, 'Catalogue');
@@ -223,7 +226,7 @@ void main() {
       await t.pumpAndSettle();
       await t.tap(find.text('Merge into…'));
       await t.pumpAndSettle();
-      expect(find.textContaining('Merge "Imidacloprid'), findsOneWidget);
+      expect(find.textContaining('Merge "Mahindra'), findsOneWidget);
     },
     'Lookups (25 lists)': (t) async {
       await _tab(t, 'Lookups');
@@ -271,6 +274,47 @@ void main() {
     'Plans': (t) async {
       await _tab(t, 'Plans');
       expect(find.textContaining('Standard (100 acres'), findsOneWidget);
+      // above the New plan button
+      final menu = find.byKey(const Key('plan-edit-standard'));
+      await Scrollable.ensureVisible(t.element(menu));
+      await t.pumpAndSettle();
+      _onScreen(menu, 'plan menu');
+      await t.tap(menu);
+      await t.pumpAndSettle();
+      _onScreen(find.text('Delete'), 'delete a plan');
+    },
+    'Farm: delete dialog (M16)': (t) async {
+      await t.tap(find.textContaining(_long));
+      await t.pumpAndSettle();
+      final del = find.byKey(const Key('farm-delete'));
+      await t.ensureVisible(del);
+      await t.pumpAndSettle();
+      await t.tap(del);
+      await t.pumpAndSettle();
+      for (final k in ['farm-delete-code', 'farm-delete-ok']) {
+        await t.ensureVisible(find.byKey(Key(k)));
+        await t.pumpAndSettle();
+        _onScreen(find.byKey(Key(k)), k);
+      }
+    },
+    'Catalogue: in use, merge instead (M16)': (t) async {
+      await _tab(t, 'Catalogue');
+      final menu = find.byKey(const Key('catalog-menu-Mahindra 575 DI XP Plus tractor'));
+      await t.ensureVisible(menu);
+      await t.pumpAndSettle();
+      await t.tap(menu);
+      await t.pumpAndSettle();
+      await t.tap(find.text('Delete'));
+      await t.pumpAndSettle();
+      await t.tap(find.byKey(const Key('admin-delete-ok')));
+      await t.pumpAndSettle();
+      final merge = find.byKey(const Key('in-use-Merge into…'));
+      await t.ensureVisible(merge);
+      await t.pumpAndSettle();
+      _onScreen(merge, 'merge offered');
+      await t.tap(merge);
+      await t.pumpAndSettle();
+      expect(find.textContaining('Merge "Mahindra'), findsOneWidget);
     },
     'Settings (M15)': (t) async {
       await _tab(t, 'Settings');

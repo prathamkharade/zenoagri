@@ -217,7 +217,7 @@ final moreEntries = <MoreEntry>[
       const ['cover.view', 'knowledge.view', 'documents.view', 'risks.view', 'waste.view']),
   MoreEntry('more-gate', Icons.door_front_door_outlined, (l) => l.vis_title, '/more/visitors', const ['visitors.view']),
   MoreEntry('more-files', Icons.perm_media_outlined, (l) => l.files, '/more/files', const []),
-  MoreEntry('more-team', Icons.manage_accounts_outlined, (l) => l.team, '/more/team', const ['members.view', 'roles.view', 'attendance.create']),
+  MoreEntry('more-team', Icons.manage_accounts_outlined, (l) => l.team, '/more/team', const ['members.view', 'people.view', 'roles.view', 'attendance.view']),
   MoreEntry('more-approvals', Icons.verified_outlined, (l) => l.approvals, '/more/approvals', const ['approvals.view']),
   MoreEntry('more-h-buying', Icons.local_shipping_outlined, (l) => l.nav_buying, null, _buyingCodes),
   MoreEntry('more-requests', Icons.playlist_add_check, (l) => l.nav_purchaseRequests, '/more/buying/requests', const ['purchases.view']),

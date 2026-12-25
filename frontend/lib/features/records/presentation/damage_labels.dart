@@ -77,9 +77,9 @@ String _n(Object? v) => v is num ? (v == v.roundToDouble() ? '${v.toInt()}' : v.
 
 /// One impact: what was hit, how much, the estimated loss (hidden by the server without see_money).
 class ImpactTile extends ConsumerWidget {
-  const ImpactTile({super.key, required this.impact, this.onDelete, this.showIncident = false});
+  const ImpactTile({super.key, required this.impact, this.onDelete, this.onEdit, this.showIncident = false});
   final Map<String, dynamic> impact;
-  final VoidCallback? onDelete;
+  final VoidCallback? onDelete, onEdit;
   final bool showIncident;
 
   @override
@@ -90,6 +90,7 @@ class ImpactTile extends ConsumerWidget {
     return Card(
       child: ListTile(
         key: Key('damage-${x['target_type']}-${x['target_id']}'),
+        onTap: onEdit,
         leading: const Icon(Icons.grass_outlined),
         title: Text(
           [

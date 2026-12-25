@@ -32,16 +32,27 @@ type Org struct {
 	Members         int        `json:"members"`
 	Version         int        `json:"version"`
 	CreatedAt       time.Time  `json:"created_at"`
+	// DeletionPurgeAt: everything of this farm is erased then, unless the deletion is cancelled.
+	DeletionPurgeAt *time.Time `json:"deletion_purge_at"`
+	deletionAsked   *time.Time
+}
+
+func (m *adminModule) shown(o Org) Org {
+	if o.deletionAsked != nil {
+		t := o.deletionAsked.Add(m.d.Cfg.DeletionGrace)
+		o.DeletionPurgeAt = &t
+	}
+	return o
 }
 
 const orgCols = `o.id, o.code, o.name, o.country_code, o.region_id, o.district_id, o.language, o.status,
 	o.plan_id, o.plan_expires_at, o.approval_enabled,
-	(SELECT count(*) FROM memberships m WHERE m.org_id=o.id AND m.deleted_at IS NULL)::int, o.version, o.created_at`
+	(SELECT count(*) FROM memberships m WHERE m.org_id=o.id AND m.deleted_at IS NULL)::int, o.version, o.created_at, o.deletion_requested_at`
 
 func scanOrg(r pgx.Row) (Org, error) {
 	var o Org
 	err := r.Scan(&o.ID, &o.Code, &o.Name, &o.CountryCode, &o.RegionID, &o.DistrictID, &o.Language, &o.Status,
-		&o.PlanID, &o.PlanExpiresAt, &o.ApprovalEnabled, &o.Members, &o.Version, &o.CreatedAt)
+		&o.PlanID, &o.PlanExpiresAt, &o.ApprovalEnabled, &o.Members, &o.Version, &o.CreatedAt, &o.deletionAsked)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return o, httpx.ErrNotFound
 	}
@@ -77,6 +88,8 @@ func RegisterAdmin(r fiber.Router, d *kit.Deps) {
 	g.Post("/", m.enrol)
 	g.Get("/:id", m.get)
 	g.Patch("/:id", httpx.RequireRole("super_admin"), m.update)
+	g.Post("/:id/deletion", httpx.RequireRole("super_admin"), m.requestDeletion)
+	g.Delete("/:id/deletion", httpx.RequireRole("super_admin"), m.cancelDeletion)
 	g.Get("/:id/owners", m.owners)
 	g.Post("/:id/owners/:uid/reset-password", m.resetOwnerPassword)
 }
@@ -94,6 +107,9 @@ func (m *adminModule) list(c fiber.Ctx) error {
 	items, err := pgx.CollectRows(rows, func(r pgx.CollectableRow) (Org, error) { return scanOrg(r) })
 	if err != nil {
 		return err
+	}
+	for i := range items {
+		items[i] = m.shown(items[i])
 	}
 	return c.JSON(listquery.MakePage(q, items, func(o Org) (any, string) {
 		if q.SortColumn() == "o.name" {
@@ -116,7 +132,7 @@ func (m *adminModule) get(c fiber.Ctx) error {
 	if err != nil {
 		return err
 	}
-	return c.JSON(o)
+	return c.JSON(m.shown(o))
 }
 
 type enrolInput struct {

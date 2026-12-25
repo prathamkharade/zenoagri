@@ -6,6 +6,7 @@ import '../../../app/theme/app_theme.dart';
 import '../../../core/network/api_exception.dart';
 import '../../../core/pagination/paged.dart';
 import '../../../shared/widgets/paged_list_view.dart';
+import '../../../shared/widgets/record_form.dart';
 import '../../auth/application/auth_controller.dart';
 import '../application/admin_controllers.dart';
 import '../data/admin_repository.dart';
@@ -119,6 +120,7 @@ class _FarmsTab extends ConsumerWidget {
               itemBuilder: (context, o) => ListTile(
                 title: Text('${o.name}  ·  ${o.code}'),
                 subtitle: Text(
+                  '${o.purgeAt == null ? '' : 'being deleted on ${o.purgeAt!.toLocal().toString().substring(0, 10)} · '}'
                   '${planName(o.planId)} · ${o.members} members · ${o.status}'
                   '${o.planExpiresAt == null ? '' : ' · expires ${o.planExpiresAt!.toLocal().toString().substring(0, 10)}'}',
                 ),
@@ -251,7 +253,29 @@ class _FarmSheet extends ConsumerWidget {
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            Text(org.name, style: Theme.of(context).textTheme.titleLarge),
+            Row(
+              children: [
+                Expanded(child: Text(org.name, style: Theme.of(context).textTheme.titleLarge)),
+                if (superAdmin)
+                  IconButton(
+                    key: const Key('farm-rename'),
+                    tooltip: 'Rename',
+                    icon: const Icon(Icons.edit_outlined),
+                    onPressed: () async {
+                      final b = await showRecordForm(
+                        context,
+                        title: 'Rename ${org.code}',
+                        initial: {'name': org.name},
+                        fields: const [FieldSpec('name', 'Farm name', FieldKind.text, required: true)],
+                        keyPrefix: 'farm',
+                      );
+                      if (b == null || b.isEmpty || !context.mounted) return;
+                      await _guard(context, () => n.update(org, b), done: 'Renamed');
+                      if (context.mounted) Navigator.pop(context);
+                    },
+                  ),
+              ],
+            ),
             Text('Code ${org.code} · ${org.members} members'),
             const SizedBox(height: Tokens.md),
             if (superAdmin) ...[
@@ -326,10 +350,79 @@ class _FarmSheet extends ConsumerWidget {
                 ],
               ),
             ),
+            if (superAdmin) ...[
+              const SizedBox(height: Tokens.md),
+              if (org.purgeAt != null) ...[
+                Text(
+                  'Everything of this farm is erased on ${org.purgeAt!.toLocal().toString().substring(0, 10)}.',
+                  key: const Key('farm-purge-at'),
+                ),
+                OutlinedButton.icon(
+                  key: const Key('farm-delete-cancel'),
+                  icon: const Icon(Icons.undo),
+                  label: const Text('Keep this farm'),
+                  onPressed: () async {
+                    await _guard(context, () async {
+                      await ref.read(adminRepositoryProvider).cancelDeletion(org.id);
+                      await n.refresh();
+                    }, done: 'The farm stays');
+                    if (context.mounted) Navigator.pop(context);
+                  },
+                ),
+              ] else
+                OutlinedButton.icon(
+                  key: const Key('farm-delete'),
+                  icon: const Icon(Icons.delete_forever_outlined),
+                  label: const Text('Delete farm account'),
+                  onPressed: () => _deleteFarm(context, ref),
+                ),
+            ],
           ],
         ),
       ),
     );
+  }
+
+  /// The owner's own flow: type the farm code, then a grace period in which it can be cancelled.
+  Future<void> _deleteFarm(BuildContext context, WidgetRef ref) async {
+    final code = TextEditingController();
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (dc) => AlertDialog(
+        title: Text('Delete ${org.name}?'),
+        scrollable: true,
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            const Text(
+              'All its farms, records, members and photos are erased after the grace period. Until then it works as '
+              'before, and you or the owner can cancel.',
+            ),
+            TextField(
+              key: const Key('farm-delete-code'),
+              controller: code,
+              decoration: InputDecoration(labelText: 'Type the farm code (${org.code})'),
+            ),
+          ],
+        ),
+        actions: [
+          TextButton(onPressed: () => Navigator.of(dc).pop(false), child: const Text('Cancel')),
+          FilledButton(
+            key: const Key('farm-delete-ok'),
+            onPressed: () => Navigator.of(dc).pop(true),
+            child: const Text('Delete'),
+          ),
+        ],
+      ),
+    );
+    if (ok != true || !context.mounted) return;
+    var done = false;
+    await _guard(context, () async {
+      await ref.read(adminRepositoryProvider).requestDeletion(org.id, code.text.trim());
+      await ref.read(adminOrgsProvider.notifier).refresh();
+      done = true;
+    }, done: 'Deletion scheduled');
+    if (done && context.mounted) Navigator.pop(context);
   }
 }
 
@@ -353,6 +446,22 @@ class _CatalogTab extends ConsumerWidget {
           padding: const EdgeInsets.symmetric(horizontal: Tokens.sm),
           child: Row(
             children: [
+              Padding(
+                padding: const EdgeInsets.only(right: Tokens.xs),
+                child: ActionChip(
+                  key: const Key('catalog-add'),
+                  avatar: const Icon(Icons.add, size: 18),
+                  label: const Text('Add name'),
+                  onPressed: () async {
+                    final body = await catalogItemForm(context, ref, null);
+                    if (body == null || body.isEmpty || !context.mounted) return;
+                    await _guard(context, () async {
+                      await ref.read(adminRepositoryProvider).createItem(body);
+                      await n.refresh();
+                    }, done: 'Added');
+                  },
+                ),
+              ),
               for (final st in _statuses)
                 Padding(
                   padding: const EdgeInsets.only(right: Tokens.xs),
@@ -374,7 +483,7 @@ class _CatalogTab extends ConsumerWidget {
             itemBuilder: (context, x) => ListTile(
               title: Text(x.brand.isEmpty ? x.name : '${x.name} · ${x.brand}'),
               subtitle: Text(
-                '${x.kind} · ${x.status} · registration: ${x.regStatus}'
+                '${x.kind} · ${x.status}'
                 '${x.attrs.isEmpty ? '' : '\n${x.attrs.entries.map((e) => '${e.key}: ${e.value}').join(', ')}'}',
               ),
               isThreeLine: x.attrs.isNotEmpty,
@@ -394,7 +503,18 @@ class _CatalogActions extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final n = ref.read(adminCatalogProvider.notifier);
+    Future<void> merge() async {
+      final target = await showDialog<CatalogItem>(
+        context: context,
+        builder: (_) => _MergePicker(item: item),
+      );
+      if (target != null && context.mounted) {
+        await _guard(context, () => n.merge(item, target.id), done: 'Merged into ${target.name}');
+      }
+    }
+
     return PopupMenuButton<String>(
+      key: Key('catalog-menu-${item.name}'),
       tooltip: 'Actions',
       onSelected: (a) async {
         switch (a) {
@@ -407,26 +527,21 @@ class _CatalogActions extends ConsumerWidget {
               }, done: 'Saved');
             }
           case 'merge':
-            final target = await showDialog<CatalogItem>(
-              context: context,
-              builder: (_) => _MergePicker(item: item),
+            await merge();
+          case 'delete':
+            final gone = await adminDelete(
+              context,
+              what: item.name,
+              run: () => ref.read(adminRepositoryProvider).deleteItem(item.id),
+              instead: [('Merge into…', merge)],
             );
-            if (target != null && context.mounted) {
-              await _guard(context, () => n.merge(item, target.id), done: 'Merged into ${target.name}');
-            }
-          case final reg:
-            await _guard(context, () async {
-              await ref.read(adminRepositoryProvider).updateItem(item, {'reg_status': reg});
-              await n.refresh();
-            }, done: 'Registration status: $reg');
+            if (gone) await n.refresh();
         }
       },
       itemBuilder: (_) => [
         const PopupMenuItem(value: 'edit', child: Text('Edit…')),
         const PopupMenuItem(value: 'merge', child: Text('Merge into…')),
-        const PopupMenuDivider(),
-        for (final r in ['registered', 'restricted', 'banned', 'unknown'])
-          if (r != item.regStatus) PopupMenuItem(value: r, child: Text('Mark $r')),
+        const PopupMenuItem(value: 'delete', child: Text('Delete')),
       ],
     );
   }
@@ -501,6 +616,46 @@ class _LookupsTabState extends ConsumerState<_LookupsTab> {
   String? _key;
   String _filter = '';
 
+  /// A new list (key + names) or the names of one.
+  Future<void> _editList(Map<String, dynamic>? l) async {
+    final names = (l?['names'] as Map?)?.cast<String, dynamic>() ?? const <String, dynamic>{};
+    final b = await showRecordForm(
+      context,
+      title: l == null ? 'New list' : 'Rename ${l['key']}',
+      initial: l == null ? null : {'en': names['en'], 'hi': names['hi']},
+      fields: const [
+        FieldSpec('key', 'Key (lowercase, never changes)', FieldKind.text, required: true, createOnly: true),
+        FieldSpec('en', 'English name', FieldKind.text, required: true),
+        FieldSpec('hi', 'Hindi name', FieldKind.text),
+      ],
+      keyPrefix: 'list',
+    );
+    if (b == null || b.isEmpty || !mounted) return;
+    final all = {...names, ...b}..remove('key');
+    await _guard(context, () async {
+      await ref.read(adminRepositoryProvider).saveList(l?['key'] as String?, {
+        'key': ?b['key'],
+        'names': {
+          for (final e in all.entries)
+            if (e.value != null) e.key: e.value,
+        },
+      });
+      ref.invalidate(lookupListsProvider);
+      if (l == null && mounted) setState(() => _key = b['key'] as String);
+    }, done: 'Saved');
+  }
+
+  Future<void> _deleteList(Map<String, dynamic> l, String name) async {
+    final gone = await adminDelete(
+      context,
+      what: 'the list "$name" and its values',
+      run: () => ref.read(adminRepositoryProvider).deleteList(l['key'] as String),
+    );
+    if (!gone || !mounted) return;
+    setState(() => _key = null);
+    ref.invalidate(lookupListsProvider);
+  }
+
   @override
   Widget build(BuildContext context) {
     final lists = ref.watch(lookupListsProvider);
@@ -528,7 +683,7 @@ class _LookupsTabState extends ConsumerState<_LookupsTab> {
               padding: const EdgeInsets.all(Tokens.sm),
               child: Row(
                 children: [
-                  for (final l in shown)
+                  for (final l in shown) ...[
                     Padding(
                       padding: const EdgeInsets.only(right: Tokens.xs),
                       child: ChoiceChip(
@@ -537,6 +692,23 @@ class _LookupsTabState extends ConsumerState<_LookupsTab> {
                         onSelected: (_) => setState(() => _key = l['key'] as String),
                       ),
                     ),
+                    // beside the list, not under it: a landscape phone has no height to spare
+                    if (l['key'] == _key)
+                      AdminMenu(
+                        key: const Key('list-menu'),
+                        onEdit: () => _editList(l),
+                        onDelete: l['built_in'] == true ? null : () => _deleteList(l, name(l)),
+                      ),
+                  ],
+                  Padding(
+                    padding: const EdgeInsets.only(right: Tokens.xs),
+                    child: ActionChip(
+                      key: const Key('list-add'),
+                      avatar: const Icon(Icons.add, size: 18),
+                      label: const Text('New list'),
+                      onPressed: () => _editList(null),
+                    ),
+                  ),
                 ],
               ),
             ),
@@ -616,6 +788,22 @@ class _LookupValues extends ConsumerWidget {
         loading: () => const Center(child: CircularProgressIndicator()),
         error: (e, _) => Center(child: Text(ApiException.from(e).message)),
         data: (vs) {
+          Future<void> merge(LookupValue v) async {
+            final into = await showDialog<LookupValue>(
+              context: context,
+              builder: (ctx) => SimpleDialog(
+                title: Text('Merge "${v.label('en')}" into'),
+                children: [
+                  for (final t in vs.where((t) => t.id != v.id && t.mergedInto == null))
+                    SimpleDialogOption(onPressed: () => Navigator.pop(ctx, t), child: Text(t.label('en'))),
+                ],
+              ),
+            );
+            if (into != null && context.mounted) {
+              await _guard(context, () => n.merge(v, into.id), done: 'Merged');
+            }
+          }
+
           String labelOf(String id) => vs.where((x) => x.id == id).firstOrNull?.label('en') ?? id;
           return ListView(
             padding: const EdgeInsets.only(bottom: 96),
@@ -633,6 +821,7 @@ class _LookupValues extends ConsumerWidget {
                   trailing: v.mergedInto != null
                       ? null
                       : PopupMenuButton<String>(
+                          key: Key('value-menu-${v.code}'),
                           onSelected: (a) async {
                             switch (a) {
                               case 'rename':
@@ -643,29 +832,25 @@ class _LookupValues extends ConsumerWidget {
                               case 'toggle':
                                 await _guard(context, () => n.setActive(v, !v.active));
                               case 'merge':
-                                final into = await showDialog<LookupValue>(
-                                  context: context,
-                                  builder: (ctx) => SimpleDialog(
-                                    title: Text('Merge "${v.label('en')}" into'),
-                                    children: [
-                                      for (final t in vs.where((t) => t.id != v.id && t.mergedInto == null))
-                                        SimpleDialogOption(
-                                          onPressed: () => Navigator.pop(ctx, t),
-                                          child: Text(t.label('en')),
-                                        ),
-                                    ],
-                                  ),
+                                await merge(v);
+                              case 'delete':
+                                final gone = await adminDelete(
+                                  context,
+                                  what: '"${v.label('en')}"',
+                                  run: () => ref.read(adminRepositoryProvider).deleteLookupValue(v.id),
+                                  instead: [
+                                    ('Merge into…', () => merge(v)),
+                                    if (v.active) ('Deactivate', () => _guard(context, () => n.setActive(v, false))),
+                                  ],
                                 );
-                                if (into != null && context.mounted) {
-                                  await _guard(context, () => n.merge(v, into.id), done: 'Merged');
-                                }
+                                if (gone) ref.invalidate(lookupValuesProvider(listKey));
                             }
                           },
                           itemBuilder: (_) => [
                             const PopupMenuItem(value: 'rename', child: Text('Rename')),
                             PopupMenuItem(value: 'toggle', child: Text(v.active ? 'Deactivate' : 'Activate')),
-                            const PopupMenuItem(value: 'edit', child: Text('Edit…')),
-        const PopupMenuItem(value: 'merge', child: Text('Merge into…')),
+                            const PopupMenuItem(value: 'merge', child: Text('Merge into…')),
+                            if (!v.builtIn) const PopupMenuItem(value: 'delete', child: Text('Delete')),
                           ],
                         ),
                 ),
@@ -692,6 +877,7 @@ class _PlansTab extends ConsumerWidget {
       loading: () => const Center(child: CircularProgressIndicator()),
       error: (e, _) => Center(child: Text(ApiException.from(e).message)),
       data: (ps) => ListView(
+        padding: const EdgeInsets.only(bottom: 96), // the last row can be scrolled above the button
         children: [
           for (final p in ps)
             ListTile(
@@ -702,15 +888,34 @@ class _PlansTab extends ConsumerWidget {
                 ' · Sensors ${_lim(p.json['max_sensors'] as num?)} · ${p.orgs} farms',
               ),
               trailing: superAdmin
-                  ? IconButton(
+                  ? AdminMenu(
                       key: Key('plan-edit-${p.code}'),
-                      tooltip: 'Edit plan',
-                      icon: const Icon(Icons.edit_outlined),
-                      onPressed: () async {
+                      onEdit: () async {
                         final body = await planForm(context, p);
                         if (body == null || !context.mounted) return;
                         await _guard(context, () => ref.read(plansProvider.notifier).save(p, body), done: 'Saved');
                       },
+                      onDelete: p.code == 'free' // new farm accounts start on it
+                          ? null
+                          : () async {
+                              final gone = await adminDelete(
+                                context,
+                                what: 'plan ${p.name}',
+                                run: () => ref.read(adminRepositoryProvider).deletePlan(p.id),
+                                instead: [
+                                  if (p.active)
+                                    (
+                                      'Make inactive',
+                                      () => _guard(
+                                        context,
+                                        () => ref.read(plansProvider.notifier).save(p, {'active': false}),
+                                        done: 'Saved',
+                                      ),
+                                    ),
+                                ],
+                              );
+                              if (gone) ref.invalidate(plansProvider);
+                            },
                     )
                   : null,
             ),

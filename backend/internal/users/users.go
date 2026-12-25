@@ -215,7 +215,7 @@ func (m *Module) export(c fiber.Ctx) error {
 		"worker_record": `SELECT p.id::text AS id, p.name, p.type, (SELECT name FROM farms WHERE id=p.farm_id) AS farm, p.emergency_contact_name, p.wage_type, p.wage_rate, p.joined_on, p.left_on,
 			p.accommodation, p.active, p.notes, p.created_at FROM people p WHERE p.user_id=$1 AND p.deleted_at IS NULL`,
 		"worker_ledger": `SELECT w.date, w.kind, w.amount, w.effect, w.method, w.ref, w.status, w.notes, w.settled_by IS NOT NULL AS settled,
-			w.created_at FROM worker_ledger w JOIN people p ON p.id=w.person_id WHERE p.user_id=$1 ORDER BY w.date, w.created_at`,
+			w.created_at FROM worker_ledger w JOIN people p ON p.id=w.person_id WHERE p.user_id=$1 AND w.deleted_at IS NULL ORDER BY w.date, w.created_at`,
 		"attendance": `SELECT a.date, a.status, a.hours, a.overtime_h, a.shift FROM attendance a JOIN people p ON p.id=a.person_id
 			WHERE p.user_id=$1 AND a.deleted_at IS NULL ORDER BY a.date`,
 		// Activity labour lines (M10c-B4): the work this worker did and what it cost or paid.

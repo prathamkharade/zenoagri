@@ -33,8 +33,11 @@ Future<Map<String, dynamic>?> askLine(
   List<Map<String, dynamic>> people = const [],
   List<Map<String, dynamic>> assets = const [],
   bool seeMoney = false,
+  Map<String, dynamic>? initial,
 }) {
   final l = AppLocalizations.of(context);
+  // a machine line kept by its meter: correct the readings, not the hours worked out from them
+  final byMeter = kind == 'machine' && initial?['meter_end'] != null;
   final (title, key, label, options, fields, LineUnits? units) = switch (kind) {
     'inputs' => (
       l.addInput,
@@ -60,7 +63,11 @@ Future<Map<String, dynamic>?> askLine(
       'asset_id',
       l.machine,
       [for (final a in assets) LineOption(a['id'] as String, a['name'] as String? ?? '')],
-      [LineField('hours', l.hoursField, max: 24), LineField('fuel_l', l.fuelLitres)],
+      [
+        if (byMeter) ...[LineField('meter_start', l.meterStart), LineField('meter_end', l.meterEnd)],
+        if (!byMeter) LineField('hours', l.hoursField, max: 24),
+        LineField('fuel_l', l.fuelLitres),
+      ],
       null,
     ),
     _ => (
@@ -72,9 +79,15 @@ Future<Map<String, dynamic>?> askLine(
       (LineOption o) => o.id == 'energy' ? const [('kwh', 'kWh')] : const [('l', 'l'), ('ml', 'ml')],
     ),
   };
+  final id = initial?[key];
+  if (id != null && !options.any((o) => o.id == id)) {
+    // deleted since, beyond the first page, or offline: the line keeps what it has
+    options.insert(0, LineOption('$id', '${initial!['${key.replaceAll('_id', '')}_name'] ?? id}', unit: initial['unit'] as String?, json: initial));
+  }
   return showLineDialog(
     context,
-    title: title,
+    initial: initial,
+    title: initial == null ? title : l.editLine,
     optionKey: key,
     optionLabel: label,
     options: options,
@@ -97,19 +110,23 @@ Future<Map<String, dynamic>?> showLineDialog(
   required List<LineOption> options,
   required List<LineField> fields,
   LineUnits? units,
+  Map<String, dynamic>? initial,
 }) {
   return showDialog<Map<String, dynamic>>(
     context: context,
-    builder: (_) => _LineDialog(title, optionKey, optionLabel, options, fields, units),
+    builder: (_) => _LineDialog(title, optionKey, optionLabel, options, fields, units, initial),
   );
 }
 
 class _LineDialog extends StatefulWidget {
-  const _LineDialog(this.title, this.optionKey, this.optionLabel, this.options, this.fields, this.units);
+  const _LineDialog(this.title, this.optionKey, this.optionLabel, this.options, this.fields, this.units, this.initial);
   final String title, optionKey, optionLabel;
   final List<LineOption> options;
   final List<LineField> fields;
   final LineUnits? units;
+
+  /// The line being corrected.
+  final Map<String, dynamic>? initial;
   @override
   State<_LineDialog> createState() => _LineDialogState();
 }
@@ -119,8 +136,21 @@ class _LineDialogState extends State<_LineDialog> {
   String? _unit;
   List<(String, String)> get _units => _option == null ? const [] : (widget.units?.call(_option!) ?? const []);
   String? get _unitLabel => _units.where((u) => u.$1 == _unit).firstOrNull?.$2 ?? _option?.unit;
-  late final _ctrls = {for (final f in widget.fields) f.key: TextEditingController()};
+  late final _ctrls = {
+    for (final f in widget.fields) f.key: TextEditingController(text: _text(widget.initial?[f.key])),
+  };
   String? _error;
+
+  static String _text(Object? v) => v == null ? '' : (v is num && v == v.roundToDouble() ? '${v.toInt()}' : '$v');
+
+  @override
+  void initState() {
+    super.initState();
+    final x = widget.initial;
+    if (x == null) return;
+    _option = widget.options.where((o) => o.id == '${x[widget.optionKey]}').firstOrNull;
+    _unit = _units.where((u) => u.$1 == x['unit']).firstOrNull?.$1 ?? _units.firstOrNull?.$1;
+  }
 
   @override
   void dispose() {
@@ -138,8 +168,8 @@ class _LineDialogState extends State<_LineDialog> {
       final t = _ctrls[f.key]!.text.trim().replaceAll(',', '.');
       if (t.isEmpty) continue;
       final v = num.tryParse(t);
-      if (v == null || v <= 0 || (f.max != null && v > f.max!)) {
-        setState(() => _error = '${f.label}: ${l.doseInvalid}');
+      if (v == null || v < 0 || (v == 0 && f.key != 'meter_start') || (f.max != null && v > f.max!)) {
+        setState(() => _error = '${f.label}: ${l.invalidNumber}');
         return;
       }
       out[f.key] = v;

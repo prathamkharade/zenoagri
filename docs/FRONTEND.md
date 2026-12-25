@@ -19,7 +19,7 @@ Physical phone: `flutter run --dart-define=API_BASE_URL=http://<your-PC-LAN-IP>:
   rail (tablet) or extended rail (desktop) automatically. Since M14 the tabs are **Today** (tasks, weather, alerts,
   one **+ Record** sheet for every daily entry) · **Store** (Items · Purchases) · **Money** (M15: only tabs — Workers ·
   Expenses · Payments · Dues · Budgets · Loans · Insurance & schemes; `?tab=` opens one) · **Animals** (livestock on) ·
-  **More** (one row per entry: Farm, Work, Harvest & sales, Books, …, Team (incl. Attendance), Approvals, then "Buying &
+  **More** (one row per entry: Farm, Work, Harvest & sales, Books, …, People & access (Members · Workers · Roles · Attendance; `?tab=` opens one), Approvals, then "Buying &
   transport" and "Settings" headings). A tab
   shows only when the role can view one of its parts (`tabViewCodes`). New screens go under `/store/…`, `/money/…`
   or `/more/<entry>/…`; every pre-M14 path is a redirect (`test/m14_b1_test.dart` checks each one and every server `FixPath`), so
@@ -65,6 +65,12 @@ stock, withdrawal overrides) and, for females, Breeding (service, pregnancy chec
 withheld milk/meat shows in red on the card. A sale/cull answered `meat_withdrawal` asks for the reason and sends it
 again (`LivestockForms._withReason`, single and bulk). The drug label is edited from the item page (`item-label`).
 `seeMoneyProvider` = false hides amount fields, balances and money entry (the server also omits the amounts).
+Workers are added, edited and deleted only in More → People & access; Money → Workers pays them and links there. Attendance
+has a day roster and a month calendar per worker (`attendance_calendar.dart`: `attMark` = colour + icon; tap a day to
+correct it). Deleting: `confirmDelete` / `EditDeleteMenu` (`shared/widgets/confirm.dart`), `deleteWorkRow` for work tables
+(Outbox), `editEntity(canDelete:)` for forms; for a row inside a page `patchRow` (form → PATCH of what changed) and `deleteRow`
+(question → DELETE), which show the server's refusal (`shared/data/entity_api.dart`). Admin panel: `adminDelete` (offers merge /
+deactivate on 409 `in_use`) and `AdminMenu`. What each record allows: `docs/app/RULES.md` §18.
 People to pick (absences, cover) come from `GET /v1/org/directory`, not `/v1/org/members`.
 
 **One provider container per session** (`lib/app/session_scope.dart`, used by `bootstrap`): when a signed-in session

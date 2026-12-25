@@ -42,8 +42,11 @@ func Register(group func(prefix string) fiber.Router, d *kit.Deps) {
 	r.Post("/journals", perm.Require("ledger.create"), m.createJournal)
 	r.Get("/journals/:id", perm.Require("ledger.view"), m.getJournal)
 	r.Post("/journals/:id/reverse", perm.Require("ledger.create"), m.reverseJournal)
+	r.Patch("/journals/:id", perm.Require("ledger.edit"), m.updateJournal)
+	r.Delete("/journals/:id", perm.Require("ledger.edit"), m.deleteJournal)
 	r.Get("/periods", perm.Require("ledger.view"), m.listPeriods)
 	r.Post("/periods", perm.Require("ledger.edit"), m.createPeriod)
+	r.Patch("/periods/:id", perm.Require("ledger.edit"), m.updatePeriod)
 	r.Post("/periods/:id/lock", perm.Require("ledger.approve"), m.lockPeriod(true))
 	r.Post("/periods/:id/unlock", perm.Require("ledger.approve"), m.lockPeriod(false))
 	r.Delete("/periods/:id", perm.Require("ledger.edit"), m.deletePeriod)
@@ -398,7 +401,11 @@ func (m *Module) listJournals(c fiber.Ctx) error {
 		Sort any
 		ID   uuid.UUID
 	}
-	sql, args := q.SQL("SELECT late("+journalSel+"), "+q.SortColumn()+", t.id FROM journal_entries t", "t.org_id = $1", httpx.OrgID(c))
+	cond := "t.org_id = $1"
+	if c.Query("live") == "1" { // without corrected entries: neither the reversed one nor its reversal
+		cond += " AND t.reverses IS NULL AND t.reversed_by IS NULL"
+	}
+	sql, args := q.SQL("SELECT late("+journalSel+"), "+q.SortColumn()+", t.id FROM journal_entries t", cond, httpx.OrgID(c))
 	rows, err := m.d.DB.Query(c, sql, args...)
 	if err != nil {
 		return err
@@ -453,20 +460,19 @@ type lineIn struct {
 	Memo      string     `json:"memo"`
 }
 
-// createJournal records a manual journal: ≥ 2 lines, each a debit or a credit, Σdebit = Σcredit, on active
-// accounts. It waits for approval when an enabled `journal` rule matches the amount.
-func (m *Module) createJournal(c fiber.Ctx) error {
-	var in struct {
-		ID        *uuid.UUID `json:"id"`
-		Date      string     `json:"date"`
-		Narration string     `json:"narration"`
-		Lines     []lineIn   `json:"lines"`
-	}
+type journalIn struct {
+	ID        *uuid.UUID `json:"id"`
+	Date      string     `json:"date"`
+	Narration string     `json:"narration"`
+	Lines     []lineIn   `json:"lines"`
+}
+
+// readJournal binds and checks a manual journal: ≥ 2 lines, each a debit or a credit, Σdebit = Σcredit.
+func readJournal(c fiber.Ctx) (journalIn, error) {
+	var in journalIn
 	if err := c.Bind().Body(&in); err != nil {
-		return httpx.Err(400, "bad_request", "Malformed request body")
+		return in, httpx.Err(400, "bad_request", "Malformed request body")
 	}
-	a := perm.FromCtx(c)
-	org, by := httpx.OrgID(c), httpx.UserID(c)
 	f := map[string]string{}
 	if !validDate(in.Date) {
 		f["date"] = "invalid"
@@ -498,60 +504,181 @@ func (m *Module) createJournal(c fiber.Ctx) error {
 		f["lines"] = "not_balanced"
 	}
 	if len(f) > 0 {
-		return validation(f)
+		return in, validation(f)
+	}
+	return in, nil
+}
+
+func (in journalIn) total() float64 {
+	t := 0.0
+	for _, l := range in.Lines {
+		t += l.Debit
+	}
+	return round2(t)
+}
+
+// createJournal records a manual journal on active accounts. It waits for approval when an enabled `journal` rule
+// matches the amount.
+func (m *Module) createJournal(c fiber.Ctx) error {
+	in, err := readJournal(c)
+	if err != nil {
+		return err
 	}
 	return m.tx(c, 201, func(tx pgx.Tx) (json.RawMessage, error) {
-		if err := EnsureAccounts(c, tx, org); err != nil {
-			return nil, err
-		}
-		for i, l := range in.Lines {
-			var ok bool
-			if err := tx.QueryRow(c, `SELECT EXISTS(SELECT 1 FROM accounts WHERE id=$1 AND org_id=$2 AND active)`, l.AccountID, org).Scan(&ok); err != nil {
-				return nil, err
-			}
-			if !ok {
-				return nil, validation(map[string]string{"lines." + itoa(i) + ".account_id": "invalid"})
-			}
-			if l.PartyID != nil {
-				if err := tx.QueryRow(c, `SELECT EXISTS(SELECT 1 FROM parties WHERE id=$1 AND org_id=$2 AND deleted_at IS NULL)`, *l.PartyID, org).Scan(&ok); err != nil {
-					return nil, err
-				}
-				if !ok {
-					return nil, validation(map[string]string{"lines." + itoa(i) + ".party_id": "invalid"})
-				}
-			}
-		}
-		if _, err := tx.Exec(c, `SELECT ledger_check_open($1, $2::date)`, org, in.Date); err != nil {
-			return nil, err
-		}
 		id := uuid.Must(uuid.NewV7())
 		if in.ID != nil {
 			id = *in.ID
 		}
-		pending, err := approvals.Request(c, tx, a, approvals.Req{Kind: "journal", EntityType: "journal_entries", EntityID: id,
-			Amount: round2(dr), Summary: "Manual journal: " + in.Narration})
-		if err != nil {
-			return nil, err
-		}
-		status := "posted"
-		if pending {
-			status = "pending"
-		}
-		if _, err := tx.Exec(c, `INSERT INTO journal_entries(id, org_id, no, date, narration, source_entity, source_id, source_event, status, created_by)
-			VALUES ($1,$2,ledger_next_no($2,$3::date),$3,$4,'journal',$1,'manual',$6,$5)`, id, org, in.Date, in.Narration, by, status); err != nil {
-			return nil, err
-		}
-		for i, l := range in.Lines {
-			if _, err := tx.Exec(c, `INSERT INTO journal_lines(org_id, entry_id, account_id, debit, credit, party_id, memo, sort)
-				VALUES ($1,$2,$3,$4,$5,$6,$7,$8)`, org, id, l.AccountID, l.Debit, l.Credit, l.PartyID, l.Memo, i); err != nil {
-				return nil, err
-			}
-		}
-		if err := history.Record(c, tx, history.Entry{OrgID: org, Entity: "journal_entries", EntityID: id, Op: "create", By: by,
-			Diff: map[string]any{"date": in.Date, "amount": round2(dr), "lines": len(in.Lines)}}); err != nil {
+		if err := writeJournal(c, tx, id, in, nil); err != nil {
 			return nil, err
 		}
 		return m.fetchJournal(c, tx, id)
+	})
+}
+
+// writeJournal posts a checked journal (or leaves it pending). keep = accounts the journal it replaces used: they may
+// have been made inactive since.
+func writeJournal(c fiber.Ctx, tx pgx.Tx, id uuid.UUID, in journalIn, keep []uuid.UUID) error {
+	org, by := httpx.OrgID(c), httpx.UserID(c)
+	if err := EnsureAccounts(c, tx, org); err != nil {
+		return err
+	}
+	for i, l := range in.Lines {
+		var ok bool
+		if err := tx.QueryRow(c, `SELECT EXISTS(SELECT 1 FROM accounts WHERE id=$1 AND org_id=$2 AND (active OR id = ANY($3)))`, l.AccountID, org, keep).Scan(&ok); err != nil {
+			return err
+		}
+		if !ok {
+			return validation(map[string]string{"lines." + itoa(i) + ".account_id": "invalid"})
+		}
+		if l.PartyID != nil {
+			if err := tx.QueryRow(c, `SELECT EXISTS(SELECT 1 FROM parties WHERE id=$1 AND org_id=$2 AND deleted_at IS NULL)`, *l.PartyID, org).Scan(&ok); err != nil {
+				return err
+			}
+			if !ok {
+				return validation(map[string]string{"lines." + itoa(i) + ".party_id": "invalid"})
+			}
+		}
+	}
+	if _, err := tx.Exec(c, `SELECT ledger_check_open($1, $2::date)`, org, in.Date); err != nil {
+		return err
+	}
+	pending, err := approvals.Request(c, tx, perm.FromCtx(c), approvals.Req{Kind: "journal", EntityType: "journal_entries", EntityID: id,
+		Amount: in.total(), Summary: "Manual journal: " + in.Narration})
+	if err != nil {
+		return err
+	}
+	status := "posted"
+	if pending {
+		status = "pending"
+	}
+	if _, err := tx.Exec(c, `INSERT INTO journal_entries(id, org_id, no, date, narration, source_entity, source_id, source_event, status, created_by)
+		VALUES ($1,$2,ledger_next_no($2,$3::date),$3,$4,'journal',$1,'manual',$6,$5)`, id, org, in.Date, in.Narration, by, status); err != nil {
+		return err
+	}
+	for i, l := range in.Lines {
+		if _, err := tx.Exec(c, `INSERT INTO journal_lines(org_id, entry_id, account_id, debit, credit, party_id, memo, sort)
+			VALUES ($1,$2,$3,$4,$5,$6,$7,$8)`, org, id, l.AccountID, l.Debit, l.Credit, l.PartyID, l.Memo, i); err != nil {
+			return err
+		}
+	}
+	if err := history.Record(c, tx, history.Entry{OrgID: org, Entity: "journal_entries", EntityID: id, Op: "create", By: by,
+		Diff: map[string]any{"date": in.Date, "amount": in.total(), "lines": len(in.Lines)}}); err != nil {
+		return err
+	}
+	return nil
+}
+
+// manualJournal locks a manual journal that can still be corrected and returns its status and accounts.
+func manualJournal(c fiber.Ctx, tx pgx.Tx, id uuid.UUID) (status string, accounts []uuid.UUID, err error) {
+	var src string
+	var reversed bool
+	err = tx.QueryRow(c, `SELECT source_entity, status, reversed_by IS NOT NULL OR reverses IS NOT NULL,
+			ARRAY(SELECT account_id FROM journal_lines WHERE entry_id=t.id)
+		FROM journal_entries t WHERE id=$1 AND org_id=$2 FOR UPDATE`, id, httpx.OrgID(c)).Scan(&src, &status, &reversed, &accounts)
+	switch {
+	case errors.Is(err, pgx.ErrNoRows):
+		return "", nil, httpx.ErrNotFound
+	case err != nil:
+		return "", nil, err
+	case src != "journal":
+		return "", nil, httpx.Err(409, "not_manual", "This entry comes from another record; change that record instead")
+	case reversed:
+		return "", nil, httpx.Err(409, "not_reversible", "This journal was already reversed")
+	}
+	return status, accounts, nil
+}
+
+// takeOut removes a manual journal from the books: a posted one is reversed (the books are append-only), one that waits
+// for approval or was rejected never reached them and goes for good. Returns the reversal's id.
+func takeOut(c fiber.Ctx, tx pgx.Tx, id uuid.UUID, status string) (*uuid.UUID, error) {
+	if status == "posted" {
+		var rid uuid.UUID
+		err := tx.QueryRow(c, `SELECT ledger_reverse($1, $2)`, id, httpx.UserID(c)).Scan(&rid)
+		return &rid, err
+	}
+	if err := approvals.Cancel(c, tx, "journal_entries", id); err != nil {
+		return nil, err
+	}
+	if _, err := tx.Exec(c, `DELETE FROM journal_lines WHERE entry_id=$1`, id); err != nil {
+		return nil, err
+	}
+	_, err := tx.Exec(c, `DELETE FROM journal_entries WHERE id=$1`, id)
+	return nil, err
+}
+
+// updateJournal: PATCH /v1/ledger/journals/:id with the whole journal. A posted one is reversed and entered again as a
+// new entry (answered); one still waiting for approval is replaced under its own id.
+func (m *Module) updateJournal(c fiber.Ctx) error {
+	id, err := idParam(c)
+	if err != nil {
+		return err
+	}
+	in, err := readJournal(c)
+	if err != nil {
+		return err
+	}
+	return m.tx(c, 200, func(tx pgx.Tx) (json.RawMessage, error) {
+		status, accounts, err := manualJournal(c, tx, id)
+		if err != nil {
+			return nil, err
+		}
+		rid, err := takeOut(c, tx, id, status)
+		if err != nil {
+			return nil, err
+		}
+		nid := id
+		if rid != nil {
+			nid = uuid.Must(uuid.NewV7())
+		}
+		if err := writeJournal(c, tx, nid, in, accounts); err != nil {
+			return nil, err
+		}
+		if err := history.Record(c, tx, history.Entry{OrgID: httpx.OrgID(c), Entity: "journal_entries", EntityID: id, Op: "update", By: httpx.UserID(c),
+			Diff: map[string]any{"reversed_by": rid, "replaced_by": nid}}); err != nil {
+			return nil, err
+		}
+		return m.fetchJournal(c, tx, nid)
+	})
+}
+
+// deleteJournal: DELETE /v1/ledger/journals/:id.
+func (m *Module) deleteJournal(c fiber.Ctx) error {
+	id, err := idParam(c)
+	if err != nil {
+		return err
+	}
+	return m.tx(c, 204, func(tx pgx.Tx) (json.RawMessage, error) {
+		status, _, err := manualJournal(c, tx, id)
+		if err != nil {
+			return nil, err
+		}
+		rid, err := takeOut(c, tx, id, status)
+		if err != nil {
+			return nil, err
+		}
+		return nil, history.Record(c, tx, history.Entry{OrgID: httpx.OrgID(c), Entity: "journal_entries", EntityID: id, Op: "delete", By: httpx.UserID(c),
+			Diff: map[string]any{"reversed_by": rid}})
 	})
 }
 
@@ -639,15 +766,14 @@ func (m *Module) fetchPeriod(c fiber.Ctx, q db.Querier, id uuid.UUID) (json.RawM
 	return j, err
 }
 
-func (m *Module) createPeriod(c fiber.Ctx) error {
-	var in struct {
-		Name   string `json:"name"`
-		FromOn string `json:"from_on"`
-		ToOn   string `json:"to_on"`
-	}
-	if err := c.Bind().Body(&in); err != nil {
-		return httpx.Err(400, "bad_request", "Malformed request body")
-	}
+type periodIn struct {
+	Name    string `json:"name"`
+	FromOn  string `json:"from_on"`
+	ToOn    string `json:"to_on"`
+	Version int    `json:"version"`
+}
+
+func (in *periodIn) check() error {
 	f := map[string]string{}
 	in.Name = strings.TrimSpace(in.Name)
 	if l := len([]rune(in.Name)); l < 1 || l > 40 {
@@ -662,18 +788,85 @@ func (m *Module) createPeriod(c fiber.Ctx) error {
 	if len(f) > 0 {
 		return validation(f)
 	}
+	return nil
+}
+
+// periodFree: no other accounting year shares a day with from..to (checked under a lock per org).
+func periodFree(c fiber.Ctx, tx pgx.Tx, in periodIn, self *uuid.UUID) error {
+	org := httpx.OrgID(c)
+	if _, err := tx.Exec(c, `SELECT pg_advisory_xact_lock(hashtextextended('fiscal_periods:' || $1::text, 0))`, org); err != nil {
+		return err
+	}
+	var overlap bool
+	if err := tx.QueryRow(c, `SELECT EXISTS(SELECT 1 FROM fiscal_periods WHERE org_id=$1 AND from_on <= $3::date AND to_on >= $2::date AND id IS DISTINCT FROM $4)`,
+		org, in.FromOn, in.ToOn, self).Scan(&overlap); err != nil {
+		return err
+	}
+	if overlap {
+		return validation(map[string]string{"from_on": "overlaps"})
+	}
+	return nil
+}
+
+// updatePeriod corrects an accounting year's name and dates while it is open.
+func (m *Module) updatePeriod(c fiber.Ctx) error {
+	id, err := idParam(c)
+	if err != nil {
+		return err
+	}
+	var in periodIn
+	if err := c.Bind().Body(&in); err != nil {
+		return httpx.Err(400, "bad_request", "Malformed request body")
+	}
+	if in.Version == 0 {
+		return validation(map[string]string{"version": "required"})
+	}
+	if err := in.check(); err != nil {
+		return err
+	}
+	org, by := httpx.OrgID(c), httpx.UserID(c)
+	return m.tx(c, 200, func(tx pgx.Tx) (json.RawMessage, error) {
+		var locked bool
+		var version int
+		err := tx.QueryRow(c, `SELECT locked_at IS NOT NULL, version FROM fiscal_periods WHERE id=$1 AND org_id=$2 FOR UPDATE`, id, org).Scan(&locked, &version)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return nil, httpx.ErrNotFound
+		}
+		if err != nil {
+			return nil, err
+		}
+		if locked {
+			return nil, httpx.Err(409, "period_locked", "Reopen this accounting year before changing it")
+		}
+		if version != in.Version {
+			return nil, httpx.ErrConflict
+		}
+		if err := periodFree(c, tx, in, &id); err != nil {
+			return nil, err
+		}
+		if _, err := tx.Exec(c, `UPDATE fiscal_periods SET name=$2, from_on=$3::date, to_on=$4::date, version=version+1 WHERE id=$1`, id, in.Name, in.FromOn, in.ToOn); err != nil {
+			return nil, err
+		}
+		if err := history.Record(c, tx, history.Entry{OrgID: org, Entity: "fiscal_periods", EntityID: id, Op: "update", By: by,
+			Diff: map[string]any{"name": in.Name, "from_on": in.FromOn, "to_on": in.ToOn}}); err != nil {
+			return nil, err
+		}
+		return m.fetchPeriod(c, tx, id)
+	})
+}
+
+func (m *Module) createPeriod(c fiber.Ctx) error {
+	var in periodIn
+	if err := c.Bind().Body(&in); err != nil {
+		return httpx.Err(400, "bad_request", "Malformed request body")
+	}
+	if err := in.check(); err != nil {
+		return err
+	}
 	org, by := httpx.OrgID(c), httpx.UserID(c)
 	return m.tx(c, 201, func(tx pgx.Tx) (json.RawMessage, error) {
-		if _, err := tx.Exec(c, `SELECT pg_advisory_xact_lock(hashtextextended('fiscal_periods:' || $1::text, 0))`, org); err != nil {
+		if err := periodFree(c, tx, in, nil); err != nil {
 			return nil, err
-		}
-		var overlap bool
-		if err := tx.QueryRow(c, `SELECT EXISTS(SELECT 1 FROM fiscal_periods WHERE org_id=$1 AND from_on <= $3::date AND to_on >= $2::date)`,
-			org, in.FromOn, in.ToOn).Scan(&overlap); err != nil {
-			return nil, err
-		}
-		if overlap {
-			return nil, validation(map[string]string{"from_on": "overlaps"})
 		}
 		var id uuid.UUID
 		if err := tx.QueryRow(c, `INSERT INTO fiscal_periods(org_id, name, from_on, to_on, created_by) VALUES ($1,$2,$3,$4,$5) RETURNING id`,

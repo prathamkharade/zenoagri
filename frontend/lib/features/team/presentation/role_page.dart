@@ -34,8 +34,55 @@ String actionLabel(AppLocalizations l, String a) => switch (a) {
   _ => a,
 };
 
-/// "tasks_assign" → "Tasks assign" (module keys are the API's names).
-String moduleLabel(String key) => key.isEmpty ? key : key[0].toUpperCase() + key.substring(1).replaceAll('_', ' ');
+/// A permission module in the words the app uses for that screen; an unknown (newer) one shows its key.
+String moduleLabel(AppLocalizations l, String key) => switch (key) {
+  'structure' => l.mod_structure,
+  'plants' => l.mod_plants,
+  'crops' => l.mod_crops,
+  'observations' => l.mod_observations,
+  'livestock' => l.mod_livestock,
+  'activities' => l.mod_activities,
+  'tasks_assign' => l.mod_tasks_assign,
+  'harvest' => l.mod_harvest,
+  'stock' => l.mod_stock,
+  'catalog' => l.mod_catalog,
+  'purchases' => l.mod_purchases,
+  'parties' => l.mod_parties,
+  'trips' => l.mod_trips,
+  'sales' => l.mod_sales,
+  'expenses' => l.mod_expenses,
+  'payments' => l.mod_payments,
+  'budgets' => l.mod_budgets,
+  'finance_records' => l.mod_finance_records,
+  'loans' => l.mod_loans,
+  'ledger' => l.mod_ledger,
+  'market' => l.mod_market,
+  'people' => l.mod_people,
+  'attendance' => l.mod_attendance,
+  'worker_money' => l.mod_worker_money,
+  'cover' => l.mod_cover,
+  'visitors' => l.mod_visitors,
+  'assets' => l.mod_assets,
+  'water' => l.mod_water,
+  'energy' => l.mod_energy,
+  'weather' => l.mod_weather,
+  'sensors' => l.mod_sensors,
+  'automation' => l.mod_automation,
+  'tests' => l.mod_tests,
+  'documents' => l.mod_documents,
+  'knowledge' => l.mod_knowledge,
+  'waste' => l.mod_waste,
+  'ecology' => l.mod_ecology,
+  'compliance' => l.mod_compliance,
+  'risks' => l.mod_risks,
+  'reports' => l.mod_reports,
+  'alerts' => l.mod_alerts,
+  'members' => l.mod_members,
+  'roles' => l.mod_roles,
+  'approvals' => l.mod_approvals,
+  'settings' => l.mod_settings,
+  _ => key.isEmpty ? key : key[0].toUpperCase() + key.substring(1).replaceAll('_', ' '),
+};
 
 /// Create or edit a role: name, see money, visibility and the permission matrix (module × action).
 /// Any action other than view also ticks view; unticking view clears the module. The owner role
@@ -88,7 +135,10 @@ class _RolePageState extends ConsumerState<RolePage> {
   });
 
   Future<void> _save() async {
-    if (_name.text.trim().isEmpty) return;
+    if (_name.text.trim().isEmpty) {
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('${AppLocalizations.of(context).roleName}: ${AppLocalizations.of(context).required}')));
+      return;
+    }
     setState(() => _saving = true);
     try {
       await ref.read(teamRepositoryProvider).saveRole(_role?.id, {
@@ -211,7 +261,7 @@ class _RolePageState extends ConsumerState<RolePage> {
                             crossAxisAlignment: CrossAxisAlignment.start,
                             children: [
                               Text(
-                                moduleLabel(m.key) + (m.money ? ' (${l.group_money})' : ''),
+                                moduleLabel(l, m.key) + (m.money ? ' (${l.group_money})' : ''),
                                 style: Theme.of(context).textTheme.labelLarge,
                               ),
                               Wrap(

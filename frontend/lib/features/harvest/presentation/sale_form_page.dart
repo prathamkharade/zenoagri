@@ -3,8 +3,11 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../../core/network/api_exception.dart';
 import '../../../l10n/gen/app_localizations.dart';
+import '../../../shared/data/entity_api.dart';
 import '../../../shared/widgets/paged_list_view.dart' show ContentWidth;
+import '../../../shared/widgets/record_form.dart' show ymd;
 import '../../stock/presentation/market_prices.dart' show MarketHint;
+import '../../work/presentation/work_fields.dart' show DateTile;
 import '../data/harvest_repository.dart';
 import 'harvest_page.dart' show fmtQty;
 
@@ -25,7 +28,11 @@ class _Line {
 /// per unit), discount, invoice number and freight (amount and who pays it; the vehicle, transporter and
 /// driver are a trip since M13-B4: the sale page plans one). Works offline: the sale is queued and checked against what is left when it syncs.
 class SaleFormPage extends ConsumerStatefulWidget {
-  const SaleFormPage({super.key});
+  const SaleFormPage({super.key, this.sale});
+
+  /// The sale being corrected (`GET /v1/sales/:id`); null = a new one. Once money was received only the date,
+  /// invoice number and notes can change.
+  final Map<String, dynamic>? sale;
 
   @override
   ConsumerState<SaleFormPage> createState() => _SaleFormPageState();
@@ -42,6 +49,9 @@ class _SaleFormPageState extends ConsumerState<SaleFormPage> {
   String _freightBy = 'buyer';
   bool _busy = true, _saving = false, _transport = false;
   String? _error;
+  String? _date;
+  bool get _editing => widget.sale != null;
+  bool get _locked => (widget.sale?['paid'] as num? ?? 0) > 0;
   final _lines = [_Line()];
 
   @override
@@ -65,7 +75,11 @@ class _SaleFormPageState extends ConsumerState<SaleFormPage> {
     final repo = ref.read(harvestRepositoryProvider);
     try {
       _lots = await repo.sellableLots();
-      if (_lots.isNotEmpty) _lines.first.lot = _lots.first.id;
+      if (widget.sale case final sale?) {
+        await _fill(sale);
+      } else if (_lots.isNotEmpty) {
+        _lines.first.lot = _lots.first.id;
+      }
       _buyers = await repo.buyers();
     } catch (e) {
       // Offline: lots come from the cache; buyers may be missing (walk-in still works).
@@ -74,6 +88,53 @@ class _SaleFormPageState extends ConsumerState<SaleFormPage> {
       }
     }
     if (mounted) setState(() => _busy = false);
+  }
+
+  /// The sale's own lots count what it took as still available.
+  Future<void> _fill(Map<String, dynamic> sale) async {
+    final repo = ref.read(harvestRepositoryProvider);
+    _buyer = sale['party_id'] as String?;
+    _date = sale['date'] as String?;
+    _invoice.text = sale['invoice_no'] as String? ?? '';
+    _notes.text = sale['notes'] as String? ?? '';
+    final discount = sale['discount'] as num? ?? 0;
+    if (discount > 0) _discount.text = '$discount';
+    for (final x in _lines) {
+      x.dispose();
+    }
+    _lines.clear();
+    final lots = {for (final r in _lots) r.id: r};
+    for (final x in ((sale['lines'] as List?) ?? const []).cast<Map<String, dynamic>>()) {
+      final id = x['lot_id'] as String;
+      final lot = lots[id]?.json ?? await repo.getJson('/v1/lots/$id');
+      lots[id] = HarvestRow({...lot, 'qty_left': (lot['qty_left'] as num? ?? 0) + (x['qty'] as num? ?? 0)});
+      _lines.add(
+        _Line()
+          ..lot = id
+          ..qty.text = '${x['qty']}'
+          ..price.text = '${x['price']}',
+      );
+    }
+    _lots = lots.values.toList();
+    if (_lines.isEmpty) _lines.add(_Line());
+  }
+
+  Future<void> _saveEdit(List<Map<String, dynamic>> lines, num discount) async {
+    final old = [
+      for (final x in ((widget.sale!['lines'] as List?) ?? const []).cast<Map<String, dynamic>>())
+        '${x['lot_id']} ${(x['qty'] as num).toDouble()} ${(x['price'] as num).toDouble()}',
+    ];
+    final now = [for (final x in lines) '${x['lot_id']} ${(x['qty'] as num).toDouble()} ${(x['price'] as num).toDouble()}'];
+    await ref.read(entityApiProvider).patch('/v1/sales/${widget.sale!['id']}', (widget.sale!['version'] as num).toInt(), {
+      'date': ?_date,
+      'invoice_no': _invoice.text.trim(),
+      'notes': _notes.text.trim(),
+      if (!_locked) ...{
+        'party_id': _buyer,
+        if (discount != (widget.sale!['discount'] as num? ?? 0)) 'discount': discount,
+        if (old.join('|') != now.join('|')) 'lines': lines,
+      },
+    });
   }
 
   num get _subtotal => _lines.fold<num>(0, (s, x) => s + x.amount);
@@ -105,6 +166,11 @@ class _SaleFormPageState extends ConsumerState<SaleFormPage> {
       _error = null;
     });
     try {
+      if (_editing) {
+        await _saveEdit(lines, discount);
+        if (mounted) Navigator.of(context).pop(true);
+        return;
+      }
       final row = await ref.read(harvestRepositoryProvider).createSale({
         'party_id': ?_buyer,
         'lines': lines,
@@ -132,7 +198,7 @@ class _SaleFormPageState extends ConsumerState<SaleFormPage> {
     final discount = _num(_discount.text) ?? 0;
     return Scaffold(
       appBar: AppBar(
-        title: Text(l.newSale),
+        title: Text(_editing ? l.editSale : l.newSale),
         actions: [
           TextButton(
             key: const Key('sale-save'),
@@ -148,6 +214,10 @@ class _SaleFormPageState extends ConsumerState<SaleFormPage> {
                 key: const Key('sale-form'),
                 padding: const EdgeInsets.fromLTRB(16, 8, 16, 96),
                 children: [
+                  if (_locked) Padding(padding: const EdgeInsets.only(bottom: 12), child: Text(l.salePaidLocked)),
+                  if (_editing)
+                    DateTile(label: l.date, value: DateTime.tryParse(_date ?? ''), onPick: (d) => setState(() => _date = ymd(d))),
+                  if (!_locked) ...[
                   DropdownButtonFormField<String?>(
                     key: const Key('sale-buyer'),
                     initialValue: _buyer,
@@ -190,12 +260,13 @@ class _SaleFormPageState extends ConsumerState<SaleFormPage> {
                       style: Theme.of(context).textTheme.titleMedium,
                     ),
                   ),
+                  ],
                   TextField(
                     controller: _invoice,
                     maxLength: 60,
                     decoration: InputDecoration(labelText: l.invoiceNo),
                   ),
-                  SwitchListTile(
+                  if (!_editing) SwitchListTile(
                     key: const Key('sale-transport'),
                     contentPadding: EdgeInsets.zero,
                     value: _transport,

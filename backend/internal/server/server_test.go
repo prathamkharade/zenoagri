@@ -10,6 +10,7 @@ import (
 	"encoding/json"
 	"io"
 	"log/slog"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -50,7 +51,9 @@ func setup(t *testing.T) (*fiber.App, *kit.Deps) {
 	pool, err := db.Connect(ctx, cfg.DatabaseURL, 5)
 	require.NoError(t, err)
 	t.Cleanup(pool.Close)
-	_, _ = pool.Exec(ctx, `DROP SCHEMA public CASCADE; CREATE SCHEMA public;`)
+	if os.Getenv("TEST_DB_FRESH") == "" { // set when the caller made this database for this test, as a copy of a migrated one
+		_, _ = pool.Exec(ctx, `DROP SCHEMA public CASCADE; CREATE SCHEMA public;`)
+	}
 	require.NoError(t, db.Migrate(ctx, pool, log))
 	keys, err := secure.NewKeyring(cfg.DataEncKey, cfg.DataIndexKey)
 	require.NoError(t, err)
@@ -86,7 +89,26 @@ func checkLedger(t *testing.T, pool *pgxpool.Pool) {
 	}
 }
 
+// withWorker: a login is given to a worker, so a test that adds a member by name gets that worker first.
+func withWorker(t *testing.T, app *fiber.App, method, path, token string, body any) any {
+	t.Helper()
+	b, ok := body.(map[string]any)
+	if !ok || method != "POST" || path != "/v1/org/members" || b["name"] == nil {
+		return body
+	}
+	if _, given := b["person_id"]; given {
+		return body
+	}
+	out := maps.Clone(b)
+	delete(out, "name")
+	if st, p := call(t, app, "POST", "/v1/people", token, map[string]any{"name": b["name"]}); st == 201 {
+		out["person_id"] = p["id"]
+	}
+	return out
+}
+
 func call(t *testing.T, app *fiber.App, method, path, bearer string, body any) (int, map[string]any) {
+	body = withWorker(t, app, method, path, bearer, body)
 	t.Helper()
 	hit(app, method, path)
 	return probe(t, app, method, path, bearer, body)

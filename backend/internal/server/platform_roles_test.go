@@ -30,6 +30,8 @@ var platformRules = []struct {
 	{"PUT", "/v1/admin/legal", []string{"super_admin"}},
 	{"*", "/v1/admin/legal", []string{"super_admin", "support"}},
 	{"PATCH", "/v1/admin/orgs/:id", []string{"super_admin"}},
+	{"POST", "/v1/admin/orgs/:id/deletion", []string{"super_admin"}},
+	{"DELETE", "/v1/admin/orgs/:id/deletion", []string{"super_admin"}},
 	{"*", "/v1/admin/orgs", []string{"super_admin", "support"}},
 	{"GET", "/v1/admin/plans", []string{"super_admin", "support"}},
 	{"*", "/v1/admin/plans", []string{"super_admin"}},

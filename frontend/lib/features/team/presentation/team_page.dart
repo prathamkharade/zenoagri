@@ -1,3 +1,6 @@
+import 'dart:math' as math;
+
+import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
@@ -7,21 +10,29 @@ import '../../../app/theme/app_theme.dart';
 import '../../../core/access/org_access.dart';
 import '../../../core/network/api_exception.dart';
 import '../../../l10n/gen/app_localizations.dart';
+import '../../../shared/data/entity_api.dart';
 import '../../../shared/widgets/adaptive_fab.dart';
+import '../../../shared/widgets/confirm.dart';
 import '../../../shared/widgets/paged_list_view.dart';
-import '../../money/presentation/money_page.dart';
+import '../../../shared/widgets/record_form.dart';
+import '../../auth/application/auth_controller.dart';
+import '../../money/presentation/attendance_calendar.dart';
 import '../application/team_controllers.dart';
 import '../data/team_repository.dart';
+import 'workers_tab.dart';
 
 void _snack(BuildContext context, String text) =>
     ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(text)));
 
 void _error(BuildContext context, Object e) => _snack(context, ApiException.from(e).message);
 
-/// More → Team: members (add with a one-time password, role, title, enable/disable, reset password, remove), roles
-/// (permission matrix) and the crew's attendance (M15, before in Money). Tabs the role cannot view are left out.
+/// More → People & access: members (logins, on their own or for a worker), workers and their records, roles (what a
+/// member can see and do) and the crew's attendance. Tabs the role cannot view are left out.
 class TeamPage extends ConsumerStatefulWidget {
-  const TeamPage({super.key});
+  const TeamPage({super.key, this.initialTab});
+
+  /// members, workers, roles or attendance (`?tab=`).
+  final String? initialTab;
 
   @override
   ConsumerState<TeamPage> createState() => _TeamPageState();
@@ -29,7 +40,19 @@ class TeamPage extends ConsumerStatefulWidget {
 
 class _TeamPageState extends ConsumerState<TeamPage> with TickerProviderStateMixin {
   TabController? _tc;
-  int _len = 0;
+  List<String> _tabs = const [];
+
+  /// The shell keeps this page alive: a later `/more/team?tab=…` link switches the tab.
+  @override
+  void didUpdateWidget(TeamPage old) {
+    super.didUpdateWidget(old);
+    if (widget.initialTab != old.initialTab) _show(widget.initialTab);
+  }
+
+  void _show(String? tab) {
+    final i = _tabs.indexOf(tab ?? '');
+    if (i >= 0) _tc?.index = i;
+  }
 
   @override
   void dispose() {
@@ -42,13 +65,16 @@ class _TeamPageState extends ConsumerState<TeamPage> with TickerProviderStateMix
     final l = AppLocalizations.of(context);
     final tabs = [
       if (ref.watch(canProvider('members.view'))) 'members',
+      if (ref.watch(canProvider('people.view'))) 'workers',
       if (ref.watch(canProvider('roles.view'))) 'roles',
-      if (ref.watch(canProvider('attendance.create'))) 'attendance',
+      if (ref.watch(canProvider('attendance.view'))) 'attendance',
     ];
-    if (_tc == null || tabs.length != _len) {
+    if (_tc == null || !listEquals(tabs, _tabs)) {
+      final keep = _tc == null || _tabs.isEmpty ? widget.initialTab : _tabs[_tc!.index.clamp(0, _tabs.length - 1)];
       _tc?.dispose();
-      _tc = TabController(length: tabs.length, vsync: this)..addListener(() => setState(() {}));
-      _len = tabs.length;
+      _tc = TabController(length: tabs.length, vsync: this, initialIndex: math.max(0, tabs.indexOf(keep ?? '')))
+        ..addListener(() => setState(() {}));
+      _tabs = tabs;
     }
     final current = tabs.isEmpty ? '' : tabs[_tc!.index.clamp(0, tabs.length - 1)];
     final fab = switch (current) {
@@ -57,6 +83,12 @@ class _TeamPageState extends ConsumerState<TeamPage> with TickerProviderStateMix
         onPressed: () => addMember(context, ref),
         icon: Icons.person_add_alt,
         label: l.addMember,
+      ),
+      'workers' when ref.watch(canProvider('people.create')) => AdaptiveFab(
+        key: const Key('team-add-worker'),
+        onPressed: () => addWorker(context, ref),
+        icon: Icons.person_add_alt,
+        label: l.addWorker,
       ),
       'roles' when ref.watch(canProvider('roles.create')) => AdaptiveFab(
         key: const Key('team-add-role'),
@@ -80,6 +112,7 @@ class _TeamPageState extends ConsumerState<TeamPage> with TickerProviderStateMix
                       key: Key('team-tab-$t'),
                       text: switch (t) {
                         'members' => l.members,
+                        'workers' => l.workers,
                         'roles' => l.roles,
                         _ => l.attendance,
                       },
@@ -96,8 +129,9 @@ class _TeamPageState extends ConsumerState<TeamPage> with TickerProviderStateMix
                 for (final t in tabs)
                   switch (t) {
                     'members' => const _MembersList(),
+                    'workers' => const WorkersTab(),
                     'roles' => const _RolesList(),
-                    _ => const AttendanceRoster(),
+                    _ => const AttendanceTab(),
                   },
               ],
             ),
@@ -113,6 +147,8 @@ class _MembersList extends ConsumerWidget {
     final l = AppLocalizations.of(context);
     final state = ref.watch(membersProvider);
     final ctrl = ref.read(membersProvider.notifier);
+    final auth = ref.watch(authControllerProvider);
+    final canEdit = ref.watch(canProvider('members.edit')), canDelete = ref.watch(canProvider('members.delete'));
     return ContentWidth(
       child: PagedListView<Member>(
         state: state,
@@ -123,7 +159,13 @@ class _MembersList extends ConsumerWidget {
           ListFilter('active', l.statusLabel, options: [('true', l.memberActive), ('false', l.memberInactive)]),
         ]),
         empty: EmptyState(icon: Icons.groups_outlined, title: l.noMembers),
-        itemBuilder: (c, m) => Card(
+        header: Padding(
+          padding: const EdgeInsets.fromLTRB(Tokens.md, Tokens.sm, Tokens.md, 0),
+          child: Text(l.addToMembersHint, style: Theme.of(context).textTheme.bodySmall),
+        ),
+        itemBuilder: (c, m) {
+          final self = auth is AuthSignedIn && auth.user.id == m.id;
+          return Card(
           child: ListTile(
             key: Key('member-${m.name}'),
             leading: Icon(m.isOwner ? Icons.verified_user_outlined : Icons.person_outline),
@@ -137,18 +179,38 @@ class _MembersList extends ConsumerWidget {
                 if (m.active && m.mustChangePassword) l.mustChangePw,
               ].join(' · '),
             ),
-            onTap: () => showMemberSheet(context, ref, m),
+            onTap: canEdit ? () => editMember(context, ref, m) : null,
+            trailing: self
+                ? null
+                : PopupMenuButton<String>(
+                    key: Key('member-menu-${m.name}'),
+                    tooltip: l.more,
+                    enabled: canEdit || canDelete,
+                    onSelected: (a) => switch (a) {
+                      'edit' => editMember(context, ref, m),
+                      'reset' => resetMemberPassword(context, ref, m),
+                      _ => deleteMember(context, ref, m),
+                    },
+                    itemBuilder: (_) => [
+                      if (canEdit) PopupMenuItem(key: const Key('menu-edit'), value: 'edit', child: Text(l.edit)),
+                      if (canEdit) PopupMenuItem(key: const Key('menu-reset'), value: 'reset', child: Text(l.resetPassword)),
+                      if (canDelete) PopupMenuItem(key: const Key('menu-delete'), value: 'delete', child: Text(l.delete)),
+                    ],
+                  ),
           ),
-        ),
+        );
+        },
       ),
     );
   }
 }
 
-/// Add-member dialog → server creates the account → the one-time password is shown.
+/// Add a member: type a name, or pick one of the workers who cannot sign in yet; a username and a role → the server
+/// creates the login → the one-time password is shown.
 Future<void> addMember(BuildContext context, WidgetRef ref) async {
   final l = AppLocalizations.of(context);
   final List<Role> roles;
+  var workers = const <(String, String)>[];
   final String code;
   try {
     roles = await ref.read(rolesProvider.future);
@@ -157,6 +219,14 @@ Future<void> addMember(BuildContext context, WidgetRef ref) async {
     if (context.mounted) _error(context, e);
     return;
   }
+  if (ref.read(canProvider('people.view'))) {
+    try {
+      workers = [
+        for (final w in await ref.read(entityApiProvider).rows('/v1/people?filter[active]=true&sort=name'))
+          if (w['username'] == null) (w['id'] as String, w['name'] as String? ?? ''),
+      ];
+    } catch (_) {} // the member can still be typed
+  }
   if (!context.mounted) return;
   final isOwner = ref.read(orgAccessProvider).value?.isOwner ?? false;
   final choices = [
@@ -164,7 +234,7 @@ Future<void> addMember(BuildContext context, WidgetRef ref) async {
       if (!r.isOwner || isOwner) r,
   ];
   final name = TextEditingController(), login = TextEditingController(), title = TextEditingController();
-  String? roleId;
+  String? roleId, workerId;
   var adult = false;
   final body = await showDialog<Map<String, dynamic>>(
     context: context,
@@ -177,10 +247,29 @@ Future<void> addMember(BuildContext context, WidgetRef ref) async {
           content: Column(
             mainAxisSize: MainAxisSize.min,
             children: [
+              if (workers.isNotEmpty)
+                DropdownButtonFormField<String?>(
+                  key: const Key('member-worker'),
+                  initialValue: workerId,
+                  isExpanded: true,
+                  decoration: InputDecoration(labelText: l.fromWorkersOptional),
+                  items: [
+                    const DropdownMenuItem(value: null, child: Text('—')),
+                    for (final (id, name) in workers)
+                      DropdownMenuItem(
+                        value: id,
+                        child: Text(name, overflow: TextOverflow.ellipsis),
+                      ),
+                  ],
+                  onChanged: (v) => set(() {
+                    workerId = v;
+                    name.text = v == null ? '' : workers.firstWhere((w) => w.$1 == v).$2;
+                  }),
+                ),
               TextField(
                 key: const Key('member-name'),
                 controller: name,
-                autofocus: true,
+                enabled: workerId == null, // a chosen worker keeps their name
                 decoration: InputDecoration(labelText: l.name),
                 onChanged: (_) => set(() {}),
               ),
@@ -230,7 +319,7 @@ Future<void> addMember(BuildContext context, WidgetRef ref) async {
               onPressed: !ok
                   ? null
                   : () => Navigator.of(dc).pop({
-                      'name': name.text.trim(),
+                      if (workerId != null) 'person_id': workerId else 'name': name.text.trim(),
                       'login': login.text.trim(),
                       'role_id': roleId,
                       if (title.text.trim().isNotEmpty) 'title': title.text.trim(),
@@ -247,6 +336,7 @@ Future<void> addMember(BuildContext context, WidgetRef ref) async {
   try {
     final (m, pw) = await ref.read(teamRepositoryProvider).addMember(body);
     ref.invalidate(rolesProvider);
+    refreshWorkers(ref);
     await ref.read(membersProvider.notifier).refresh();
     if (context.mounted) await showPassword(context, m.name, m.username, pw);
   } catch (e) {
@@ -297,149 +387,126 @@ Future<void> showPassword(BuildContext context, String name, String username, St
   );
 }
 
-/// Member actions: role, title, can sign in, reset password, remove. The server refuses changes
-/// to yourself, to an owner (unless you are one) and removing the last owner, with a message.
-Future<void> showMemberSheet(BuildContext context, WidgetRef ref, Member m) async {
+/// Edit a member: name, username, role, title, farms they can see, who they report to and whether they can sign in;
+/// reset their password. Yourself: only your name. The server refuses changes to an owner (unless you are one), to
+/// someone whose role can do more than yours, and removing the last owner, with a message.
+Future<void> editMember(BuildContext context, WidgetRef ref, Member m) async {
   final l = AppLocalizations.of(context);
-  final canEdit = ref.read(canProvider('members.edit'));
-  final canDelete = ref.read(canProvider('members.delete'));
+  final api = ref.read(entityApiProvider);
+  final auth = ref.read(authControllerProvider);
+  final self = auth is AuthSignedIn && auth.user.id == m.id;
+  final isOwner = ref.read(orgAccessProvider).value?.isOwner ?? false;
   List<Role> roles = const [];
-  if (canEdit) {
+  List<(String, String)> farms = const [], people = const [];
+  if (!self) {
     try {
       roles = await ref.read(rolesProvider.future);
     } catch (_) {} // roles.view missing: the role cannot be changed here
+    try {
+      farms = await api.options('/v1/farms', (x) => x['name'] as String? ?? '');
+      people = await api.members();
+    } catch (_) {}
   }
   if (!context.mounted) return;
-  final isOwner = ref.read(orgAccessProvider).value?.isOwner ?? false;
-  final title = TextEditingController(text: m.title);
-  var roleId = m.roleId;
-  var active = m.active;
-  final repo = ref.read(teamRepositoryProvider);
-
-  Future<void> run(BuildContext sc, Future<void> Function() f) async {
-    try {
-      await f();
-      if (sc.mounted) Navigator.of(sc).pop();
-      await ref.read(membersProvider.notifier).refresh();
-      ref.invalidate(rolesProvider);
-    } catch (e) {
-      if (sc.mounted) _error(sc, e);
-    }
-  }
-
-  Future<bool> confirm(BuildContext sc, String text, String action) async =>
-      await showDialog<bool>(
-        context: sc,
-        builder: (dc) => AlertDialog(
-          content: Text(text),
-          actions: [
-            TextButton(onPressed: () => Navigator.of(dc).pop(false), child: Text(l.cancel)),
-            FilledButton(
-              key: const Key('confirm-ok'),
-              onPressed: () => Navigator.of(dc).pop(true),
-              child: Text(action),
-            ),
-          ],
-        ),
-      ) ==
-      true;
-
-  await showModalBottomSheet<void>(
-    context: context,
-    isScrollControlled: true,
-    showDragHandle: true,
-    builder: (sc) => StatefulBuilder(
-      builder: (sc, set) => SafeArea(
-        child: Padding(
-          padding: EdgeInsets.fromLTRB(Tokens.md, 0, Tokens.md, MediaQuery.viewInsetsOf(sc).bottom + Tokens.md),
-          child: SingleChildScrollView(
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                Text(m.name, style: Theme.of(sc).textTheme.titleLarge),
-                Text(m.username, style: Theme.of(sc).textTheme.bodySmall),
-                if (canEdit && roles.isNotEmpty)
-                  DropdownButtonFormField<String>(
-                    key: const Key('member-sheet-role'),
-                    initialValue: roles.any((r) => r.id == roleId) ? roleId : null,
-                    isExpanded: true,
-                    decoration: InputDecoration(labelText: l.memberRole),
-                    items: [
-                      for (final r in roles)
-                        if (!r.isOwner || isOwner || r.id == m.roleId)
-                          DropdownMenuItem(
-                            value: r.id,
-                            child: Text(r.name, overflow: TextOverflow.ellipsis),
-                          ),
-                    ],
-                    onChanged: (v) => set(() => roleId = v ?? roleId),
-                  )
-                else
-                  ListTile(contentPadding: EdgeInsets.zero, title: Text(l.memberRole), subtitle: Text(m.roleName)),
-                if (canEdit) ...[
-                  TextField(
-                    key: const Key('member-sheet-title'),
-                    controller: title,
-                    decoration: InputDecoration(labelText: l.memberTitle),
-                  ),
-                  SwitchListTile(
-                    key: const Key('member-sheet-active'),
-                    contentPadding: EdgeInsets.zero,
-                    title: Text(l.memberActive),
-                    value: active,
-                    onChanged: (v) => set(() => active = v),
-                  ),
-                  const SizedBox(height: Tokens.sm),
-                  FilledButton(
-                    key: const Key('member-sheet-save'),
-                    onPressed: () => run(sc, () async {
-                      await repo.updateMember(m.id, {
-                        'version': m.version,
-                        if (roleId != m.roleId) 'role_id': roleId,
-                        if (title.text.trim() != m.title) 'title': title.text.trim(),
-                        if (active != m.active) 'active': active,
-                      });
-                    }),
-                    child: Text(l.save),
-                  ),
-                  const SizedBox(height: Tokens.sm),
-                  OutlinedButton.icon(
-                    key: const Key('member-sheet-reset'),
-                    icon: const Icon(Icons.key_outlined),
-                    label: Text(l.resetPassword),
-                    onPressed: () async {
-                      if (!await confirm(sc, l.resetPasswordConfirm, l.resetPassword)) return;
-                      try {
-                        final pw = await repo.resetPassword(m.id);
-                        if (sc.mounted) Navigator.of(sc).pop();
-                        if (context.mounted) await showPassword(context, m.name, m.username, pw);
-                        await ref.read(membersProvider.notifier).refresh();
-                      } catch (e) {
-                        if (sc.mounted) _error(sc, e);
-                      }
-                    },
-                  ),
-                ],
-                if (canDelete)
-                  TextButton.icon(
-                    key: const Key('member-sheet-remove'),
-                    style: TextButton.styleFrom(foregroundColor: Theme.of(sc).colorScheme.error),
-                    icon: const Icon(Icons.person_remove_outlined),
-                    label: Text(l.removeMember),
-                    onPressed: () async {
-                      if (!await confirm(sc, l.removeMemberConfirm(m.name), l.removeMember)) return;
-                      if (sc.mounted) await run(sc, () => repo.removeMember(m.id));
-                    },
-                  ),
-              ],
-            ),
+  final scope = (m.json['scope'] as Map?)?.cast<String, dynamic>();
+  final finer = ((scope?['blocks'] as List?) ?? const []).isNotEmpty || ((scope?['fields'] as List?) ?? const []).isNotEmpty;
+  final login = m.username.contains('.') ? m.username.substring(m.username.indexOf('.') + 1) : m.username;
+  final body = await showRecordForm(
+    context,
+    title: l.editMember,
+    keyPrefix: 'member',
+    initial: {...m.json, 'login': login, 'farms': (scope?['farms'] as List?) ?? const []},
+    fields: [
+      FieldSpec('name', l.name, FieldKind.text, required: true, helper: self ? l.memberIsYou : null),
+      if (!self) ...[
+        FieldSpec('login', l.memberLogin, FieldKind.text, required: true),
+        if (roles.isNotEmpty)
+          FieldSpec(
+            'role_id',
+            l.memberRole,
+            FieldKind.choice,
+            required: true,
+            options: [
+              for (final r in roles)
+                if (!r.isOwner || isOwner || r.id == m.roleId) (r.id, r.name),
+            ],
           ),
-        ),
-      ),
+        FieldSpec('title', l.memberTitle, FieldKind.text),
+        if (farms.length > 1 && !m.isOwner && !finer)
+          FieldSpec('farms', l.memberFarms, FieldKind.refs, load: () async => farms, helper: l.memberFarmsAll),
+        if (people.length > 1)
+          FieldSpec(
+            'reports_to',
+            l.reportsTo,
+            FieldKind.ref,
+            helper: l.reportsToHelp,
+            load: () async => [
+              for (final p in people)
+                if (p.$1 != m.id) p,
+            ],
+          ),
+        FieldSpec('active', l.memberActive, FieldKind.toggle),
+      ],
+    ],
+  );
+  if (body == null || body.isEmpty || !context.mounted) return;
+  if (body.containsKey('farms')) {
+    final f = (body.remove('farms') as List?) ?? const [];
+    f.isEmpty ? body['clear_scope'] = true : body['scope'] = {'farms': f};
+  }
+  if (body.containsKey('reports_to') && body['reports_to'] == null) {
+    body
+      ..remove('reports_to')
+      ..['clear_reports_to'] = true;
+  }
+  if (body.containsKey('title')) body['title'] ??= '';
+  try {
+    if (self) {
+      await api.patch('/v1/me', 0, {'name': body['name']});
+    } else {
+      await ref.read(teamRepositoryProvider).updateMember(m.id, {...body, 'version': m.version});
+    }
+    ref.invalidate(rolesProvider);
+    refreshWorkers(ref);
+    await ref.read(membersProvider.notifier).refresh();
+  } catch (e) {
+    if (context.mounted) _error(context, e);
+  }
+}
+
+Future<void> deleteMember(BuildContext context, WidgetRef ref, Member m) async {
+  final l = AppLocalizations.of(context);
+  if (!await confirmDelete(context, title: l.deleteMember, body: l.deleteMemberConfirm(m.name)) || !context.mounted) return;
+  try {
+    await ref.read(teamRepositoryProvider).removeMember(m.id);
+    ref.invalidate(rolesProvider);
+    refreshWorkers(ref);
+    await ref.read(membersProvider.notifier).refresh();
+  } catch (e) {
+    if (context.mounted) _error(context, e);
+  }
+}
+
+Future<void> resetMemberPassword(BuildContext context, WidgetRef ref, Member m) async {
+  final l = AppLocalizations.of(context);
+  final ok = await showDialog<bool>(
+    context: context,
+    builder: (dc) => AlertDialog(
+      content: Text(l.resetPasswordConfirm),
+      actions: [
+        TextButton(onPressed: () => Navigator.of(dc).pop(false), child: Text(l.cancel)),
+        FilledButton(key: const Key('confirm-ok'), onPressed: () => Navigator.of(dc).pop(true), child: Text(l.resetPassword)),
+      ],
     ),
   );
-  title.dispose();
+  if (ok != true || !context.mounted) return;
+  try {
+    final pw = await ref.read(teamRepositoryProvider).resetPassword(m.id);
+    if (context.mounted) await showPassword(context, m.name, m.username, pw);
+    await ref.read(membersProvider.notifier).refresh();
+  } catch (e) {
+    if (context.mounted) _error(context, e);
+  }
 }
 
 class _RolesList extends ConsumerWidget {
@@ -459,6 +526,10 @@ class _RolesList extends ConsumerWidget {
           child: ListView(
             padding: const EdgeInsets.only(bottom: fabClearance),
             children: [
+              Padding(
+                padding: const EdgeInsets.fromLTRB(Tokens.md, Tokens.sm, Tokens.md, 0),
+                child: Text(l.rolesHint, style: Theme.of(context).textTheme.bodySmall),
+              ),
               for (final r in items)
                 Card(
                   child: ListTile(

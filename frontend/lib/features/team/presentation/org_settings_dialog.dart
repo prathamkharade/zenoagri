@@ -10,7 +10,7 @@ import '../data/team_repository.dart';
 
 const _dateFormats = ['dd/MM/yyyy', 'MM/dd/yyyy', 'yyyy-MM-dd', 'dd-MM-yyyy', 'dd.MM.yyyy'];
 
-/// Settings → Farm settings (settings.edit): area unit, date and time format. Saved as the org's
+/// Settings → Farm settings (settings.edit): the account's name (owner), area unit, date and time format. Saved as the org's
 /// overrides; every screen then shows and takes areas in that unit (stored as m²).
 Future<void> showOrgSettings(BuildContext context, WidgetRef ref) async {
   final l = AppLocalizations.of(context);
@@ -35,6 +35,8 @@ Future<void> showOrgSettings(BuildContext context, WidgetRef ref) async {
   var hours = (format['time_format'] as num?)?.toInt() ?? 12;
   final modulesOn = {for (final m in (org['modules_on'] as List? ?? const [])) m as String};
   final modulesBefore = {...modulesOn};
+  final name = TextEditingController(text: org['name'] as String? ?? '');
+  final owner = ref.read(orgAccessProvider).value?.isOwner ?? false;
   final now = DateTime(2026, 12, 31, 14, 30);
   final ok = await showDialog<bool>(
     context: context,
@@ -45,6 +47,13 @@ Future<void> showOrgSettings(BuildContext context, WidgetRef ref) async {
         content: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
+            if (owner)
+              TextField(
+                key: const Key('settings-farm-name'),
+                controller: name,
+                maxLength: 120,
+                decoration: InputDecoration(labelText: l.farmAccountName, helperText: l.farmAccountCode('${org['code']}')),
+              ),
             DropdownButtonFormField<String>(
               key: const Key('settings-area-unit'),
               initialValue: units.any((u) => u.code == unit) ? unit : null,
@@ -113,6 +122,7 @@ Future<void> showOrgSettings(BuildContext context, WidgetRef ref) async {
   try {
     await repo.updateSettings({
       'version': org['version'],
+      if (owner && name.text.trim().length >= 2 && name.text.trim() != org['name']) 'name': name.text.trim(),
       'overrides': {...overrides, 'area_unit': unit, 'date_format': date, 'time_format': hours},
       'modules_on': modulesOn.toList(),
     });

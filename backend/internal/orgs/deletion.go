@@ -17,7 +17,7 @@ import (
 
 // Org deletion (app stores: an owner deletes the whole account). The owner types the farm code; after
 // ACCOUNT_DELETION_GRACE (30 days) PurgeDue erases everything. Until then the farm works as before (export it
-// with /v1/export) and the owner can cancel.
+// with /v1/export) and the owner can cancel. A super admin can ask for it, and cancel it, for a farm account too.
 
 var errNotOwner = httpx.Err(403, "owner_only", "Only an owner can delete the farm")
 
@@ -26,16 +26,37 @@ func (m *orgModule) requestDeletion(c fiber.Ctx) error {
 	if a == nil || !a.IsOwner {
 		return errNotOwner
 	}
+	return scheduleDeletion(c, m.d, httpx.OrgID(c))
+}
+
+// requestDeletion / cancelDeletion of the admin panel (super_admin): the same flow for a farm account.
+func (m *adminModule) requestDeletion(c fiber.Ctx) error {
+	o, err := m.load(c)
+	if err != nil {
+		return err
+	}
+	return scheduleDeletion(c, m.d, o.ID)
+}
+
+func (m *adminModule) cancelDeletion(c fiber.Ctx) error {
+	o, err := m.load(c)
+	if err != nil {
+		return err
+	}
+	return unscheduleDeletion(c, m.d, o.ID)
+}
+
+// scheduleDeletion checks the typed farm code and starts the grace period.
+func scheduleDeletion(c fiber.Ctx, d *kit.Deps, org uuid.UUID) error {
 	var in struct {
 		Confirm string `json:"confirm" validate:"required,max=40"`
 	}
 	if err := httpx.Bind(c, &in); err != nil {
 		return err
 	}
-	org := httpx.OrgID(c)
 	var code string
 	var demo bool
-	if err := m.d.DB.QueryRow(c, `SELECT code, is_demo FROM orgs WHERE id=$1`, org).Scan(&code, &demo); err != nil {
+	if err := d.DB.QueryRow(c, `SELECT code, is_demo FROM orgs WHERE id=$1`, org).Scan(&code, &demo); err != nil {
 		return err
 	}
 	if demo {
@@ -46,12 +67,12 @@ func (m *orgModule) requestDeletion(c fiber.Ctx) error {
 			Fields: map[string]string{"confirm": "mismatch"}}
 	}
 	var at time.Time
-	if err := m.d.DB.QueryRow(c, `UPDATE orgs SET deletion_requested_at=coalesce(deletion_requested_at, now()), version=version+1
+	if err := d.DB.QueryRow(c, `UPDATE orgs SET deletion_requested_at=coalesce(deletion_requested_at, now()), version=version+1
 		WHERE id=$1 RETURNING deletion_requested_at`, org).Scan(&at); err != nil {
 		return err
 	}
-	audit.Log(c, m.d.DB, m.d.Log, httpx.UserID(c), audit.OrgDeletionRequested, m.d.IPHash(c), map[string]any{"org_id": org})
-	return c.Status(202).JSON(fiber.Map{"status": "scheduled", "purge_at": at.Add(m.d.Cfg.DeletionGrace)})
+	audit.Log(c, d.DB, d.Log, httpx.UserID(c), audit.OrgDeletionRequested, d.IPHash(c), map[string]any{"org_id": org})
+	return c.Status(202).JSON(fiber.Map{"status": "scheduled", "purge_at": at.Add(d.Cfg.DeletionGrace)})
 }
 
 func (m *orgModule) cancelDeletion(c fiber.Ctx) error {
@@ -59,11 +80,15 @@ func (m *orgModule) cancelDeletion(c fiber.Ctx) error {
 	if a == nil || !a.IsOwner {
 		return errNotOwner
 	}
-	if _, err := m.d.DB.Exec(c, `UPDATE orgs SET deletion_requested_at=NULL, version=version+1
-		WHERE id=$1 AND deletion_requested_at IS NOT NULL`, httpx.OrgID(c)); err != nil {
+	return unscheduleDeletion(c, m.d, httpx.OrgID(c))
+}
+
+func unscheduleDeletion(c fiber.Ctx, d *kit.Deps, org uuid.UUID) error {
+	if _, err := d.DB.Exec(c, `UPDATE orgs SET deletion_requested_at=NULL, version=version+1
+		WHERE id=$1 AND deletion_requested_at IS NOT NULL`, org); err != nil {
 		return err
 	}
-	audit.Log(c, m.d.DB, m.d.Log, httpx.UserID(c), audit.OrgDeletionCancelled, m.d.IPHash(c), map[string]any{"org_id": httpx.OrgID(c)})
+	audit.Log(c, d.DB, d.Log, httpx.UserID(c), audit.OrgDeletionCancelled, d.IPHash(c), map[string]any{"org_id": org})
 	return c.SendStatus(204)
 }
 

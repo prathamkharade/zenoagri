@@ -14,6 +14,7 @@ import (
 	"github.com/gofiber/fiber/v3"
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 
 	"app/internal/platform/audit"
 	"app/internal/platform/db"
@@ -38,7 +39,6 @@ type Item struct {
 	Manufacturer string         `json:"manufacturer"`
 	ParentID     *uuid.UUID     `json:"parent_id"`
 	Attrs        map[string]any `json:"attrs"`
-	RegStatus    string         `json:"reg_status"`
 	Status       string         `json:"status"`
 	OriginOrgID  *uuid.UUID     `json:"origin_org_id"`
 	MergedInto   *uuid.UUID     `json:"merged_into"`
@@ -48,12 +48,12 @@ type Item struct {
 	UpdatedAt    time.Time      `json:"updated_at"`
 }
 
-const cols = `c.id, c.kind, c.name, c.brand, c.manufacturer, c.parent_id, c.attrs, c.reg_status, c.status,
+const cols = `c.id, c.kind, c.name, c.brand, c.manufacturer, c.parent_id, c.attrs, c.status,
 	c.origin_org_id, c.merged_into, c.review_note, c.version, c.created_at, c.updated_at`
 
 func scan(r pgx.Row) (Item, error) {
 	var x Item
-	err := r.Scan(&x.ID, &x.Kind, &x.Name, &x.Brand, &x.Manufacturer, &x.ParentID, &x.Attrs, &x.RegStatus, &x.Status,
+	err := r.Scan(&x.ID, &x.Kind, &x.Name, &x.Brand, &x.Manufacturer, &x.ParentID, &x.Attrs, &x.Status,
 		&x.OriginOrgID, &x.MergedInto, &x.ReviewNote, &x.Version, &x.CreatedAt, &x.UpdatedAt)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return x, httpx.ErrNotFound
@@ -70,10 +70,9 @@ func collect(rows pgx.Rows, err error) ([]Item, error) {
 
 var listSpec = listquery.Spec{
 	Filters: map[string]listquery.Field{
-		"kind":       {Column: "c.kind", Type: listquery.Text},
-		"status":     {Column: "c.status", Type: listquery.Text},
-		"reg_status": {Column: "c.reg_status", Type: listquery.Text},
-		"parent_id":  {Column: "c.parent_id", Type: listquery.UUID},
+		"kind":      {Column: "c.kind", Type: listquery.Text},
+		"status":    {Column: "c.status", Type: listquery.Text},
+		"parent_id": {Column: "c.parent_id", Type: listquery.UUID},
 	},
 	Sorts: map[string]listquery.Field{
 		"created_at": {Column: "c.created_at", Type: listquery.Time},
@@ -101,7 +100,6 @@ type input struct {
 	Manufacturer *string        `json:"manufacturer" validate:"omitempty,max=120"`
 	ParentID     *uuid.UUID     `json:"parent_id"`
 	Attrs        map[string]any `json:"attrs"`
-	RegStatus    *string        `json:"reg_status" validate:"omitempty,oneof=registered restricted banned unknown"`
 	Version      int            `json:"version"`
 }
 
@@ -165,7 +163,7 @@ func (m *orgModule) kinds(c fiber.Ctx) error {
 	return c.JSON(fiber.Map{"kinds": Kinds(), "attrs": out})
 }
 
-// list is the typeahead: the shared items plus this org's own. Banned products are not offered.
+// list is the typeahead: the shared items plus this org's own.
 func (m *orgModule) list(c fiber.Ctx) error {
 	q, err := listquery.Parse(c.Query, listSpec)
 	if err != nil {
@@ -173,7 +171,7 @@ func (m *orgModule) list(c fiber.Ctx) error {
 	}
 	org := httpx.OrgID(c)
 	sql, args := q.SQL("SELECT "+cols+" FROM catalog_items c",
-		`(c.status='approved' OR (c.origin_org_id=$1 AND c.status='private')) AND c.reg_status<>'banned'`, org)
+		`(c.status='approved' OR (c.origin_org_id=$1 AND c.status='private'))`, org)
 	items, err := collect(m.d.DB.Query(c, sql, args...))
 	if err != nil {
 		return err
@@ -253,6 +251,7 @@ func RegisterAdmin(r fiber.Router, d *kit.Deps) {
 	g.Post("/", m.create)
 	g.Get("/:id", m.get)
 	g.Patch("/:id", m.update)
+	g.Delete("/:id", m.delete)
 	g.Post("/:id/merge", m.merge)
 }
 
@@ -303,10 +302,10 @@ func (m *adminModule) create(c fiber.Ctx) error {
 		in.Attrs = map[string]any{}
 	}
 	by := httpx.UserID(c)
-	x, err := scan(m.d.DB.QueryRow(c, `INSERT INTO catalog_items AS c (kind, name, brand, manufacturer, parent_id, attrs, reg_status,
+	x, err := scan(m.d.DB.QueryRow(c, `INSERT INTO catalog_items AS c (kind, name, brand, manufacturer, parent_id, attrs,
 			status, reviewed_by, reviewed_at, created_by, updated_by)
-		VALUES ($1,$2,$3,$4,$5,$6,coalesce($7,'unknown'),'approved',$8,now(),$8,$8) RETURNING `+cols,
-		*in.Kind, *in.Name, deref(in.Brand), deref(in.Manufacturer), in.ParentID, in.Attrs, in.RegStatus, by))
+		VALUES ($1,$2,$3,$4,$5,$6,'approved',$7,now(),$7,$7) RETURNING `+cols,
+		*in.Kind, *in.Name, deref(in.Brand), deref(in.Manufacturer), in.ParentID, in.Attrs, by))
 	if err != nil {
 		return err
 	}
@@ -341,9 +340,9 @@ func (m *adminModule) update(c fiber.Ctx) error {
 	by := httpx.UserID(c)
 	y, err := scan(m.d.DB.QueryRow(c, `UPDATE catalog_items c SET name=coalesce($3,name), brand=coalesce($4,brand),
 			manufacturer=coalesce($5,manufacturer), parent_id=coalesce($6,parent_id), attrs=coalesce($7,attrs),
-			reg_status=coalesce($8,reg_status), version=version+1, updated_by=$9
+			version=version+1, updated_by=$8
 		WHERE id=$1 AND version=$2 RETURNING `+cols,
-		x.ID, in.Version, in.Name, in.Brand, in.Manufacturer, in.ParentID, in.Attrs, in.RegStatus, by))
+		x.ID, in.Version, in.Name, in.Brand, in.Manufacturer, in.ParentID, in.Attrs, by))
 	if errors.Is(err, httpx.ErrNotFound) {
 		return httpx.ErrConflict
 	}
@@ -351,8 +350,43 @@ func (m *adminModule) update(c fiber.Ctx) error {
 		return err
 	}
 	_ = history.Record(c, m.d.DB, history.Entry{Entity: "catalog_items", EntityID: x.ID, Op: "update", By: by,
-		Diff: map[string]any{"name": in.Name, "attrs": in.Attrs, "reg_status": in.RegStatus}})
+		Diff: map[string]any{"name": in.Name, "attrs": in.Attrs}})
 	return c.JSON(y)
+}
+
+// delete removes a shared item no record uses; one in use is merged into another instead.
+func (m *adminModule) delete(c fiber.Ctx) error {
+	tx, err := m.d.DB.Begin(c)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback(c) //nolint:errcheck
+	x, err := m.load(c, tx, c.Params("id"))
+	if err != nil {
+		return err
+	}
+	uses, err := refs.InUse(c, tx, refs.Catalog, x.ID)
+	if err != nil {
+		return err
+	}
+	if uses != "" {
+		return refs.ErrInUse(uses, "Merge it into another name instead.")
+	}
+	var pe *pgconn.PgError
+	if _, err := tx.Exec(c, `DELETE FROM catalog_items WHERE id=$1`, x.ID); errors.As(err, &pe) && pe.Code == "23503" {
+		return refs.ErrInUse("a record added just now", "Merge it into another name instead.")
+	} else if err != nil {
+		return err
+	}
+	by := httpx.UserID(c)
+	if err := history.Record(c, tx, history.Entry{Entity: "catalog_items", EntityID: x.ID, Op: "delete", By: by, Diff: map[string]any{"kind": x.Kind, "name": x.Name}}); err != nil {
+		return err
+	}
+	audit.Log(c, tx, m.d.Log, by, audit.CatalogMerged, m.d.IPHash(c), map[string]any{"deleted": x.ID, "name": x.Name})
+	if err := tx.Commit(c); err != nil {
+		return err
+	}
+	return c.SendStatus(204)
 }
 
 // merge folds a duplicate into an approved item of the same kind and re-points references in a job.

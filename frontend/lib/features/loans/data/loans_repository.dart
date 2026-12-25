@@ -54,7 +54,7 @@ class LoansRepository {
   Future<Json> preview(Json terms) =>
       _call(() async => (await _dio.post<Json>('/v1/loans/preview', data: terms)).data!);
 
-  /// A payment allocated to the loan: `in` = money received from the lender, `out` = a repayment.
+  /// A payment allocated to the loan: `in` = money received from the lender, `out` = a repayment. [old] is corrected.
   Future<Json> loanPayment({
     required String loanId,
     required String lenderId,
@@ -64,13 +64,14 @@ class LoansRepository {
     String? method,
     bool prepay = false,
     String reschedule = 'tenure',
+    Json? old,
   }) => _call(
-    () async => (await _dio.post<Json>(
-      '/v1/payments',
+    () async => (await _dio.request<Json>(
+      old == null ? '/v1/payments' : '/v1/payments/${old['id']}',
+      options: Options(method: old == null ? 'POST' : 'PATCH'),
       data: {
-        'id': const Uuid().v7(),
-        'party_id': lenderId,
-        'direction': direction,
+        if (old == null) ...{'id': const Uuid().v7(), 'party_id': lenderId, 'direction': direction},
+        if (old != null) 'version': old['version'],
         'amount': amount,
         'date': date,
         'method': ?method,

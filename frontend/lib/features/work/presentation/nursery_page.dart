@@ -9,6 +9,7 @@ import '../../../core/network/api_exception.dart';
 import '../../../core/storage/local_cache.dart';
 import '../../../l10n/gen/app_localizations.dart';
 import '../../../shared/data/entity_api.dart';
+import '../../../shared/widgets/confirm.dart';
 import '../../../shared/widgets/paged_list_view.dart' show ContentWidth, EmptyState, showError, showSavedOffline;
 import '../../../shared/widgets/record_form.dart';
 import 'batch_page.dart' show farmNames;
@@ -150,6 +151,12 @@ class NurseryPage extends ConsumerWidget {
           overflow: TextOverflow.ellipsis,
         ),
         actions: [
+          if (b != null && (canEdit || ref.watch(canProvider('crops.delete'))))
+            EditDeleteMenu(
+              key: const Key('nursery-menu'),
+              onEdit: canEdit ? () => _edit(context, ref, b) : null,
+              onDelete: ref.watch(canProvider('crops.delete')) ? () => _delete(context, ref) : null,
+            ),
           if (b != null && canEdit)
             IconButton(
               key: const Key('nursery-status'),
@@ -227,15 +234,51 @@ class NurseryPage extends ConsumerWidget {
             ),
             trailing: !canEdit
                 ? null
-                : IconButton(
-                    key: Key('nursery-undo-${x['id']}'),
-                    tooltip: l.nursery_undo,
-                    icon: const Icon(Icons.delete_outline),
-                    onPressed: () => _undo(context, ref, '${x['id']}'),
+                : EditDeleteMenu(
+                    key: Key('nursery-log-menu-${x['id']}'),
+                    onEdit: x['kind'] == 'cost' && !ref.watch(seeMoneyProvider) ? null : () => _editLog(context, ref, b, x),
+                    onDelete: () => _undo(context, ref, '${x['id']}'),
                   ),
           ),
         ),
     ];
+  }
+
+  Future<void> _edit(BuildContext context, WidgetRef ref, Json b) async {
+    final l = AppLocalizations.of(context);
+    final ok = await editEntity(
+      context,
+      ref,
+      base: '/v1/nursery-batches',
+      title: l.editNurseryBatch,
+      keyPrefix: 'nursery',
+      row: ApiRow(b),
+      fields: [
+        FieldSpec('variety_id', l.nursery_variety, FieldKind.choice, load: () => _catalog(ref, 'variety')),
+        FieldSpec(
+          'feature_id',
+          l.nursery_place,
+          FieldKind.ref,
+          load: () => ref.read(entityApiProvider).options('/v1/features', (x) => '${x['name'] ?? ''}'),
+        ),
+        FieldSpec('sown_on', l.nursery_sownOn, FieldKind.date, required: true),
+        FieldSpec('trays', l.nursery_trays, FieldKind.integer, min: 0),
+        FieldSpec('cells_per_tray', l.nursery_cells, FieldKind.integer, min: 1),
+        FieldSpec('sown', l.nursery_sown, FieldKind.integer, required: true, min: 1),
+        FieldSpec('notes', l.notesLabel, FieldKind.multiline),
+      ],
+    );
+    if (ok) ref.invalidate(nurseryBatchProvider(batchId));
+  }
+
+  Future<void> _delete(BuildContext context, WidgetRef ref) async {
+    if (!await confirmDelete(context) || !context.mounted) return;
+    try {
+      await ref.read(entityApiProvider).delete('/v1/nursery-batches/$batchId');
+      if (context.mounted) Navigator.of(context).pop();
+    } catch (e) {
+      if (context.mounted) showError(context, ApiException.from(e).message);
+    }
   }
 
   Future<void> _setStatus(BuildContext context, WidgetRef ref, Json b, String status) async {
@@ -245,6 +288,72 @@ class NurseryPage extends ConsumerWidget {
     } catch (e) {
       if (context.mounted) showError(context, ApiException.from(e).message);
     }
+  }
+
+  /// What one kind of entry asks for ([edit]: a seedling lot stays in the store it is in).
+  List<FieldSpec> _logFields(AppLocalizations l, EntityApi api, Json b, String kind, {bool edit = false}) {
+    final qty = FieldSpec('qty', l.nursery_plants, FieldKind.integer, required: true, min: 0);
+    return [
+      FieldSpec('date', l.nursery_date, FieldKind.date, required: true),
+      ...switch (kind) {
+        'germinated' || 'culled' || 'ready' => [qty],
+        'transplanted' => [
+          qty,
+          FieldSpec(
+            'crop_batch_id',
+            l.nursery_cropBatch,
+            FieldKind.ref,
+            required: true,
+            load: () => api.options('/v1/crop-batches?filter[crop_id]=${b['crop_id']}', (x) => '${x['name'] ?? ''}'),
+          ),
+        ],
+        'sold' => [
+          qty,
+          if (!edit) FieldSpec(
+            'store_id',
+            l.nursery_store,
+            FieldKind.ref,
+            load: () => api.options('/v1/features', (x) => '${x['name'] ?? ''}'),
+          ),
+        ],
+        'input' => [
+          FieldSpec(
+            'item_id',
+            l.nursery_item,
+            FieldKind.ref,
+            required: true,
+            load: () => api.options('/v1/items', (x) => '${x['name'] ?? ''}'),
+          ),
+          FieldSpec('item_qty', l.nursery_itemQty, FieldKind.number, required: true, min: 0),
+          FieldSpec('unit', l.nursery_unit, FieldKind.text),
+        ],
+        'cost' => [FieldSpec('amount', l.nursery_amount, FieldKind.number, required: true, min: 0)],
+        _ => [FieldSpec('stage', l.nursery_stageName, FieldKind.text, required: true)],
+      },
+      FieldSpec('notes', l.notesLabel, FieldKind.multiline),
+    ];
+  }
+
+  Future<void> _editLog(BuildContext context, WidgetRef ref, Json b, Json x) async {
+    final l = AppLocalizations.of(context);
+    final kind = '${x['kind']}';
+    final ok = await patchRow(
+      context,
+      ref,
+      path: '/v1/nursery-batches/$batchId/logs/${x['id']}',
+      title: nurseryKindLabel(l, kind),
+      keyPrefix: 'nlog',
+      row: x,
+      fields: _logFields(l, ref.read(entityApiProvider), b, kind, edit: true),
+      offline: true,
+      transform: (v) => {
+        ...v,
+        if (v.containsKey('notes')) 'notes': v['notes'] ?? '',
+        // another unit is the unit of the quantity typed: they go together
+        if (v['unit'] != null && !v.containsKey('item_qty')) 'item_qty': x['item_qty'],
+      },
+    );
+    if (ok) ref.invalidate(nurseryBatchProvider(batchId));
   }
 
   Future<void> _undo(BuildContext context, WidgetRef ref, String logId) async {
@@ -296,52 +405,13 @@ class NurseryPage extends ConsumerWidget {
     );
     if (kind == null || !context.mounted) return;
     final api = ref.read(entityApiProvider);
-    final qty = FieldSpec('qty', l.nursery_plants, FieldKind.integer, required: true, min: 0);
     final body = await showRecordForm(
       context,
       title: nurseryKindLabel(l, kind),
       keyPrefix: 'nlog',
       creating: true,
       initial: {'date': ymd(DateTime.now())},
-      fields: [
-        FieldSpec('date', l.nursery_date, FieldKind.date, required: true),
-        ...switch (kind) {
-          'germinated' || 'culled' || 'ready' => [qty],
-          'transplanted' => [
-            qty,
-            FieldSpec(
-              'crop_batch_id',
-              l.nursery_cropBatch,
-              FieldKind.ref,
-              required: true,
-              load: () => api.options('/v1/crop-batches?filter[crop_id]=${b['crop_id']}', (x) => '${x['name'] ?? ''}'),
-            ),
-          ],
-          'sold' => [
-            qty,
-            FieldSpec(
-              'store_id',
-              l.nursery_store,
-              FieldKind.ref,
-              load: () => api.options('/v1/features', (x) => '${x['name'] ?? ''}'),
-            ),
-          ],
-          'input' => [
-            FieldSpec(
-              'item_id',
-              l.nursery_item,
-              FieldKind.ref,
-              required: true,
-              load: () => api.options('/v1/items', (x) => '${x['name'] ?? ''}'),
-            ),
-            FieldSpec('item_qty', l.nursery_itemQty, FieldKind.number, required: true, min: 0),
-            FieldSpec('unit', l.nursery_unit, FieldKind.text),
-          ],
-          'cost' => [FieldSpec('amount', l.nursery_amount, FieldKind.number, required: true, min: 0)],
-          _ => [FieldSpec('stage', l.nursery_stageName, FieldKind.text, required: true)],
-        },
-        FieldSpec('notes', l.notesLabel, FieldKind.multiline),
-      ],
+      fields: _logFields(l, api, b, kind),
     );
     if (body == null || !context.mounted) return;
     try {

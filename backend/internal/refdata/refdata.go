@@ -85,12 +85,12 @@ func (m *Module) regions(c fiber.Ctx) error {
 }
 
 func (m *Module) units(c fiber.Ctx) error {
-	return m.send(c, `SELECT code, kind, names, to_base::float8 AS to_base, country_code, region_id::text AS region_id FROM units
-		WHERE active AND (country_code IS NULL OR country_code=$1) ORDER BY kind, to_base`, c.Query("country", "IN"))
+	return m.send(c, `SELECT code, kind, names, to_base::float8 AS to_base, country_code, region_id::text AS region_id, active, built_in FROM units
+		WHERE (active OR $2) AND (country_code IS NULL OR country_code=$1) ORDER BY kind, to_base`, c.Query("country", "IN"), c.Query("all") == "1") // all=1: the admin panel shows inactive ones too
 }
 
 func (m *Module) lookupLists(c fiber.Ctx) error {
-	return m.send(c, `SELECT key, names, version FROM lookup_lists ORDER BY key`)
+	return m.send(c, `SELECT key, names, version, built_in FROM lookup_lists ORDER BY key`)
 }
 
 func (m *Module) lookup(c fiber.Ctx) error {
@@ -101,6 +101,6 @@ func (m *Module) lookup(c fiber.Ctx) error {
 	if !exists {
 		return httpx.ErrNotFound
 	}
-	return m.send(c, `SELECT id::text AS id, code, labels, sort, active, merged_into::text AS merged_into, attrs FROM lookup_values
+	return m.send(c, `SELECT id::text AS id, code, labels, sort, active, merged_into::text AS merged_into, attrs, built_in FROM lookup_values
 		WHERE list_key=$1 ORDER BY sort, code`, c.Params("key"))
 }

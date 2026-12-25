@@ -4,10 +4,11 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../../app/theme/app_theme.dart';
 import '../../../core/access/org_access.dart';
-import '../../../core/pagination/paged.dart';
 import '../../../l10n/gen/app_localizations.dart';
+import '../../../shared/data/entity_api.dart';
 import '../../../shared/widgets/adaptive_fab.dart';
 import '../../../shared/widgets/paged_list_view.dart';
+import '../../../shared/widgets/record_form.dart';
 import '../../loans/presentation/loans_page.dart';
 import '../application/money_controllers.dart';
 import '../data/money_repository.dart';
@@ -25,7 +26,7 @@ final _expenseCategoriesProvider = FutureProvider.autoDispose.family<List<MoneyL
 String _ymd(DateTime d) =>
     '${d.year.toString().padLeft(4, '0')}-${d.month.toString().padLeft(2, '0')}-${d.day.toString().padLeft(2, '0')}';
 
-/// Money tab (M15): Workers (balance, Take attendance) · Expenses · Payments · Dues · Budgets · Loans · Insurance &
+/// Money tab (M15): Workers (balance, Take attendance; added and edited in More › People & access) · Expenses · Payments · Dues · Budgets · Loans · Insurance &
 /// schemes, nothing above the tabs (attendance lives in More › Team, Books in More › Books). Tabs the role cannot
 /// view are left out. [initialTab] (`?tab=`, an enum name) opens one: old `/money/budgets` and `/money/loans` use it.
 class MoneyPage extends ConsumerStatefulWidget {
@@ -80,8 +81,6 @@ class _MoneyPageState extends ConsumerState<MoneyPage> with TickerProviderStateM
     }
     final current = tabs.isEmpty ? null : tabs[_tc!.index.clamp(0, tabs.length - 1)];
     final fab = switch (current) {
-      _Tab.workers when ref.watch(canProvider('people.create')) =>
-        AdaptiveFab(key: const Key('money-add-worker'), onPressed: _addWorker, icon: Icons.person_add_alt, label: l.addWorker),
       _Tab.expenses when ref.watch(canProvider('expenses.create')) && ref.watch(seeMoneyProvider) =>
         AdaptiveFab(key: const Key('money-add-expense'), onPressed: () => addExpense(context, ref), icon: Icons.add, label: l.addExpense),
       _Tab.payments when ref.watch(canProvider('payments.create')) => AdaptiveFab(
@@ -140,11 +139,6 @@ class _MoneyPageState extends ConsumerState<MoneyPage> with TickerProviderStateM
               ],
             ),
     );
-  }
-
-  Future<void> _addWorker() async {
-    final row = await showWorkerForm(context, ref);
-    if (row != null && mounted) await ref.read(moneyListProvider(_people).notifier).refresh();
   }
 }
 
@@ -218,7 +212,17 @@ class _WorkersList extends ConsumerWidget {
               ),
           ],
         ),
-        empty: EmptyState(icon: Icons.groups_outlined, title: l.noWorkers),
+        empty: EmptyState(
+          icon: Icons.groups_outlined,
+          title: l.noWorkers,
+          action: ref.watch(canProvider('people.create'))
+              ? TextButton(
+                  key: const Key('money-to-team'),
+                  onPressed: () => context.push('/more/team?tab=workers'),
+                  child: Text(l.addWorkersInTeam),
+                )
+              : null,
+        ),
         itemBuilder: (c, r) => Card(
           child: ListTile(
             key: Key('worker-${r.name}'),
@@ -241,7 +245,7 @@ class _WorkersList extends ConsumerWidget {
   }
 }
 
-/// One day's roster: every active worker with a status choice; saved in one request
+/// One day's roster: every worker (names only, `/v1/attendance-roster`) with a status choice; saved in one request
 /// (through the Outbox, so it works offline). Re-saving a day updates it.
 class AttendanceRoster extends ConsumerStatefulWidget {
   const AttendanceRoster({super.key});
@@ -266,20 +270,18 @@ class _AttendanceRosterState extends ConsumerState<AttendanceRoster> {
   Future<void> _load() async {
     final repo = ref.read(moneyRepositoryProvider);
     try {
-      final people = <MoneyRow>[];
-      String? cursor;
-      do {
-        final p = await repo.list('/v1/people', const ListQuery(sort: 'name', filters: {'active': 'true'}, limit: 100), cursor);
-        people.addAll(p.items);
-        cursor = p.nextCursor;
-      } while (cursor != null && people.length < 1000);
+      final all = (await repo.get('/v1/attendance-roster')).json['items'] as List? ?? const [];
       Map<String, String> marks = {};
       try {
         marks = await repo.attendanceOn(_ymd(_day));
       } catch (_) {} // offline with no cached copy: start empty
       if (!mounted) return;
       setState(() {
-        _people = people;
+        // everyone working now, and whoever was marked that day but has left since
+        _people = [
+          for (final x in all.cast<Map<dynamic, dynamic>>())
+            if (x['active'] != false || marks.containsKey(x['id'])) MoneyRow(x.cast<String, dynamic>()),
+        ];
         _marks
           ..clear()
           ..addAll(marks);
@@ -403,6 +405,33 @@ class _ExpensesList extends ConsumerWidget {
     final ctrl = ref.read(moneyListProvider(_expenses).notifier);
     final lang = Localizations.localeOf(context).languageCode;
     final cats = {for (final c in ref.watch(_expenseCategoriesProvider(lang)).value ?? const <MoneyLookup>[]) c.id: c.label};
+    final canEdit = ref.watch(canProvider('expenses.edit'));
+
+    Future<void> edit(MoneyRow r) async {
+      final ok = await editEntity(
+        context,
+        ref,
+        base: '/v1/expenses',
+        title: l.editExpense,
+        keyPrefix: 'expense',
+        row: ApiRow(r.json),
+        canDelete: ref.read(canProvider('expenses.delete')),
+        fields: [
+          FieldSpec('amount', l.amount, FieldKind.number, required: true, min: 0),
+          FieldSpec('category', l.category, FieldKind.choice, required: true, options: [for (final e in cats.entries) (e.key, e.value)]),
+          FieldSpec('date', l.date, FieldKind.date, required: true),
+          FieldSpec(
+            'method',
+            l.paymentMethod,
+            FieldKind.choice,
+            options: [('cash', l.methodCash), ('upi', 'UPI'), ('bank', l.methodBank), ('credit', l.credit)],
+          ),
+          FieldSpec('notes', l.notesNoNames, FieldKind.multiline),
+        ],
+      );
+      if (ok) await ctrl.refresh();
+    }
+
     return ContentWidth(
       child: PagedListView<MoneyRow>(
         state: state,
@@ -417,7 +446,10 @@ class _ExpensesList extends ConsumerWidget {
         empty: EmptyState(icon: Icons.payments_outlined, title: l.noExpenses),
         itemBuilder: (c, r) => Card(
           child: ListTile(
+            key: Key('expense-${r.id}'),
             leading: const Icon(Icons.payments_outlined),
+            onTap: canEdit && r.amount != null ? () => edit(r) : null,
+            trailing: canEdit && r.amount != null ? const Icon(Icons.edit_outlined) : null,
             title: Text(r.amount == null ? (cats[r.json['category']] ?? l.expenses) : moneyText(ref, c, r.amount!)),
             subtitle: Text(
               [

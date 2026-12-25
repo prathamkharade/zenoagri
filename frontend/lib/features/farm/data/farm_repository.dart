@@ -333,28 +333,6 @@ class FarmRepository {
     }
   }
 
-  /// Crop-protection products the org can use (approved or its own), banned ones left out.
-  /// Cached so a spray can be recorded offline.
-  Future<List<Map<String, dynamic>>> chemProducts() async {
-    const key = 'catalog:chem';
-    List<Map<String, dynamic>> rows(Map<String, dynamic> d) => [
-      for (final x in (d['items'] as List))
-        if ((x as Map)['reg_status'] != 'banned') x.cast<String, dynamic>(),
-    ];
-    try {
-      final r = await _dio.get<Map<String, dynamic>>(
-        '/v1/catalog',
-        queryParameters: {'filter[kind][in]': 'pesticide,fungicide,herbicide,bio_input', 'sort': 'name', 'limit': 100},
-      );
-      await LocalCache.putJson(key, r.data);
-      return rows(r.data!);
-    } catch (e) {
-      final cached = LocalCache.getJson<Map<String, dynamic>>(key);
-      if (cached != null) return rows(cached);
-      throw ApiException.from(e);
-    }
-  }
-
   /// Delta sync of structure rows (GET /v1/sync): keeps the farm list readable offline.
   Future<int> sync() async {
     final since = LocalCache.getJson<String>('sync:since');

@@ -60,10 +60,15 @@ func Register(group func(prefix string) fiber.Router, d *kit.Deps) {
 	r.Put("/day", perm.Require("attendance.create"), m.markDay)
 	r.Delete("/:id", perm.Require("attendance.delete"), m.deleteAttendance)
 
+	r = group("/attendance-roster")
+	r.Get("/", perm.Require("attendance.view"), m.attendanceRoster)
+
 	r = group("/worker-ledger")
 	r.Get("/", perm.Require("worker_money.view"), m.listLedger)
 	r.Post("/", perm.Require("worker_money.create"), m.createEntry)
 	r.Get("/:id", perm.Require("worker_money.view"), m.getEntry)
+	r.Patch("/:id", perm.Require("worker_money.edit"), m.updateEntry)
+	r.Delete("/:id", perm.Require("worker_money.delete"), m.deleteEntry)
 	r.Post("/:id/reverse", perm.Require("worker_money.edit"), m.reverseEntry)
 
 	r = group("/expenses")
@@ -108,6 +113,8 @@ func Register(group func(prefix string) fiber.Router, d *kit.Deps) {
 	r.Delete("/:id/loads/:lid", perm.Require("trips.edit"), m.deleteTripLoad)
 	r.Get("/:id/readings", perm.Require("trips.view"), m.tripReadings)
 	r.Post("/:id/readings", perm.Require("trips.edit"), m.addTripReading)
+	r.Patch("/:id/readings/:rid", perm.Require("trips.edit"), m.updateTripReading)
+	r.Delete("/:id/readings/:rid", perm.Require("trips.edit"), m.deleteTripReading)
 	r = group("/nursery-batches") // M13-B5
 	r.Get("/", perm.Require("crops.view"), m.listNursery)
 	r.Post("/", perm.Require("crops.create"), m.createNursery)
@@ -115,6 +122,7 @@ func Register(group func(prefix string) fiber.Router, d *kit.Deps) {
 	r.Patch("/:id", perm.Require("crops.edit"), m.updateNursery)
 	r.Delete("/:id", perm.Require("crops.delete"), m.deleteNursery)
 	r.Post("/:id/logs", perm.Require("crops.edit"), m.addNurseryLogHandler)
+	r.Patch("/:id/logs/:lid", perm.Require("crops.edit"), m.updateNurseryLog)
 	r.Delete("/:id/logs/:lid", perm.Require("crops.edit"), m.deleteNurseryLog)
 	r = group("/incident-impacts") // M13-B5 weather damage
 	r.Get("/", perm.Require("risks.view"), m.listImpacts)
@@ -147,6 +155,8 @@ func Register(group func(prefix string) fiber.Router, d *kit.Deps) {
 	r.Delete("/:id", perm.Require("harvest.delete"), m.deleteLot)
 	r.Get("/:id/moves", perm.Require("harvest.view"), m.lotMoves)
 	r.Post("/:id/moves", perm.Require("harvest.edit"), m.moveLot)
+	r.Patch("/:id/moves/:mid", perm.Require("harvest.edit"), m.updateLotMove)
+	r.Delete("/:id/moves/:mid", perm.Require("harvest.edit"), m.deleteLotMove)
 	r.Post("/merge", perm.Require("harvest.edit"), m.mergeLots)
 
 	r.Get("/:id/trace", perm.Require("harvest.view"), m.traceLotHandler)
@@ -155,8 +165,12 @@ func Register(group func(prefix string) fiber.Router, d *kit.Deps) {
 	r.Get("/", perm.Require("sales.view"), m.listSales)
 	r.Post("/", perm.Require("sales.create"), m.createSale)
 	r.Get("/:id", perm.Require("sales.view"), m.getSale)
+	r.Patch("/:id", perm.Require("sales.edit"), m.updateSale)
+	r.Delete("/:id", perm.Require("sales.delete"), m.deleteSale)
 	r.Post("/:id/cancel", perm.Require("sales.edit"), m.cancelSale)
 	r.Post("/:id/returns", perm.Require("sales.edit"), m.createReturn)
+	r.Patch("/:id/returns/:rid", perm.Require("sales.edit"), m.updateReturn)
+	r.Delete("/:id/returns/:rid", perm.Require("sales.edit"), m.deleteReturn)
 
 	r = group("/sale-complaints")
 	r.Get("/", perm.Require("sales.view"), m.listComplaints)
@@ -449,6 +463,9 @@ func (m *Module) tx(c fiber.Ctx, status int, fn func(tx pgx.Tx) (json.RawMessage
 	}
 	if err := tx.Commit(c); err != nil {
 		return err
+	}
+	if status == 204 {
+		return c.SendStatus(204)
 	}
 	return sendJSON(c, status, j)
 }

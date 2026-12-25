@@ -5,7 +5,7 @@ package server
 // chemical application on those places since the crop batch started, each flagged when the
 // harvest fell inside its PHI; a spray on another field is not listed. Also: a lot is refused
 // while a PHI runs on its place; selling takes quantity off the lot (never below zero); a split
-// lot keeps its parent's sources; recall by lot and by product lists every buyer; an incoming
+// lot keeps its parent's sources; recall by lot lists every buyer; an incoming
 // payment allocated to a sale clears the receivable; a discount over a rule waits for approval
 // and a rejection puts the quantity back; other org's ids → 404; a role without sales → 404.
 
@@ -51,9 +51,7 @@ func TestHarvestFlow(t *testing.T) {
 		require.Equal(t, http.StatusOK, st, out)
 		return out
 	}
-	var product, crop string
-	require.NoError(t, d.DB.QueryRow(ctx, `INSERT INTO catalog_items(kind, name, attrs, reg_status, status)
-		VALUES ('pesticide','Tracecloprid 5% EC','{"phi_days":7,"rei_hours":12,"dose_max":2,"dose_unit":"ml/l"}','registered','approved') RETURNING id::text`).Scan(&product))
+	var crop string
 	require.NoError(t, d.DB.QueryRow(ctx, `SELECT id::text FROM catalog_items WHERE kind='crop' AND status='approved' LIMIT 1`).Scan(&crop))
 
 	// ---- farm: F1 with plot P1 (2×3 plants), F2
@@ -77,15 +75,13 @@ func TestHarvestFlow(t *testing.T) {
 		"start_date": time.Now().AddDate(0, -3, 0).Format("2006-01-02"), "perennial": true})
 	post(a, "/v1/batch-areas", map[string]any{"batch_id": batch["id"], "field_id": f1["id"], "area_m2": 4000})
 
-	// ---- sprays: on F1 20 days ago (PHI over), on F2 today (PHI running), plus one on F1 before the batch started
+	// ---- sprays with a store item: on F1 20 days ago, on F2 today, plus one on F1 before the batch started
+	neem := post(a, "/v1/items", map[string]any{"name": "Neem oil", "category": lookup("item_category", "pesticide"), "unit": "l"})
 	sprayType, harvestType := lookup("activity_type", "spray"), lookup("activity_type", "harvest")
 	spray := func(key string, place any, daysAgo int) string {
 		t.Helper()
-		s := post(a, "/v1/activities", map[string]any{key: place, "type": sprayType, "title": "Spray",
-			"chem": map[string]any{"product_id": product, "dose": 1}})
-		st, out := call(t, app, "PATCH", "/v1/activities/"+s["id"].(string), a, map[string]any{"status": "done", "version": s["version"],
-			"chem": map[string]any{"product_id": product, "dose": 1, "ppe_confirmed": true, "phi_days": 7, "rei_hours": 12}})
-		require.Equal(t, http.StatusOK, st, out)
+		s := post(a, "/v1/activities", map[string]any{key: place, "type": sprayType, "title": "Spray", "status": "done",
+			"inputs": []any{map[string]any{"item_id": neem["id"], "qty": 2}}})
 		_, err := d.DB.Exec(ctx, `UPDATE activities SET done_at = now() - make_interval(days => $2) WHERE id=$1`, s["id"], daysAgo)
 		require.NoError(t, err)
 		return s["id"].(string)
@@ -94,11 +90,6 @@ func TestHarvestFlow(t *testing.T) {
 	sprayOld := spray("field_id", f1["id"], 200)
 	sprayF2 := spray("field_id", f2["id"], 0)
 
-	// ---- lot inside a PHI is refused, with the reason
-	st, out = call(t, app, "POST", "/v1/lots", a, map[string]any{"qty": 10, "sources": []any{map[string]any{"field_id": f2["id"]}}})
-	require.Equal(t, http.StatusUnprocessableEntity, st, out)
-	require.Equal(t, "phi_active", errCode(out))
-	require.Contains(t, out["error"].(map[string]any)["message"], "Tracecloprid")
 	st, out = call(t, app, "POST", "/v1/lots", a, map[string]any{"qty": 10})
 	require.Equal(t, http.StatusUnprocessableEntity, st, "sources required")
 	st, out = call(t, app, "POST", "/v1/lots", b, map[string]any{"qty": 10, "sources": []any{map[string]any{"plot_id": p1["id"]}}})
@@ -155,31 +146,27 @@ func TestHarvestFlow(t *testing.T) {
 		gotPlants[sm["plant_id"].(string)] = true
 	}
 	require.Len(t, gotPlants, 3)
-	chems := tr["chemicals"].([]any)
+	chems := tr["sprays"].([]any)
 	require.Len(t, chems, 1, "the F1 spray only: F2 is another place, the 200-day one predates the batch")
 	c0 := chems[0].(map[string]any)
 	require.Equal(t, sprayF1, c0["activity_id"])
-	require.Equal(t, "Tracecloprid 5% EC", c0["product"])
-	require.Equal(t, false, c0["within_phi"])
-	require.Equal(t, time.Now().AddDate(0, 0, -13).Format("2006-01-02"), c0["safe_from"])
+	require.Equal(t, []any{map[string]any{"name": "Neem oil", "qty": 2.0, "unit": "l"}}, c0["items"])
 	require.Equal(t, harvest["id"], tr["harvest"].(map[string]any)["id"])
 	require.Equal(t, "Mango 2026", tr["crop_batch"].(map[string]any)["name"])
 	people := tr["people"].([]any)
 	require.Len(t, people, 1)
-	require.ElementsMatch(t, []any{"applied_chemical", "harvested", "recorded_lot"}, people[0].(map[string]any)["roles"])
+	require.ElementsMatch(t, []any{"harvested", "recorded_lot", "sprayed"}, people[0].(map[string]any)["roles"])
 	require.Len(t, tr["sales"], 1)
 	_ = sprayOld
 	_ = sprayF2
 	st, _ = call(t, app, "GET", "/v1/sale-lines/"+lineID+"/trace", b, nil)
 	require.Equal(t, http.StatusNotFound, st)
 
-	// A spray recorded later inside the lot's PHI window shows up flagged.
-	_ = spray("plot_id", p1["id"], 0)
-	_, err = d.DB.Exec(ctx, `UPDATE activities SET done_at = now() - interval '2 days' WHERE plot_id=$1 AND chem ? 'product_id'`, p1["id"])
-	require.NoError(t, err)
+	// A spray recorded later for a day before the harvest shows up too.
+	late := spray("plot_id", p1["id"], 2)
 	tr = get(a, "/v1/lots/"+lotID+"/trace")
-	require.Len(t, tr["chemicals"], 2)
-	require.Equal(t, true, tr["chemicals"].([]any)[1].(map[string]any)["within_phi"])
+	require.Len(t, tr["sprays"], 2)
+	require.Equal(t, late, tr["sprays"].([]any)[1].(map[string]any)["activity_id"])
 
 	// ---- split 20 kg into a B-grade lot, sell 10 of it to a walk-in
 	mv := post(a, "/v1/lots/"+lotID+"/moves", map[string]any{"kind": "split", "qty": 20, "grade": lookup("grade", "b")})
@@ -192,20 +179,18 @@ func TestHarvestFlow(t *testing.T) {
 	walkin := post(a, "/v1/sales", map[string]any{"lines": []any{map[string]any{"lot_id": child["id"], "qty": 10, "price": 30}}})
 	childTrace := get(a, "/v1/sale-lines/"+walkin["lines"].([]any)[0].(map[string]any)["id"].(string)+"/trace")
 	require.Len(t, childTrace["parents"], 1)
-	require.Len(t, childTrace["chemicals"], 2)
+	require.Len(t, childTrace["sprays"], 2)
 	st, moves := call(t, app, "GET", "/v1/lots/"+lotID+"/moves", a, nil)
 	require.Equal(t, http.StatusOK, st)
 	require.Len(t, moves["items"], 2) // sale, split
 
-	// ---- recall: by lot (parent + child) and by product
+	// ---- recall by lot (parent + child)
 	rc := get(a, "/v1/recall?lot_id="+lotID)
 	require.Len(t, rc["lots"], 2)
 	require.Equal(t, 50.0, rc["in_store"]) // 40 + 10
 	require.Len(t, rc["buyers"], 2)
-	rc = get(a, "/v1/recall?product_id="+product+"&from="+time.Now().AddDate(0, 0, -30).Format("2006-01-02"))
-	require.Len(t, rc["lots"], 2)
-	rc = get(a, "/v1/recall?product_id="+product+"&from="+time.Now().AddDate(0, 0, -1).Format("2006-01-02"))
-	require.Len(t, rc["lots"], 0, "today's F2 spray reached no lot")
+	st, out = call(t, app, "GET", "/v1/recall", a, nil)
+	require.Equal(t, http.StatusUnprocessableEntity, st, out)
 
 	// ---- receivables → payment in allocated to the sale
 	rv := get(a, "/v1/receivables")["items"].([]any)

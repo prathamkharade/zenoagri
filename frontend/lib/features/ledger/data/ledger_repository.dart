@@ -49,7 +49,10 @@ class LedgerRepository {
   Future<void> deleteAccount(String id) => _call(() => _dio.delete<void>('/v1/ledger/accounts/$id'));
 
   Future<PageData<Json>> journals(ListQuery q, String? cursor) => _call(() async {
-    final r = await _dio.get<Json>('/v1/ledger/journals', queryParameters: q.toParams(cursor));
+    // corrected entries (the reversed one and its reversal) are hidden unless asked for
+    final params = q.toParams(cursor);
+    if (params.remove('filter[corrected]') != 'true') params['live'] = '1';
+    final r = await _dio.get<Json>('/v1/ledger/journals', queryParameters: params);
     return PageData.fromJson(r.data!, (j) => j);
   });
 
@@ -57,6 +60,13 @@ class LedgerRepository {
 
   Future<Json> createJournal(Json body) =>
       _call(() async => (await _dio.post<Json>('/v1/ledger/journals', data: {'id': const Uuid().v7(), ...body})).data!);
+
+  /// The server reverses the old entry and enters the new one.
+  Future<Json> updateJournal(String id, Json body) =>
+      _call(() async => (await _dio.patch<Json>('/v1/ledger/journals/$id', data: body)).data!);
+
+  Future<Json> updatePeriod(String id, Json body) =>
+      _call(() async => (await _dio.patch<Json>('/v1/ledger/periods/$id', data: body)).data!);
 
   Future<Json> reverse(String id) =>
       _call(() async => (await _dio.post<Json>('/v1/ledger/journals/$id/reverse')).data!);

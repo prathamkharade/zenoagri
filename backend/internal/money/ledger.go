@@ -2,6 +2,7 @@ package money
 
 import (
 	"encoding/json"
+	"errors"
 	"math"
 	"slices"
 	"strings"
@@ -18,8 +19,8 @@ import (
 	"app/internal/platform/perm"
 )
 
-// Worker ledger (append-only). Entries are never edited or deleted: a mistake is undone
-// with POST /:id/reverse, which appends an adjustment of the opposite effect. "Settle /
+// Worker ledger. A mistake is corrected in place (PATCH, DELETE): every change is kept in record_history and the
+// books re-post the entry. POST /:id/reverse still appends an adjustment of the opposite effect. "Settle /
 // cross-off" marks earlier entries as settled by a later one (settles[] or settle_all);
 // crossed-off rows stay in the history. Advances and loans ask for approval (kind
 // worker_advance); a pending entry does not count in the balance.
@@ -55,7 +56,7 @@ func entryPost(c fiber.Ctx) func(json.RawMessage) (json.RawMessage, error) {
 }
 
 func (m *Module) fetchEntry(c fiber.Ctx, q db.Querier, id uuid.UUID) (json.RawMessage, error) {
-	return fetch(c, q, entrySel, entryFrom, "true", id, entryPost(c))
+	return fetch(c, q, entrySel, entryFrom, "t.deleted_at IS NULL", id, entryPost(c))
 }
 
 var ledgerSpec = listquery.Spec{
@@ -66,7 +67,7 @@ var ledgerSpec = listquery.Spec{
 }
 
 func (m *Module) listLedger(c fiber.Ctx) error {
-	cond, args := "t.org_id = $1", []any{}
+	cond, args := "t.org_id = $1 AND t.deleted_at IS NULL", []any{}
 	if c.Query("open") == "true" { // not crossed off, not reversed
 		cond += " AND t.settled_by IS NULL AND t.reversed_by IS NULL AND t.reverses IS NULL AND t.status='posted'"
 	}
@@ -162,10 +163,10 @@ func (m *Module) createEntry(c fiber.Ctx) error {
 // settle crosses off entries of the person with entry `by`. settle_all crosses off every open
 // entry (including `by`) and is allowed only when the balance is then zero.
 func settle(c fiber.Ctx, tx pgx.Tx, org, person, by uuid.UUID, ids []uuid.UUID, all bool) error {
-	open := `person_id=$1 AND org_id=$2 AND status='posted' AND settled_by IS NULL AND reversed_by IS NULL AND reverses IS NULL`
+	open := `person_id=$1 AND org_id=$2 AND deleted_at IS NULL AND status='posted' AND settled_by IS NULL AND reversed_by IS NULL AND reverses IS NULL`
 	if all {
 		var bal float64
-		if err := tx.QueryRow(c, `SELECT coalesce(sum(effect),0) FROM worker_ledger WHERE person_id=$1 AND org_id=$2 AND status='posted'`, person, org).Scan(&bal); err != nil {
+		if err := tx.QueryRow(c, `SELECT coalesce(sum(effect),0) FROM worker_ledger WHERE person_id=$1 AND org_id=$2 AND status='posted' AND deleted_at IS NULL`, person, org).Scan(&bal); err != nil {
 			return err
 		}
 		if math.Abs(bal) > 0.005 {
@@ -211,7 +212,7 @@ func (m *Module) reverseEntry(c fiber.Ctx) error {
 		var effect float64
 		var status string
 		var reversedBy, reverses *uuid.UUID
-		err := tx.QueryRow(c, `SELECT person_id, effect, status, reversed_by, reverses FROM worker_ledger WHERE id=$1 AND org_id=$2 FOR UPDATE`, id, a.OrgID).
+		err := tx.QueryRow(c, `SELECT person_id, effect, status, reversed_by, reverses FROM worker_ledger WHERE id=$1 AND org_id=$2 AND deleted_at IS NULL FOR UPDATE`, id, a.OrgID).
 			Scan(&person, &effect, &status, &reversedBy, &reverses)
 		if err == pgx.ErrNoRows {
 			return nil, httpx.ErrNotFound
@@ -244,4 +245,222 @@ func (m *Module) reverseEntry(c fiber.Ctx) error {
 		}
 		return m.fetchEntry(c, tx, rid)
 	})
+}
+
+type entryPatch struct {
+	Version int          `json:"version"`
+	Date    opt[string]  `json:"date"`
+	Kind    opt[string]  `json:"kind"`
+	Amount  opt[float64] `json:"amount"`
+	Method  opt[string]  `json:"method"`
+	Ref     opt[string]  `json:"ref"`
+	Notes   opt[string]  `json:"notes"`
+}
+
+// entryRow is what a correction needs to know about an entry.
+type entryRow struct {
+	person              uuid.UUID
+	kind, status        string
+	amount              float64
+	version             int
+	activity, settledBy *uuid.UUID
+	reversedBy, revers  *uuid.UUID
+	period              bool
+}
+
+// lockEntry loads a live entry for a correction. Pay that comes from a task is changed on the task.
+func lockEntry(c fiber.Ctx, tx pgx.Tx, id uuid.UUID) (entryRow, error) {
+	var x entryRow
+	err := tx.QueryRow(c, `SELECT person_id, kind, status, amount::float8, version, activity_id, settled_by, reversed_by, reverses, period_from IS NOT NULL
+		FROM worker_ledger WHERE id=$1 AND org_id=$2 AND deleted_at IS NULL FOR UPDATE`, id, httpx.OrgID(c)).
+		Scan(&x.person, &x.kind, &x.status, &x.amount, &x.version, &x.activity, &x.settledBy, &x.reversedBy, &x.revers, &x.period)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return x, httpx.ErrNotFound
+	}
+	if err != nil {
+		return x, err
+	}
+	if err := scoped404(c, tx, "people", x.person); err != nil {
+		return x, err
+	}
+	if a := perm.FromCtx(c); !a.IsOwner && a.Visibility == "assigned" {
+		if ok, err := exists(c, tx, `SELECT 1 FROM worker_ledger WHERE id=$1 AND created_by=$2`, id, a.UserID); err != nil {
+			return x, err
+		} else if !ok {
+			return x, httpx.ErrNotFound
+		}
+	}
+	if x.activity != nil {
+		return x, httpx.Err(409, "from_task", "This pay comes from a task. Change the worker's line on that task instead.")
+	}
+	return x, nil
+}
+
+// unsettle re-opens the entries crossed off together with an entry: after a correction they may not add up any more.
+func unsettle(c fiber.Ctx, tx pgx.Tx, id uuid.UUID, settledBy *uuid.UUID) error {
+	_, err := tx.Exec(c, `UPDATE worker_ledger SET settled_by=NULL, version=version+1 WHERE org_id=$1 AND (settled_by=$2 OR settled_by=$3)`,
+		httpx.OrgID(c), id, settledBy)
+	return err
+}
+
+// updateEntry corrects an entry in place. A changed advance or loan asks for approval again.
+func (m *Module) updateEntry(c fiber.Ctx) error {
+	id, err := idParam(c, "id")
+	if err != nil {
+		return err
+	}
+	var in entryPatch
+	if err := c.Bind().Body(&in); err != nil {
+		return bad()
+	}
+	a := perm.FromCtx(c)
+	if !a.SeeMoney {
+		return httpx.Err(403, "forbidden", "You cannot record money")
+	}
+	f, v := map[string]string{}, map[string]any{}
+	if in.Version == 0 {
+		f["version"] = "required"
+	}
+	if err := dateField(c, m.d.DB, in.Date, false, "date", f, v); err != nil {
+		return err
+	}
+	if in.Kind.Set && !slices.Contains(ledgerKinds, in.Kind.V) {
+		f["kind"] = "invalid"
+	}
+	if in.Method.Set {
+		if !in.Method.Null && !slices.Contains(methods, in.Method.V) {
+			f["method"] = "invalid"
+		}
+		v["method"] = in.Method.val()
+	}
+	text(in.Ref, "ref", 120, f, v)
+	text(in.Notes, "notes", 2000, f, v)
+	if len(f) > 0 {
+		return validation(f)
+	}
+	return send409(c, m.tx(c, 200, func(tx pgx.Tx) (json.RawMessage, error) {
+		x, err := lockEntry(c, tx, id)
+		if err != nil {
+			return nil, err
+		}
+		if x.reversedBy != nil || x.revers != nil {
+			return nil, httpx.Err(409, "entry_reversed", "This entry was reversed. Delete it instead.")
+		}
+		kind, amount := x.kind, x.amount
+		if in.Kind.Set {
+			if x.period && in.Kind.V != x.kind {
+				return nil, validation(map[string]string{"kind": "from_attendance"})
+			}
+			kind = in.Kind.V
+		}
+		if in.Amount.Set {
+			amount = math.Round(in.Amount.V*100) / 100
+		}
+		if amount == 0 || math.IsNaN(amount) || math.Abs(amount) > 1e10 || (kind != "adjustment" && amount < 0) {
+			return nil, validation(map[string]string{"amount": "invalid"})
+		}
+		changed := kind != x.kind || amount != x.amount
+		if changed {
+			v["kind"], v["amount"], v["effect"] = kind, amount, kindSign[kind]*amount
+			if err := unsettle(c, tx, id, x.settledBy); err != nil {
+				return nil, err
+			}
+			if x.version, err = entryVersion(c, tx, id, x.version, &in.Version); err != nil {
+				return nil, err
+			}
+		}
+		fetchFn := func(q db.Querier, id uuid.UUID) (json.RawMessage, error) { return m.fetchEntry(c, q, id) }
+		if err := updateRow(c, tx, "worker_ledger", id, in.Version, x.version, v, fetchFn); err != nil {
+			return nil, err
+		}
+		if changed || x.status == "rejected" {
+			status := "posted"
+			if err := approvals.Cancel(c, tx, "worker_ledger", id); err != nil {
+				return nil, err
+			}
+			if kind == "advance" || kind == "loan" {
+				var name string
+				if err := tx.QueryRow(c, `SELECT name FROM people WHERE id=$1`, x.person).Scan(&name); err != nil {
+					return nil, err
+				}
+				pending, err := approvals.Request(c, tx, a, approvals.Req{Kind: "worker_advance", EntityType: "worker_ledger", EntityID: id,
+					Amount: amount, Summary: strings.ToUpper(kind[:1]) + kind[1:] + " to " + name})
+				if err != nil {
+					return nil, err
+				}
+				if pending {
+					status = "pending"
+				}
+			}
+			if _, err := tx.Exec(c, `UPDATE worker_ledger SET status=$2 WHERE id=$1`, id, status); err != nil {
+				return nil, err
+			}
+		}
+		return m.fetchEntry(c, tx, id)
+	}))
+}
+
+// entryVersion follows the version bump unsettle may have given the entry itself, so an up-to-date client is not
+// refused for it (a stale one still is).
+func entryVersion(c fiber.Ctx, tx pgx.Tx, id uuid.UUID, before int, sent *int) (int, error) {
+	var now int
+	if err := tx.QueryRow(c, `SELECT version FROM worker_ledger WHERE id=$1`, id).Scan(&now); err != nil {
+		return 0, err
+	}
+	if *sent == before {
+		*sent = now
+	}
+	return now, nil
+}
+
+// deleteEntry removes an entry from the balance and the books. A reversed entry goes together with its reversal.
+func (m *Module) deleteEntry(c fiber.Ctx) error {
+	id, err := idParam(c, "id")
+	if err != nil {
+		return err
+	}
+	if !perm.FromCtx(c).SeeMoney {
+		return httpx.Err(403, "forbidden", "You cannot record money")
+	}
+	tx, err := m.d.DB.Begin(c)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback(c)
+	x, err := lockEntry(c, tx, id)
+	if err != nil {
+		return err
+	}
+	ids := []uuid.UUID{id}
+	for _, o := range []*uuid.UUID{x.reversedBy, x.revers} {
+		if o != nil {
+			ids = append(ids, *o)
+		}
+	}
+	if err := unsettle(c, tx, id, x.settledBy); err != nil {
+		return err
+	}
+	if err := deleteEntries(c, tx, ids); err != nil {
+		return err
+	}
+	if err := tx.Commit(c); err != nil {
+		return err
+	}
+	return c.SendStatus(204)
+}
+
+func deleteEntries(c fiber.Ctx, tx pgx.Tx, ids []uuid.UUID) error {
+	org, by := httpx.OrgID(c), httpx.UserID(c)
+	if _, err := tx.Exec(c, `UPDATE worker_ledger SET deleted_at=now(), updated_by=$3, version=version+1 WHERE org_id=$1 AND id = ANY($2)`, org, ids, by); err != nil {
+		return err
+	}
+	for _, id := range ids {
+		if err := approvals.Cancel(c, tx, "worker_ledger", id); err != nil {
+			return err
+		}
+		if err := history.Record(c, tx, history.Entry{OrgID: org, Entity: "worker_ledger", EntityID: id, Op: "delete", By: by}); err != nil {
+			return err
+		}
+	}
+	return nil
 }

@@ -7,7 +7,11 @@ import '../../../app/theme/app_theme.dart';
 import '../../../core/access/org_access.dart';
 import '../../../core/network/api_exception.dart';
 import '../../../l10n/gen/app_localizations.dart';
+import '../../../shared/data/entity_api.dart';
+import '../../../shared/widgets/confirm.dart';
 import '../../../shared/widgets/paged_list_view.dart' show ContentWidth, EmptyState;
+import '../../../shared/widgets/record_form.dart';
+import '../../work/presentation/work_fields.dart' show catalogListProvider;
 import '../../work/presentation/work_labels.dart';
 import '../data/farm_repository.dart';
 
@@ -58,7 +62,17 @@ class PlantPage extends ConsumerWidget {
     final l = AppLocalizations.of(context);
     final async = ref.watch(plantPageProvider(plantId));
     return Scaffold(
-      appBar: AppBar(title: Text(code ?? l.plant)),
+      appBar: AppBar(
+        title: Text(code ?? l.plant),
+        actions: [
+          if (async.value != null && async.value!.plant['status'] != 'removed' && async.value!.plant['kind'] == 'tree')
+            EditDeleteMenu(
+              key: const Key('plant-menu'),
+              onEdit: ref.watch(canProvider('plants.edit')) ? () => _edit(context, ref, async.value!.plant) : null,
+              onDelete: ref.watch(canProvider('plants.delete')) ? () => _delete(context, ref, async.value!.plant) : null,
+            ),
+        ],
+      ),
       body: ContentWidth(
         child: async.when(
           loading: () => const Center(child: CircularProgressIndicator()),
@@ -91,6 +105,57 @@ class PlantPage extends ConsumerWidget {
       ),
     );
   }
+
+  Future<void> _edit(BuildContext context, WidgetRef ref, Map<String, dynamic> p) async {
+    final l = AppLocalizations.of(context);
+    Future<FieldOptions> names(String kind) async => [
+      for (final v in await ref.read(catalogListProvider(kind).future)) ('${v['id']}', '${v['name'] ?? ''}'),
+    ];
+    final ok = await patchRow(
+      context,
+      ref,
+      path: '/v1/plants/$plantId',
+      title: l.editPlant,
+      keyPrefix: 'plant',
+      row: p,
+      fields: [
+        FieldSpec('variety_id', l.variety, FieldKind.ref, load: () => names('variety')),
+        FieldSpec('rootstock_id', l.rootstock, FieldKind.ref, load: () => names('rootstock')),
+        FieldSpec('planted_on', l.plantedOnLabel, FieldKind.date),
+        FieldSpec(
+          'status',
+          l.statusLabel,
+          FieldKind.choice,
+          required: true,
+          options: [('alive', l.statusAlive), ('sick', l.statusSick), ('dead', l.statusDead)],
+        ),
+        FieldSpec('notes', l.notesNoNames, FieldKind.multiline),
+      ],
+      // the server clears a field named in `clear`; a null alone means "not sent"
+      transform: (b) => {
+        for (final e in b.entries)
+          if (e.value != null || e.key == 'notes') e.key: e.value ?? '',
+        if (b.entries.any((e) => e.value == null && e.key != 'notes'))
+          'clear': [
+            for (final e in b.entries)
+              if (e.value == null && e.key != 'notes') e.key,
+          ],
+      },
+    );
+    if (ok) ref.invalidate(plantPageProvider(plantId));
+  }
+
+  Future<void> _delete(BuildContext context, WidgetRef ref, Map<String, dynamic> p) async {
+    final l = AppLocalizations.of(context);
+    final ok = await deleteRow(
+      context,
+      ref,
+      '/v1/plants/$plantId',
+      title: l.deletePlaceQ('${p['code'] ?? l.plant}'),
+      body: l.deletePlantBody,
+    );
+    if (ok && context.mounted) Navigator.of(context).pop(true);
+  }
 }
 
 class _Heading extends StatelessWidget {
@@ -112,7 +177,13 @@ class _Details extends StatelessWidget {
     final l = AppLocalizations.of(context);
     String s(String k) => '${plant[k] ?? ''}';
     final parts = [
-      if (s('status').isNotEmpty) s('status'),
+      if (s('status').isNotEmpty)
+        switch (s('status')) {
+          'alive' => l.statusAlive,
+          'sick' => l.statusSick,
+          'dead' => l.statusDead,
+          final x => x,
+        },
       if (s('planted_on').isNotEmpty) l.plantedOn(s('planted_on')),
       if (plant['health'] != null) l.healthLevel((plant['health'] as num).toInt()),
     ];

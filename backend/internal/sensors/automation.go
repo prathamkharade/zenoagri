@@ -70,6 +70,7 @@ func registerAutomation(group func(prefix string) fiber.Router, devices fiber.Ro
 	r.Get("/:id", perm.Require("automation.view"), m.getCommand)
 	r.Post("/:id/confirm", perm.Require("automation.create"), m.confirmCommand)
 	r.Post("/:id/cancel", perm.Require("automation.create"), m.cancelCommand)
+	r.Delete("/:id", perm.Require("automation.delete"), m.hideCommand)
 	r = group("/interlocks")
 	r.Get("/", perm.Require("automation.view"), m.listInterlocks)
 	r.Post("/", perm.Require("automation.create"), m.createInterlock)
@@ -79,7 +80,7 @@ func registerAutomation(group func(prefix string) fiber.Router, devices fiber.Ro
 
 // ---------------------------------------------------------------- commands
 
-const commandSel = `to_jsonb(t) - 'org_id' - 'payload' || jsonb_build_object('payload_hex', encode(t.payload, 'hex'),
+const commandSel = `to_jsonb(t) - 'org_id' - 'payload' - 'hidden_at' || jsonb_build_object('payload_hex', encode(t.payload, 'hex'),
 	'device_name', d.name, 'interlock_name', (SELECT i.name FROM interlocks i WHERE i.id=t.interlock_id))`
 
 var commandSpec = listquery.Spec{
@@ -104,7 +105,7 @@ func (m *Module) listCommands(c fiber.Ctx) error {
 	}
 	sc, sargs := devScope(c, 2)
 	sql, args := q.SQL("SELECT late("+commandSel+"), "+q.SortColumn()+", t.id FROM device_commands t JOIN devices d ON d.id=t.device_id",
-		"t.org_id = $1"+sc, append([]any{httpx.OrgID(c)}, sargs...)...)
+		"t.org_id = $1 AND t.hidden_at IS NULL"+sc, append([]any{httpx.OrgID(c)}, sargs...)...)
 	rows, err := m.d.DB.Query(c, sql, args...)
 	if err != nil {
 		return err
@@ -145,7 +146,7 @@ func (m *Module) deviceCommands(c fiber.Ctx) error {
 	}
 	var recent json.RawMessage
 	if err := m.d.DB.QueryRow(c, `SELECT coalesce(jsonb_agg(x.j ORDER BY x.at DESC), '[]'::jsonb) FROM (SELECT (`+commandSel+`) j, t.requested_at at
-		FROM device_commands t JOIN devices d ON d.id=t.device_id WHERE t.org_id=$1 AND t.device_id=$2 ORDER BY t.requested_at DESC LIMIT 20) x`,
+		FROM device_commands t JOIN devices d ON d.id=t.device_id WHERE t.org_id=$1 AND t.device_id=$2 AND t.hidden_at IS NULL ORDER BY t.requested_at DESC LIMIT 20) x`,
 		dv.org, dv.id).Scan(&recent); err != nil {
 		return err
 	}
@@ -478,6 +479,42 @@ func (m *Module) confirmCommand(c fiber.Ctx) error {
 		return blockedErr(names, ff, id)
 	}
 	return sendJSON(c, 200, j)
+}
+
+// hideCommand: DELETE /v1/commands/:id takes a finished command off the list. What was sent to the device is not undone and
+// the row stays as the audit trail.
+func (m *Module) hideCommand(c fiber.Ctx) error {
+	id, err := idParam(c)
+	if err != nil {
+		return err
+	}
+	org, by := httpx.OrgID(c), httpx.UserID(c)
+	tx, err := m.d.DB.Begin(c)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback(c)
+	_, _, status, _, err := commandFor(c, tx, id)
+	if err != nil {
+		return err
+	}
+	if status == "pending" || status == "queued" || status == "sent" {
+		return httpx.Err(409, "command_in_progress", "This command is not finished yet. Cancel it or wait for the device.")
+	}
+	tag, err := tx.Exec(c, `UPDATE device_commands SET hidden_at=now() WHERE id=$1 AND hidden_at IS NULL`, id)
+	if err != nil {
+		return err
+	}
+	if tag.RowsAffected() == 0 {
+		return notFound()
+	}
+	if err := history.Record(c, tx, history.Entry{OrgID: org, Entity: "device_commands", EntityID: id, Op: "delete", By: by}); err != nil {
+		return err
+	}
+	if err := tx.Commit(c); err != nil {
+		return err
+	}
+	return c.SendStatus(204)
 }
 
 func (m *Module) cancelCommand(c fiber.Ctx) error {

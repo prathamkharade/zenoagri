@@ -159,30 +159,8 @@ func (m *Module) createReceipt(c fiber.Ctx) error {
 		for i := range lines {
 			byID[lines[i].ID] = &lines[i]
 		}
-		seen := map[uuid.UUID]bool{}
-		for i, l := range in.Lines {
-			k := "lines." + itoa(i) + "."
-			pl := byID[l.PurchaseLineID]
-			if pl == nil || seen[l.PurchaseLineID] {
-				f[k+"purchase_line_id"] = "invalid"
-				continue
-			}
-			seen[l.PurchaseLineID] = true
-			if l.QtyReceived <= 0 || l.QtyReceived > 1e12 {
-				f[k+"qty_received"] = "invalid"
-			}
-			if l.QtyRejected < 0 || l.QtyRejected > l.QtyReceived {
-				f[k+"qty_rejected"] = "invalid"
-			}
-			if len([]rune(l.Reason)) > 200 {
-				f[k+"reason"] = "too_long"
-			}
-			if l.QtyReceived-l.QtyRejected > pl.Qty-pl.Accepted+1e-9 {
-				f[k+"qty_received"] = "over_ordered"
-			}
-		}
-		if len(f) > 0 {
-			return nil, validation(f)
+		if err := checkReceiptLines(in.Lines, byID); err != nil {
+			return nil, err
 		}
 		date := in.Date
 		if date == "" {
@@ -207,16 +185,16 @@ func (m *Module) createReceipt(c fiber.Ctx) error {
 		recv, rej := 0.0, 0.0
 		for _, l := range in.Lines {
 			pl := byID[l.PurchaseLineID]
-			if _, err := tx.Exec(c, `INSERT INTO purchase_receipt_lines(org_id, receipt_id, purchase_line_id, qty_received, qty_rejected, reason)
-				VALUES ($1,$2,$3,$4,$5,$6)`, org, rid, l.PurchaseLineID, l.QtyReceived, l.QtyRejected, l.Reason); err != nil {
+			var lid uuid.UUID
+			if err := tx.QueryRow(c, `INSERT INTO purchase_receipt_lines(org_id, receipt_id, purchase_line_id, qty_received, qty_rejected, reason)
+				VALUES ($1,$2,$3,$4,$5,$6) RETURNING id`, org, rid, l.PurchaseLineID, l.QtyReceived, l.QtyRejected, l.Reason).Scan(&lid); err != nil {
 				return nil, err
 			}
 			recv, rej = recv+l.QtyReceived, rej+l.QtyRejected
 			acc := l.QtyReceived - l.QtyRejected
 			pl.Accepted += acc
 			if acc > 0 {
-				if _, err := Post(c, tx, org, by, Move{ItemID: pl.ItemID, Kind: "purchase_in", Qty: acc, UnitCost: pl.unitCost(), BatchNo: pl.BatchNo,
-					ExpiryOn: pl.ExpiryOn, RefEntity: "purchases", RefID: &id, Date: date}); err != nil {
+				if err := postReceiptLine(c, tx, org, by, id, lid, *pl, acc, date); err != nil {
 					return nil, err
 				}
 			}
@@ -237,6 +215,47 @@ func (m *Module) createReceipt(c fiber.Ctx) error {
 		}
 		return map[string]any{"receipt": no, "date": date, "lines": len(in.Lines), "complete": done}, nil
 	})
+}
+
+// checkReceiptLines: every line is on the order once, with sane quantities and no more accepted than is still open.
+func checkReceiptLines(in []receiptLineIn, byID map[uuid.UUID]*poLine) error {
+	f, seen := map[string]string{}, map[uuid.UUID]bool{}
+	for i, l := range in {
+		k := "lines." + itoa(i) + "."
+		pl := byID[l.PurchaseLineID]
+		if pl == nil || seen[l.PurchaseLineID] {
+			f[k+"purchase_line_id"] = "invalid"
+			continue
+		}
+		seen[l.PurchaseLineID] = true
+		if l.QtyReceived <= 0 || l.QtyReceived > 1e12 {
+			f[k+"qty_received"] = "invalid"
+		}
+		if l.QtyRejected < 0 || l.QtyRejected > l.QtyReceived {
+			f[k+"qty_rejected"] = "invalid"
+		}
+		if len([]rune(l.Reason)) > 200 {
+			f[k+"reason"] = "too_long"
+		}
+		if l.QtyReceived-l.QtyRejected > pl.Qty-pl.Accepted+1e-9 {
+			f[k+"qty_received"] = "over_ordered"
+		}
+	}
+	if len(f) > 0 {
+		return validation(f)
+	}
+	return nil
+}
+
+// postReceiptLine puts a receipt line's accepted goods into the store and remembers the entry on the line.
+func postReceiptLine(ctx context.Context, tx pgx.Tx, org, by, purchase, line uuid.UUID, pl poLine, qty float64, date string) error {
+	if _, err := Post(ctx, tx, org, by, Move{ItemID: pl.ItemID, Kind: "purchase_in", Qty: qty, UnitCost: pl.unitCost(), BatchNo: pl.BatchNo,
+		ExpiryOn: pl.ExpiryOn, RefEntity: "purchases", RefID: &purchase, Date: date}); err != nil {
+		return err
+	}
+	_, err := tx.Exec(ctx, `UPDATE purchase_receipt_lines SET stock_move_id=(SELECT id FROM stock_moves WHERE org_id=$2 AND ref_entity='purchases'
+		AND ref_id=$3 AND item_id=$4 ORDER BY id DESC LIMIT 1) WHERE id=$1`, line, org, purchase, pl.ItemID)
+	return err
 }
 
 // completeReceipts moves a purchase received in parts on: complete → received (paid when covered) at the accepted
@@ -443,3 +462,6 @@ func (m *Module) updateReview(c fiber.Ctx) error {
 	v["edited"] = true
 	return m.update(c, "vendor_reviews", id, in.Version, v, func(q db.Querier, id uuid.UUID) (json.RawMessage, error) { return m.fetchReview(c, q, id) })
 }
+
+// deleteReview takes a review out; the supplier's score is worked out from the reviews that are left.
+func (m *Module) deleteReview(c fiber.Ctx) error { return m.softDelete(c, "vendor_reviews", "") }

@@ -515,7 +515,51 @@ type plantIn struct {
 	PlantedOn   *string    `json:"planted_on"`
 	Flags       *[]string  `json:"flags" validate:"omitempty,max=10,dive,min=1,max=30"`
 	Notes       *string    `json:"notes" validate:"omitempty,max=4000"`
+	Clear       []string   `json:"clear" validate:"omitempty,dive,oneof=variety_id rootstock_id planted_on"` // back to not known
 	DeviceTime  *time.Time `json:"device_time"`
+}
+
+// deletePlant: DELETE /v1/plants/:id, the bulk "removed" action for one plant: its place is empty again, the plant and
+// what was harvested from it stay in the records.
+func (m *Module) deletePlant(c fiber.Ctx) error {
+	id, err := idParam(c)
+	if err != nil {
+		return err
+	}
+	org, by := httpx.OrgID(c), httpx.UserID(c)
+	tx, err := m.d.DB.Begin(c)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback(c)
+	cur, err := m.fetchPlant(c, tx, id, false)
+	if err != nil {
+		return err
+	}
+	var meta struct {
+		PlotID uuid.UUID `json:"plot_id"`
+		Kind   string    `json:"kind"`
+		Status string    `json:"status"`
+	}
+	if err := json.Unmarshal(cur, &meta); err != nil {
+		return err
+	}
+	if meta.Status == "removed" || meta.Kind != "tree" {
+		return httpx.Err(409, "plant_removed", "There is no plant here to remove")
+	}
+	if _, err := replace(c, tx, bulkIn{IDs: []uuid.UUID{id}, Action: "removed"}, meta.PlotID, org, by); err != nil {
+		return err
+	}
+	if _, err := tx.Exec(c, `UPDATE plots SET plants_version=plants_version+1 WHERE id=$1`, meta.PlotID); err != nil {
+		return err
+	}
+	if err := history.Record(c, tx, history.Entry{OrgID: org, Entity: "plants", EntityID: id, Op: "delete", By: by}); err != nil {
+		return err
+	}
+	if err := tx.Commit(c); err != nil {
+		return err
+	}
+	return c.SendStatus(204)
 }
 
 // updatePlant edits one plant (version → 409). Position, code and kind change only through grid/bulk.
@@ -559,10 +603,11 @@ func (m *Module) updatePlant(c fiber.Ctx) error {
 	if err := m.checkVariety(c, tx, in.RootstockID, "rootstock", "rootstock_id"); err != nil {
 		return err
 	}
-	_, err = tx.Exec(c, `UPDATE plants SET status=coalesce($3,status), health=coalesce($4,health), variety_id=coalesce($5,variety_id),
-			rootstock_id=coalesce($6,rootstock_id), planted_on=coalesce($7::date,planted_on), flags=coalesce($8,flags),
+	_, err = tx.Exec(c, `UPDATE plants SET status=coalesce($3,status), health=coalesce($4,health), variety_id=CASE WHEN 'variety_id' = ANY($12::text[]) THEN NULL ELSE coalesce($5,variety_id) END,
+			rootstock_id=CASE WHEN 'rootstock_id' = ANY($12::text[]) THEN NULL ELSE coalesce($6,rootstock_id) END,
+			planted_on=CASE WHEN 'planted_on' = ANY($12::text[]) THEN NULL ELSE coalesce($7::date,planted_on) END, flags=coalesce($8,flags),
 			notes=coalesce($9,notes), device_time=coalesce($10,device_time), updated_by=$11, version=version+1
-		WHERE id=$1 AND org_id=$2`, id, org, in.Status, in.Health, in.VarietyID, in.RootstockID, in.PlantedOn, in.Flags, in.Notes, in.DeviceTime, by)
+		WHERE id=$1 AND org_id=$2`, id, org, in.Status, in.Health, in.VarietyID, in.RootstockID, in.PlantedOn, in.Flags, in.Notes, in.DeviceTime, by, append([]string{}, in.Clear...))
 	if err != nil {
 		return err
 	}

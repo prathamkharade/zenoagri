@@ -93,7 +93,9 @@ func TestMain(m *testing.M) {
 	code := m.Run()
 	runFlag := flag.Lookup("test.run")
 	full := runFlag == nil || runFlag.Value.String() == ""
-	if code == 0 && full && os.Getenv("TEST_DATABASE_URL") != "" && covRoutes != nil {
+	// a part of the tests (-run) only writes its report, for a runner that starts every test on its own to merge
+	part := !full && os.Getenv("ROUTE_COVERAGE_OUT") != ""
+	if code == 0 && (full || part) && os.Getenv("TEST_DATABASE_URL") != "" && covRoutes != nil {
 		var missing, lines []string
 		for _, r := range covRoutes {
 			k := r.method + " " + r.path
@@ -111,7 +113,7 @@ func TestMain(m *testing.M) {
 		if out := os.Getenv("ROUTE_COVERAGE_OUT"); out != "" {
 			_ = os.WriteFile(out, []byte(strings.Join(lines, "\n")+"\n"), 0o644)
 		}
-		if len(missing) > 0 {
+		if full && len(missing) > 0 {
 			sort.Strings(missing)
 			fmt.Fprintf(os.Stderr, "route coverage: %d of %d routes never called by an API e2e test:\n  %s\n",
 				len(missing), len(covRoutes), strings.Join(missing, "\n  "))

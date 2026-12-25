@@ -7,6 +7,7 @@ import '../../../core/access/org_access.dart';
 import '../../../core/format/org_format.dart';
 import '../../../core/network/api_exception.dart';
 import '../../../l10n/gen/app_localizations.dart';
+import '../../../shared/data/entity_api.dart';
 import '../../../shared/widgets/paged_list_view.dart';
 import '../application/insights_controllers.dart';
 import '../data/insights_repository.dart';
@@ -233,6 +234,7 @@ class _Alerts extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final l = AppLocalizations.of(context);
     final canEdit = ref.watch(canProvider('alerts.edit'));
+    final canDelete = ref.watch(canProvider('alerts.delete'));
     return ref
         .watch(alertsProvider)
         .when(
@@ -254,6 +256,12 @@ class _Alerts extends ConsumerWidget {
                         _ => scheme.outline,
                       };
                       Future<void> act(String s) async {
+                        if (s == 'delete') {
+                          if (await deleteRow(c, ref, '/v1/alerts/${a['id']}', body: l.deleteAlertBody)) {
+                            ref.invalidate(alertsProvider);
+                          }
+                          return;
+                        }
                         try {
                           await ref.read(alertsProvider.notifier).set(a, s);
                         } catch (e) {
@@ -276,14 +284,17 @@ class _Alerts extends ConsumerWidget {
                             _ => null,
                           },
                           subtitle: a['status'] == 'ack' ? Text(l.acknowledge) : null,
-                          trailing: canEdit
+                          trailing: canEdit || canDelete
                               ? PopupMenuButton<String>(
                                   key: Key('alert-menu-${a['rule']}'),
                                   onSelected: act,
                                   itemBuilder: (_) => [
-                                    if (a['status'] != 'ack') PopupMenuItem(value: 'ack', child: Text(l.acknowledge)),
-                                    PopupMenuItem(value: 'resolved', child: Text(l.resolveAlert)),
-                                    PopupMenuItem(value: 'muted', child: Text(l.muteAlert)),
+                                    if (canEdit && a['status'] != 'ack')
+                                      PopupMenuItem(value: 'ack', child: Text(l.acknowledge)),
+                                    if (canEdit) PopupMenuItem(value: 'resolved', child: Text(l.resolveAlert)),
+                                    if (canEdit) PopupMenuItem(value: 'muted', child: Text(l.muteAlert)),
+                                    if (canDelete)
+                                      PopupMenuItem(key: const Key('menu-delete'), value: 'delete', child: Text(l.delete)),
                                   ],
                                 )
                               : null,

@@ -308,6 +308,8 @@ func TestTripsB4(t *testing.T) {
 
 	// ---- the driver's personal data is in their export (driver linked to a user)
 	driverUser := one(`SELECT u.id::text FROM users u JOIN memberships m ON m.user_id=u.id WHERE m.org_id=$1 AND u.name='Kamla'`, org)
+	_, err = d.DB.Exec(ctx, `UPDATE people SET user_id=NULL WHERE user_id=$1`, driverUser)
+	require.NoError(t, err)
 	_, err = d.DB.Exec(ctx, `UPDATE people SET user_id=$2 WHERE id=$1`, driver["id"], driverUser)
 	require.NoError(t, err)
 	exp := req(keeper, "GET", "/v1/me/export", nil, 200)

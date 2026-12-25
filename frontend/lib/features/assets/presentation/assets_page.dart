@@ -9,9 +9,11 @@ import '../../../core/network/api_exception.dart';
 import '../../../l10n/gen/app_localizations.dart';
 import '../../../shared/data/entity_api.dart';
 import '../../../shared/widgets/adaptive_fab.dart';
+import '../../../shared/widgets/confirm.dart';
 import '../../../shared/widgets/paged_list_view.dart';
 import '../../../shared/widgets/place_picker.dart';
 import '../../../shared/widgets/record_form.dart';
+import '../../work/presentation/work_fields.dart' show deleteWorkRow;
 import '../application/assets_controllers.dart';
 import '../data/assets_repository.dart';
 import 'asset_page.dart' show BreakdownTile;
@@ -758,6 +760,30 @@ class _AssetsPageState extends ConsumerState<AssetsPage> with TickerProviderStat
 class _WeatherTab extends ConsumerWidget {
   const _WeatherTab();
 
+  Future<void> _edit(BuildContext context, WidgetRef ref, Map<String, dynamic> x) async {
+    final l = AppLocalizations.of(context);
+    final ok = await patchRow(
+      context,
+      ref,
+      path: '/v1/weather/${x['id']}',
+      title: l.editWeather,
+      keyPrefix: 'weather',
+      row: x,
+      fields: [
+        FieldSpec('date', l.date, FieldKind.date, required: true),
+        FieldSpec('rain_mm', l.rainMm, FieldKind.number, min: 0),
+        FieldSpec('tmin', l.tempMin, FieldKind.number, min: -60, max: 60),
+        FieldSpec('tmax', l.tempMax, FieldKind.number, min: -60, max: 60),
+      ],
+      // the server takes the whole day
+      transform: (b) => {
+        for (final k in const ['rain_mm', 'tmin', 'tmax', 'rh', 'wind', 'notes']) k: x[k],
+        ...b,
+      },
+    );
+    if (ok) await ref.read(weatherProvider.notifier).refresh();
+  }
+
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final l = AppLocalizations.of(context);
@@ -786,6 +812,19 @@ class _WeatherTab extends ConsumerWidget {
                     leading: Icon(x['source'] == 'manual' ? Icons.edit_note : Icons.wb_sunny_outlined),
                     title: Text(x['date'] as String? ?? ''),
                     subtitle: Text(line(x)),
+                    trailing: x['source'] == 'manual' && x['id'] != null
+                        ? EditDeleteMenu(
+                            key: Key('rain-menu-${x['date']}'),
+                            onEdit: ref.watch(canProvider('weather.edit')) ? () => _edit(context, ref, x) : null,
+                            onDelete: ref.watch(canProvider('weather.delete'))
+                                ? () async {
+                                    if (await deleteRow(context, ref, '/v1/weather/${x['id']}')) {
+                                      await ref.read(weatherProvider.notifier).refresh();
+                                    }
+                                  }
+                                : null,
+                          )
+                        : null,
                   ),
                 if (fc.isNotEmpty)
                   Padding(
@@ -817,6 +856,28 @@ final _waterSourcesProvider = FutureProvider.autoDispose<List<Map<String, dynami
 /// irrigation log (done irrigation tasks with litres and pump hours).
 class _WaterTab extends ConsumerWidget {
   const _WaterTab();
+
+  Future<void> _edit(BuildContext context, WidgetRef ref, ApiRow r) async {
+    final l = AppLocalizations.of(context);
+    final water = ((r.json['water'] as List?) ?? const []).cast<Map<String, dynamic>>().firstOrNull ?? const {};
+    final ok = await patchRow(
+      context,
+      ref,
+      path: '/v1/irrigation/${r.id}',
+      title: l.editIrrigation,
+      keyPrefix: 'irrigation',
+      row: {
+        ...r.json,
+        for (final k in const ['qty', 'unit', 'hours', 'feature_id', 'meter_id']) k: water[k],
+      },
+      fields: [
+        ...AssetSpecs(ref, l, Localizations.localeOf(context).languageCode).irrigation(),
+        FieldSpec('done_at', l.dateAndTime, FieldKind.dateTime, required: true),
+      ],
+      transform: (b) => {...b, if (b.containsKey('notes')) 'notes': b['notes'] ?? ''},
+    );
+    if (ok) await ref.read(entityListProvider('/v1/irrigation').notifier).refresh();
+  }
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
@@ -856,6 +917,21 @@ class _WaterTab extends ConsumerWidget {
       empty: Padding(padding: const EdgeInsets.all(Tokens.md), child: Text(l.noIrrigation)),
       item: (c, r) => ListTile(
         key: Key('irrigation-${r.id}'),
+        // an irrigation is a task: tap to open it
+        trailing: EditDeleteMenu(
+          key: Key('irrigation-menu-${r.id}'),
+          onEdit: ref.watch(canProvider('water.edit')) && ref.watch(canProvider('activities.edit'))
+              ? () => _edit(c, ref, r)
+              : null,
+          onDelete: ref.watch(canProvider('activities.delete'))
+              ? () async {
+                  if (await deleteWorkRow(c, ref, 'activities', r.id)) {
+                    await ref.read(entityListProvider('/v1/irrigation').notifier).refresh();
+                  }
+                }
+              : null,
+        ),
+        onTap: !ref.watch(canProvider('activities.view')) ? null : () => c.push('/more/work/task/${r.id}'),
         leading: const Icon(Icons.water_drop_outlined),
         title: Text('${r.s('place')} · ${_fmt(r.json['litres'] as num?)} l', overflow: TextOverflow.ellipsis),
         subtitle: Text([r.s('place_name'), if (r.s('done_at').length >= 10) r.s('done_at').substring(0, 10)].join(' · '), overflow: TextOverflow.ellipsis),

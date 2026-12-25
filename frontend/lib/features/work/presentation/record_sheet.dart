@@ -18,7 +18,6 @@ import '../../records/presentation/gate_page.dart' deferred as gate;
 import '../application/work_controllers.dart';
 import '../data/work_repository.dart';
 import 'record_lines.dart';
-import 'spray.dart';
 import 'work_labels.dart';
 
 /// A place the user can pick: a field or a plot, from the offline structure copy (GET /v1/sync).
@@ -190,18 +189,14 @@ class _RecordFormState extends ConsumerState<RecordForm> {
   double _severity = 1;
   final _title = TextEditingController(), _notes = TextEditingController(), _count = TextEditingController();
   bool _saving = false;
-  // Spray (chemical application): product from the catalogue, dose, PPE.
-  List<Map<String, dynamic>> _products = const [];
-  String? _product;
+  // Spray: protective gear worn (what was sprayed are the items used below).
   bool _ppe = false;
-  final _dose = TextEditingController();
   // Multi-place record and activity lines (sent with the record, so they survive offline).
   Set<String> _extra = {};
   List<Map<String, dynamic>> _items = const [], _people = const [], _assets = const [];
   final _lines = <String, List<Map<String, dynamic>>>{for (final k in lineKinds) k: []};
 
   bool get _isSprayType => _types.any((t) => t['id'] == _type && t['code'] == 'spray');
-  Map<String, dynamic>? get _productRow => _products.where((p) => p['id'] == _product).firstOrNull;
 
   bool get _isActivity => widget.table == 'activities';
 
@@ -217,7 +212,6 @@ class _RecordFormState extends ConsumerState<RecordForm> {
     );
     if (_isActivity) {
       unawaited(repo.lookups('activity_type').then((v) => mounted ? setState(() => _types = v) : null, onError: (_) {}));
-      unawaited(repo.chemProducts().then((v) => mounted ? setState(() => _products = v) : null, onError: (_) {}));
       final work = ref.read(workRepositoryProvider);
       void load(String perm, String path, void Function(List<Map<String, dynamic>>) put) {
         if (!ref.read(canProvider(perm))) return;
@@ -235,7 +229,6 @@ class _RecordFormState extends ConsumerState<RecordForm> {
     _title.dispose();
     _notes.dispose();
     _count.dispose();
-    _dose.dispose();
     super.dispose();
   }
 
@@ -244,18 +237,6 @@ class _RecordFormState extends ConsumerState<RecordForm> {
     if (_place == null || (_isActivity && _type == null)) {
       ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(_place == null ? l.choosePlace : l.activityType)));
       return;
-    }
-    final dose = double.tryParse(_dose.text.trim().replaceAll(',', '.'));
-    if (_isSprayType && _product != null) {
-      final max = (_productRow?['attrs'] as Map?)?['dose_max'] as num?;
-      String? problem;
-      if (_dose.text.trim().isNotEmpty && (dose == null || dose <= 0)) problem = l.doseInvalid;
-      if (dose != null && max != null && dose > max) problem = l.doseAboveMax('$max');
-      if (_done && !_ppe) problem = l.ppeRequired;
-      if (problem != null) {
-        ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(problem)));
-        return;
-      }
     }
     setState(() => _saving = true);
     final body = <String, dynamic>{
@@ -275,13 +256,7 @@ class _RecordFormState extends ConsumerState<RecordForm> {
         if (_title.text.trim().isNotEmpty) 'title': _title.text.trim(),
         'priority': _priority,
         'status': _done ? 'done' : 'todo',
-        if (_isSprayType && _product != null)
-          'chem': {
-            'product_id': _product,
-            'dose': ?dose,
-            if ((_productRow?['attrs'] as Map?)?['dose_unit'] != null) 'dose_unit': (_productRow!['attrs'] as Map)['dose_unit'],
-            'ppe_confirmed': _ppe,
-          },
+        if (_isSprayType && _ppe) 'chem': {'ppe_confirmed': true},
         if (!_done && _due != null) 'due_at': DateTime(_due!.year, _due!.month, _due!.day, 18).toUtc().toIso8601String(),
       } else ...{
         'kind': _kind,
@@ -413,31 +388,7 @@ class _RecordFormState extends ConsumerState<RecordForm> {
               ],
               onChanged: (v) => setState(() => _type = v),
             ),
-            if (_isSprayType) ...[
-              DropdownButtonFormField<String>(
-                key: const Key('record-product'),
-                isExpanded: true,
-                initialValue: _product,
-                decoration: InputDecoration(
-                  labelText: l.product,
-                  helperText: labelSummary(l, (_productRow?['attrs'] as Map?)?.cast<String, dynamic>()),
-                  helperMaxLines: 2,
-                ),
-                items: [
-                  for (final p in _products)
-                    DropdownMenuItem(
-                      value: p['id'] as String,
-                      child: Text(p['name'] as String, overflow: TextOverflow.ellipsis),
-                    ),
-                ],
-                onChanged: (v) => setState(() => _product = v),
-              ),
-              TextField(
-                key: const Key('record-dose'),
-                controller: _dose,
-                keyboardType: const TextInputType.numberWithOptions(decimal: true),
-                decoration: InputDecoration(labelText: l.dose, suffixText: (_productRow?['attrs'] as Map?)?['dose_unit'] as String?),
-              ),
+            if (_isSprayType)
               CheckboxListTile(
                 key: const Key('record-ppe'),
                 contentPadding: EdgeInsets.zero,
@@ -446,7 +397,6 @@ class _RecordFormState extends ConsumerState<RecordForm> {
                 value: _ppe,
                 onChanged: (v) => setState(() => _ppe = v ?? false),
               ),
-            ],
             TextField(
               key: const Key('record-title'),
               controller: _title,

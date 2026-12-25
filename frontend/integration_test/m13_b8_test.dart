@@ -122,11 +122,24 @@ Future<void> flow(WidgetTester t) async {
   await settle(t);
 
   // ===== reverse the capital journal: a reversal entry, the original marked reversed, books still balanced
-  step('books UI: reverse a journal');
+  step('books UI: correct a journal, then delete it (M16: both reverse it)');
   await tapKey(const Key('books-tab-journal'));
   await tapKey(Key('journal-${j['no']}'));
-  await tapKey(const Key('journal-reverse'));
-  await tapKey(const Key('journal-reverse-confirm'));
+  await tapKey(const Key('journal-edit'));
+  await pumpUntil(t, find.byKey(const Key('journal-narration')));
+  await t.enterText(find.byKey(const Key('journal-narration')), '$narration, corrected');
+  await settle(t);
+  await tapKey(const Key('journal-save'));
+  await pumpUntil(t, find.textContaining('$narration, corrected'));
+  await settle(t);
+  await t.tap(find.textContaining('$narration, corrected').first);
+  await settle(t);
+  await tapKey(const Key('journal-delete'));
+  await tapKey(const Key('confirm-ok'));
+  for (var i = 0; i < 50 && find.textContaining('$narration, corrected').evaluate().isNotEmpty; i++) {
+    await t.pump(const Duration(milliseconds: 200));
+  }
+  expect(find.textContaining('$narration, corrected'), findsNothing, reason: 'the pair is hidden');
   for (var i = 0; ; i++) {
     final (_, o) = await a.call('GET', '/v1/ledger/journals/${j['id']}');
     if (o['reversed_by'] != null) break;

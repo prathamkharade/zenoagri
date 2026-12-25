@@ -781,6 +781,84 @@ func (m *Module) addTripReading(c fiber.Ctx) error {
 	})
 }
 
+// updateTripReading / deleteTripReading correct a hand-typed cargo temperature: PATCH {value?, ts?} and DELETE on
+// /v1/trips/:id/readings/:rid. Excursions, their alerts and the lots' cold flags are judged again. A logger's reading is
+// corrected on its device.
+func (m *Module) updateTripReading(c fiber.Ctx) error {
+	var in tripReadingIn
+	if err := c.Bind().Body(&in); err != nil {
+		return bad()
+	}
+	f := map[string]string{}
+	var ts *time.Time
+	if in.TS != "" {
+		t, ok := validTS(in.TS)
+		if !ok || t.After(time.Now().Add(time.Hour)) {
+			f["ts"] = "invalid"
+		}
+		ts = &t
+	}
+	if in.Value != nil && (math.IsNaN(*in.Value) || *in.Value < -60 || *in.Value > 60) {
+		f["value"] = "invalid"
+	}
+	if len(f) > 0 {
+		return validation(f)
+	}
+	return m.changeTripReading(c, "update", `UPDATE readings SET value=coalesce($3, value), ts=coalesce($4, ts), updated_by=$5 WHERE id=$1 AND org_id=$2`, in.Value, ts)
+}
+
+func (m *Module) deleteTripReading(c fiber.Ctx) error {
+	return m.changeTripReading(c, "delete", `UPDATE readings SET deleted_at=now(), updated_by=$3 WHERE id=$1 AND org_id=$2`)
+}
+
+func (m *Module) changeTripReading(c fiber.Ctx, op, sql string, args ...any) error {
+	id, err := idParam(c, "id")
+	if err != nil {
+		return err
+	}
+	rid, err := idParam(c, "rid")
+	if err != nil {
+		return err
+	}
+	org, by := httpx.OrgID(c), httpx.UserID(c)
+	return m.tx(c, 200, func(tx pgx.Tx) (json.RawMessage, error) {
+		var meter uuid.UUID
+		var was float64
+		var at time.Time
+		var source string
+		if _, err := tx.Exec(c, `SELECT 1 FROM trips WHERE id=$1 AND org_id=$2 FOR UPDATE`, id, org); err != nil {
+			return nil, err
+		}
+		err := tx.QueryRow(c, `SELECT mt.id, r.value::float8, r.ts, r.source FROM readings r JOIN meters mt ON mt.id=r.meter_id JOIN trips t ON t.id=mt.target_id
+			WHERE r.id=$1 AND r.org_id=$2 AND r.deleted_at IS NULL AND mt.org_id=$2 AND mt.target_type='trip' AND mt.target_id=$3 AND mt.kind='cargo_temp'
+			  AND t.org_id=$2 AND t.deleted_at IS NULL`, rid, org, id).Scan(&meter, &was, &at, &source)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return nil, httpx.ErrNotFound
+		}
+		if err != nil {
+			return nil, err
+		}
+		if source != "manual" {
+			return nil, httpx.Err(409, "not_manual", "This temperature came from a logger. Correct it on the device's readings.")
+		}
+		if _, err := tx.Exec(c, sql, append(append([]any{rid, org}, args...), by)...); err != nil {
+			return nil, err
+		}
+		if _, err := tx.Exec(c, `UPDATE meters mt SET (last_value, last_ts) = (SELECT r.value, r.ts FROM readings r
+			WHERE r.meter_id=mt.id AND r.org_id=mt.org_id AND r.deleted_at IS NULL ORDER BY r.ts DESC LIMIT 1) WHERE mt.id=$1 AND mt.org_id=$2`, meter, org); err != nil {
+			return nil, err
+		}
+		if err := history.Record(c, tx, history.Entry{OrgID: org, Entity: "readings", EntityID: rid, Op: op, By: by,
+			Diff: map[string]any{"was": map[string]any{"value": was, "ts": at}}}); err != nil {
+			return nil, err
+		}
+		if err := coldchain.Corrected(c, tx, org, []uuid.UUID{meter}); err != nil {
+			return nil, err
+		}
+		return m.fetchTrip(c, tx, id)
+	})
+}
+
 // tripReadings lists the trip's cargo readings in its window (oldest first, at most 2000).
 func (m *Module) tripReadings(c fiber.Ctx) error {
 	id, err := idParam(c, "id")

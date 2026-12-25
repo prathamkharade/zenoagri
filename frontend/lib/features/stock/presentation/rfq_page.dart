@@ -6,6 +6,7 @@ import 'package:material_ui/material_ui.dart';
 import '../../../app/theme/app_theme.dart';
 import '../../../core/access/org_access.dart';
 import '../../../l10n/gen/app_localizations.dart';
+import '../../../shared/data/entity_api.dart';
 import '../../../shared/widgets/paged_list_view.dart';
 import '../../ledger/presentation/books_widgets.dart';
 import '../application/stock_controllers.dart';
@@ -81,6 +82,18 @@ class RFQPage extends ConsumerWidget {
                   if (context.mounted) showStockError(context, e);
                 }
                 _reload(ref);
+              },
+            ),
+          if (r != null && ref.watch(canProvider('purchases.delete')))
+            IconButton(
+              key: const Key('rfq-delete'),
+              tooltip: l.deleteRFQ,
+              icon: const Icon(Icons.delete_outline),
+              onPressed: () async {
+                if (!await deleteRow(context, ref, _path, title: l.deleteRFQ, body: l.deleteRFQBody)) return;
+                ref.invalidate(stockListProvider('/v1/rfqs'));
+                ref.invalidate(stockListProvider('/v1/purchase-requests'));
+                if (context.mounted) context.pop();
               },
             ),
         ],

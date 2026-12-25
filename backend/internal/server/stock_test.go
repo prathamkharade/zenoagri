@@ -6,8 +6,7 @@ package server
 // post FIFO stock layers. Activity inputs are issued from stock at FIFO cost when the
 // spray is done (PPE required) and returned when it is reopened. A done spray blocks a
 // harvest on the same field inside its PHI with the reason and the safe date, but not on
-// another field; REI blocks other work; a banned product and an over-label dose are
-// refused; a chemical_application rule holds a member's spray until approved. Money is
+// another field; a chemical_application rule holds a member's spray until approved. Money is
 // hidden without see_money; another org's ids → 404.
 
 import (
@@ -39,10 +38,6 @@ func TestStockFlow(t *testing.T) {
 		require.NoError(t, d.DB.QueryRow(ctx, `SELECT id::text FROM lookup_values WHERE list_key=$1 AND code=$2`, list, code).Scan(&id))
 		return id
 	}
-	var product, banned string
-	require.NoError(t, d.DB.QueryRow(ctx, `INSERT INTO catalog_items(kind, name, attrs, reg_status, status)
-		VALUES ('pesticide','Testacloprid 10% SL','{"phi_days":7,"rei_hours":24,"dose_max":2,"dose_unit":"ml/l"}','registered','approved') RETURNING id::text`).Scan(&product))
-	require.NoError(t, d.DB.QueryRow(ctx, `SELECT id::text FROM catalog_items WHERE name='Endosulfan'`).Scan(&banned))
 	post := func(tok, path string, body map[string]any) map[string]any {
 		t.Helper()
 		st, out := call(t, app, "POST", path, tok, body)
@@ -61,7 +56,7 @@ func TestStockFlow(t *testing.T) {
 	require.Equal(t, http.StatusUnprocessableEntity, st)
 	require.Equal(t, "required", out["error"].(map[string]any)["fields"].(map[string]any)["category"])
 	item := post(a, "/v1/items", map[string]any{"name": "Testacloprid", "category": lookup("item_category", "pesticide"), "unit": "l",
-		"catalog_id": product, "min_stock": 5, "default_price": 90})
+		"min_stock": 5, "default_price": 90})
 	itemID := item["id"].(string)
 	require.Equal(t, 0.0, item["balance"])
 	require.Equal(t, true, item["low"])
@@ -180,23 +175,13 @@ func TestStockFlow(t *testing.T) {
 	farm := post(a, "/v1/farms", map[string]any{"name": "Home"})
 	block := post(a, "/v1/blocks", map[string]any{"farm_id": farm["id"], "name": "B1"})
 	f1 := post(a, "/v1/fields", map[string]any{"block_id": block["id"], "name": "F1"})
-	f2 := post(a, "/v1/fields", map[string]any{"block_id": block["id"], "name": "F2"})
 	plot := post(a, "/v1/plots", map[string]any{"field_id": f1["id"], "name": "P1"})
 	sprayType, harvestType := lookup("activity_type", "spray"), lookup("activity_type", "harvest")
 
-	st, out = call(t, app, "POST", "/v1/activities", a, map[string]any{"field_id": f1["id"], "type": sprayType, "chem": map[string]any{"product_id": banned}})
-	require.Equal(t, http.StatusUnprocessableEntity, st)
-	require.Equal(t, "product_banned", errCode(out))
-	st, out = call(t, app, "POST", "/v1/activities", a, map[string]any{"field_id": f1["id"], "type": sprayType, "chem": map[string]any{"product_id": product, "dose": 3}})
-	require.Equal(t, http.StatusUnprocessableEntity, st)
-	require.Equal(t, "dose_above_max", errCode(out))
-
 	spray := post(a, "/v1/activities", map[string]any{"field_id": f1["id"], "type": sprayType, "title": "Spray F1",
-		"chem": map[string]any{"product_id": product, "dose": 1.5}})
+		"chem": map[string]any{"product_id": "0190c0de-0000-7000-8000-000000000001", "dose": 3}}) // an older app still sends a product: dropped, not refused
 	sprayID := spray["id"].(string)
-	chem := spray["chem"].(map[string]any)
-	require.Equal(t, 7.0, chem["phi_days"]) // copied from the label
-	require.Equal(t, 24.0, chem["rei_hours"])
+	require.Empty(t, spray["chem"])
 	st, out = call(t, app, "POST", "/v1/activity-inputs/"+sprayID, a, map[string]any{"item_id": itemID, "qty": 10})
 	require.Equal(t, http.StatusCreated, st, out)
 	// B9: an input added by mistake is removed before the work is done
@@ -216,12 +201,10 @@ func TestStockFlow(t *testing.T) {
 	_, out = call(t, app, "GET", "/v1/activity-inputs/"+sprayID, a, nil)
 	require.Len(t, out["items"], 1)
 	require.Equal(t, 102.0, balance(a, itemID)) // not issued until done
-	st, out = call(t, app, "PATCH", "/v1/activities/"+sprayID, a, map[string]any{"status": "done", "version": spray["version"]})
-	require.Equal(t, http.StatusUnprocessableEntity, st)
-	require.Equal(t, "ppe_required", errCode(out))
 	st, out = call(t, app, "PATCH", "/v1/activities/"+sprayID, a, map[string]any{"status": "done", "version": spray["version"],
-		"chem": map[string]any{"product_id": product, "dose": 1.5, "ppe_confirmed": true, "phi_days": 7, "rei_hours": 24}})
+		"chem": map[string]any{"ppe_confirmed": true}})
 	require.Equal(t, http.StatusOK, st, out)
+	require.Equal(t, map[string]any{"ppe_confirmed": true}, out["chem"])
 	sprayVer := out["version"]
 	require.Equal(t, 92.0, balance(a, itemID))
 	_, out = call(t, app, "GET", "/v1/activity-inputs/"+sprayID, a, nil)
@@ -231,41 +214,10 @@ func TestStockFlow(t *testing.T) {
 	_, out = call(t, app, "GET", "/v1/stock-moves?filter[item_id]="+itemID+"&filter[kind]=issue", a, nil)
 	require.Len(t, out["items"].([]any), 1)
 
-	// ---- PHI: harvest on the same field (plot inside it) is blocked with a reason; another field is fine
-	st, out = call(t, app, "POST", "/v1/activities", a, map[string]any{"plot_id": plot["id"], "type": harvestType, "title": "Pick P1",
+	// ---- a spray blocks no other work: harvest is planned and weeding starts on the same field
+	post(a, "/v1/activities", map[string]any{"plot_id": plot["id"], "type": harvestType, "title": "Pick P1",
 		"due_at": time.Now().Add(48 * time.Hour).Format(time.RFC3339)})
-	require.Equal(t, http.StatusUnprocessableEntity, st, out)
-	require.Equal(t, "phi_active", errCode(out))
-	fields := out["error"].(map[string]any)["fields"].(map[string]any)
-	require.Equal(t, time.Now().AddDate(0, 0, 7).Format("2006-01-02"), fields["safe_from"])
-	require.Contains(t, out["error"].(map[string]any)["message"], "Testacloprid")
-	// PHI counts org-local days: a harvest planned for today 18:00 is inside the PHI of a spray done today
-	// at 19:00 (the Record form plans harvests at 18:00; found by the Android e2e run in the evening).
-	var origDone time.Time
-	require.NoError(t, d.DB.QueryRow(ctx, `SELECT done_at FROM activities WHERE id=$1`, sprayID).Scan(&origDone))
-	var at18 string
-	require.NoError(t, d.DB.QueryRow(ctx, `WITH day AS (SELECT date_trunc('day', now() AT TIME ZONE 'Asia/Kolkata') AS d)
-		UPDATE activities SET done_at = ((SELECT d FROM day) + interval '19 hours') AT TIME ZONE 'Asia/Kolkata' WHERE id=$1
-		RETURNING to_char((((SELECT d FROM day) + interval '18 hours') AT TIME ZONE 'Asia/Kolkata') AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"')`, sprayID).Scan(&at18))
-	st, out = call(t, app, "POST", "/v1/activities", a, map[string]any{"plot_id": plot["id"], "type": harvestType, "title": "Pick P1 tonight", "due_at": at18})
-	require.Equal(t, http.StatusUnprocessableEntity, st, out)
-	require.Equal(t, "phi_active", errCode(out))
-	_, err := d.DB.Exec(ctx, `UPDATE activities SET done_at=$2 WHERE id=$1`, sprayID, origDone)
-	require.NoError(t, err)
-	post(a, "/v1/activities", map[string]any{"field_id": f2["id"], "type": harvestType, "title": "Pick F2",
-		"due_at": time.Now().Add(48 * time.Hour).Format(time.RFC3339)})
-	post(a, "/v1/activities", map[string]any{"field_id": f1["id"], "type": harvestType, "title": "Pick F1 later",
-		"due_at": time.Now().AddDate(0, 0, 8).Format(time.RFC3339)})
-
-	// REI: other work on F1 right now is blocked; planned work is fine
-	st, out = call(t, app, "POST", "/v1/activities", a, map[string]any{"field_id": f1["id"], "type": lookup("activity_type", "weeding"), "status": "in_progress"})
-	require.Equal(t, http.StatusUnprocessableEntity, st)
-	require.Equal(t, "rei_active", errCode(out))
-
-	// a second spray on F2 while a harvest is planned there inside its PHI → refused
-	st, out = call(t, app, "POST", "/v1/activities", a, map[string]any{"field_id": f2["id"], "type": sprayType, "chem": map[string]any{"product_id": product}})
-	require.Equal(t, http.StatusUnprocessableEntity, st)
-	require.Equal(t, "harvest_in_phi", errCode(out))
+	post(a, "/v1/activities", map[string]any{"field_id": f1["id"], "type": lookup("activity_type", "weeding"), "status": "in_progress"})
 
 	// reopening the spray returns its inputs to stock
 	st, out = call(t, app, "PATCH", "/v1/activities/"+sprayID, a, map[string]any{"status": "todo", "version": sprayVer})
@@ -275,7 +227,7 @@ func TestStockFlow(t *testing.T) {
 	// ---- chemical_application rule: a manager's spray waits for the owner's approval
 	post(a, "/v1/approval-rules", map[string]any{"kind": "chemical_application"})
 	f3 := post(a, "/v1/fields", map[string]any{"block_id": block["id"], "name": "F3"})
-	ms := post(manager, "/v1/activities", map[string]any{"field_id": f3["id"], "type": sprayType, "chem": map[string]any{"product_id": product}})
+	ms := post(manager, "/v1/activities", map[string]any{"field_id": f3["id"], "type": sprayType})
 	require.Equal(t, "pending", ms["approval_status"])
 	st, out = call(t, app, "PATCH", "/v1/activities/"+ms["id"].(string), manager, map[string]any{"status": "in_progress", "version": ms["version"]})
 	require.Equal(t, http.StatusUnprocessableEntity, st)

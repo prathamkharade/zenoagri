@@ -6,6 +6,7 @@ import '../../../core/access/org_access.dart';
 import '../../../core/network/api_exception.dart';
 import '../../../l10n/gen/app_localizations.dart';
 import '../../../shared/data/entity_api.dart';
+import '../../../shared/widgets/confirm.dart';
 import '../../../shared/widgets/mini_chart.dart';
 import '../../../shared/widgets/paged_list_view.dart';
 import '../../../shared/widgets/place_picker.dart' show PlaceLine;
@@ -104,6 +105,32 @@ class _MeterPageState extends ConsumerState<MeterPage> {
   Future<void> _addReading() async {
     await addMeterReading(context, ref, widget.meterId);
     await _reload();
+  }
+
+  /// A sensor's reading keeps its time and what the sensor sent; a typed one changes both.
+  Future<void> _editReading(ApiRow r) async {
+    final l = AppLocalizations.of(context);
+    final typed = r.s('source') == 'manual';
+    final ok = await patchRow(
+      context,
+      ref,
+      path: '/v1/readings/${r.id}',
+      title: l.editReading,
+      keyPrefix: 'reading',
+      row: r.json,
+      fields: [
+        FieldSpec(
+          'value',
+          l.valueLabel,
+          FieldKind.number,
+          required: true,
+          min: -1e12,
+          helper: typed ? null : l.sensorValueKept,
+        ),
+        if (typed) FieldSpec('ts', l.dateAndTime, FieldKind.dateTime, required: true),
+      ],
+    );
+    if (ok) await _reload();
   }
 
   @override
@@ -228,8 +255,27 @@ class _MeterPageState extends ConsumerState<MeterPage> {
               item: (c, r) => ListTile(
                 dense: true,
                 title: Text('${MiniChart.fmt(r.json['value'] as num?)} $unit'),
-                subtitle: Text(_when(r.s('ts'))),
-                trailing: Text(r.s('source'), style: Theme.of(c).textTheme.labelSmall),
+                subtitle: Text(
+                  [
+                    _when(r.s('ts')),
+                    if (r.json['raw_value'] != null) l.readingCorrected(MiniChart.fmt(r.json['raw_value'] as num?)),
+                  ].join(' · '),
+                ),
+                trailing: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    if (r.s('source') != 'manual') Text(r.s('source'), style: Theme.of(c).textTheme.labelSmall),
+                    EditDeleteMenu(
+                      key: Key('reading-menu-${r.id}'),
+                      onEdit: ref.watch(canProvider('$module.edit')) ? () => _editReading(r) : null,
+                      onDelete: ref.watch(canProvider('$module.delete'))
+                          ? () async {
+                              if (await deleteRow(context, ref, '/v1/readings/${r.id}')) await _reload();
+                            }
+                          : null,
+                    ),
+                  ],
+                ),
               ),
             ),
     );

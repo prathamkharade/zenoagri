@@ -7,22 +7,28 @@ sales, people, attendance, worker_money, expenses, payments, budgets, finance_re
 weather, tests, documents, knowledge, waste, ecology, compliance, risks, reports, members, roles, approvals,
 settings, sensors, catalog (view/create: search the shared catalogue, add private items). Extra flags: `see_money` (hide every amount/price/cost when off),
 `visibility=assigned` (only records assigned to or created by me), scope (farms/blocks/fields).
-Role editor UI: modules grouped (Farm, Work, Stock, Money, People, Assets, Records, Admin), each with an
-"all on/off" switch plus per-action switches. A preview shows "what this role sees". Owner role cannot be edited.
+Role editor UI: modules grouped (Farm, Work, Stock, Money, People, Assets, Records, Admin), named as the screens are, with a
+switch per action; any action also turns on view. Only actions some route checks are offered (`TestPermissionCodesUsed`):
+`export` for activities, harvest, sales, expenses, livestock, ledger and reports; approvals of every kind are decided with
+`approvals.approve`. Owner role cannot be edited. Nobody but an owner grants a right, hands out a role, or manages a member
+whose role holds a right, that they do not hold themselves (`beyond_your_role`).
+**People**: workers are everyone who works on the farm; members sign in to the app. A member is added on their own, or picked
+from the workers (then both are linked and share the name); workers are never made from members. Deleting a member ends the
+login and keeps the worker, if linked; deleting a worker keeps what was paid in the books unless their records are deleted too.
 Enforced server-side only (the UI just hides). Permissions are cached per (role_id, role.version) in memory.
 
 ## 2. Approvals (org switch `approval_enabled`; off by default for single-owner orgs)
 Kinds: purchase, asset_purchase, payment, expense, worker_advance, chemical_application, sale_discount.
 Rule = kind + min_amount + approver (role or `reports_to` chain). Pending items can be saved and edited, but
 the money/stock effect is posted only after approval. Owners auto-approve their own. Every decision is logged.
-Chemical application approval also checks: product registered/approved status, dose within catalogue range,
-PPE confirmed, and no harvest planned inside PHI.
+A chemical_application rule holds every task of type spray until it is approved. The app asks for protective gear when a
+spray is ticked done. There is no product list: what is sprayed is a store item, and label waiting periods are not checked.
 
 ## 3. Required data policy (what is compulsory)
 Only identity and links are required (marked `*` in DATA_MODEL). Defaults fill most of them (today's date, me as
 assignee, the place currently open, priority normal). Everything else is optional. A completeness meter per
 farm/field/batch shows which missing fields block which reports ("Add plot areas → unlocks yield per acre").
-Always required for safety/traceability: chemical application → product, qty, target, date, applicator;
+Always required for safety/traceability: spray → store items used, target, date, applicator;
 harvest → date, target, qty+unit; money → amount, date, person/party.
 **Optional modules never block anything.** If no livestock, energy, machinery, sensors etc. are recorded:
 the module simply has no rows. Every report, metric, alert and export works from whatever exists and
@@ -61,10 +67,7 @@ Core formulas (per batch/field/plot/plant, season or year; units normalised via 
 ## 6. Anomaly flags & alerts (nightly job + on write where cheap; thresholds editable per org)
 - Plant yield ≥ 40 % below its own 3-season average (needs ≥ 2 seasons), or below the plot's 10th percentile.
 - Plot/field yield per plant or per acre ≥ 25 % below last year or below peers of the same crop and variety.
-- Input use per acre > 150 % of the batch median or the catalogue maximum dose; repeated disease on the same plant (≥ 3 seasons).
-- Harvest scheduled inside the PHI window after a spray; re-entry before REI. A task on an animal group placed only
-  at farm level (feeding, milking, vaccinating in the shed) is not in the sprayed field and is not blocked by its REI
-  (since M13-B1); the same task with a field, block, plot or plant on that place is.
+- Input use per acre > 150 % of the batch median; repeated disease on the same plant (≥ 3 seasons).
 - Stock below minimum, expiry within 30 days, negative stock; budget > 90 % / > 100 %.
 - Task overdue; no attendance recorded by 6 pm; worker balance owed > N days' wage.
 - Maintenance due (hours/days); warranty/insurance/certificate/document expiry within 30 days; soil/water test due.
@@ -108,7 +111,7 @@ plant marking, and reading any farm/plot opened before. Client-generated uuidv7 
 between offline records. `GET /v1/sync?since=` returns changed reference rows + tombstones per org (scope-filtered).
 Plants come as packed per-plot arrays with an ETag. Writes go through `Outbox` (Idempotency-Key). The ledger
 tables (activities, worker_ledger, stock_moves, readings) are append-mostly, so conflicts are rare. Stock entries a
-person typed can be corrected or deleted online; the item's history keeps what they were. Edits use `version` → 409.
+person typed and worker money entries can be corrected or deleted online; the history keeps what they were. Edits use `version` → 409.
 
 ## 9. Shared catalogue & lookups
 Lookups: admins add, rename, reorder, deactivate or merge values. Records store ids, so renames show
@@ -117,8 +120,8 @@ shared + own-org private items → picks one, and its attrs prefill the form (pr
 `items`). What a farm adds is private to it for good: farms name things their own way, so there
 is no review queue and neither other farms nor admins see it (a database CHECK holds this). Admins keep the shared
 items: add by API, edit, merge duplicates (references re-pointed). Attr schemas per kind are defined in code and
-validated. Seeds: crops/varieties for top Indian crops, common fertilisers (FCO grades), pesticides
-from the CIB&RC registered and banned lists (status flag: banned/restricted blocks selection), common machines.
+validated. Seeds: crops/varieties for top Indian crops, species and breeds. Fertilisers, sprays and seed are not in the
+catalogue: each farm keeps them as its own store items.
 
 ## 10. Sensors (built so manual and sensor data share `meters`/`readings`)
 | Sensor | Where | Changes |
@@ -159,10 +162,10 @@ automatic stop stays in `device_commands`. Delivery: ChirpStack/TTN downlink API
 
 ## 11. Framework changes (research outcome)
 Added: crop batch/season concept; unified activity ledger with cost lines; data provenance; approvals;
-worker money ledger; harvest lots + traceability/recall; PHI/REI safety checks; cover/handover; waste;
+worker money ledger; harvest lots + traceability/recall; cover/handover; waste;
 ecology; SOPs/lessons; completeness meter; government schemes/subsidies/insurance (PM-KISAN, PMFBY,
 PMKSY micro-irrigation subsidy, Soil Health Card) in finance_records/documents; local land units; mandi
-prices (Agmarknet); banned/restricted pesticide flags; QR lot labels.
+prices (Agmarknet); QR lot labels.
 Merged (no duplicate registers): plant activity + pest treatment + fertilizer + irrigation + machine usage +
 labour allocation → activities; water sources + buildings + borewells + fencing → features; all inventory
 sections → items with categories; land documents + certificates + invoices → documents; reports (cat. 25) are
@@ -248,7 +251,7 @@ The code is public, so security must never depend on it being secret.
   move / mark sold or dead for all of them at once (`/v1/animal-bulk`); no limit in the app (decided 2026-12-08).
 - Events are the history: editing or deleting a weighing, move or death recomputes the animal from its remaining
   events, and a flock's count from the difference; kind and animal/group are fixed once recorded.
-- **Withdrawal periods** (safety, like PHI): a treatment/vaccination with a drug whose label has milk/meat
+- **Withdrawal periods** (safety): a treatment/vaccination with a drug whose label has milk/meat
   withdrawal days sets `withdrawal_*_until`. Milk/eggs recorded for that animal/group inside it are `withheld`
   and are not added to a saleable lot; selling an animal for meat inside it needs a reason (logged).
   Built in B2: days from the event's measures, else the item's label; 0 days = none; until = date + days (the product
@@ -413,3 +416,40 @@ The code is public, so security must never depend on it being secret.
   (footbath, clean clothes, no animal contact in 48 h) besides the safety briefing; "on site now" list for
   emergencies; overstay = still checked in after the org's closing hour (`visitor_close_hour`, default 18:00, Alerts
   & costs) of the day they came (after-hours arrivals: the next day's) → alert `visitor_overstay`, checked hourly.
+
+## 18. What can be edited and deleted
+Rule: anything a person typed can be corrected and deleted where it is shown, unless something else already counts on it;
+then the app says what to undo first. A new entity ships with both. Every change is kept in `record_history`; the books
+(journals) follow by themselves and stay append-only.
+
+| Record | Edit | Delete | Refused when |
+|---|---|---|---|
+| Workers, members (More → People & access) | yes | yes | worker still has a login; owner, yourself, or a role above yours |
+| Attendance (calendar) | tap the day | "Clear this day" | marked by someone else without attendance.edit |
+| Farm account | owner: name (the code stays) | owner, super admin: after a grace period, code typed | – |
+| Plants | yes | yes: the place is empty, history and harvest stay | already removed |
+| Worker money entries (Money and People & access) | yes | yes | pay from a task (change the task); locked period |
+| Expenses, payments (loan payments too), budgets, loans, bills, insurance | yes | yes | refunds (change the return); locked period |
+| Sales | yes | yes | buyer, lots and prices once paid; lots with returns, a trip or animals |
+| Harvest lots | yes | yes | weight, date and delete once sold, split, moved or on a trip; lots made from milk, egg or nursery records |
+| Lot split, store change, spoiled, processed, merge | yes (merge: date and note) | yes: quantities return | the lot made by it was sold, split, moved or loaded |
+| Sale returns | yes | yes, with its refund | returned goods already sold again |
+| Trip temperatures | typed ones | typed ones | a logger's: correct the reading on its device |
+| Purchases | until approved | draft, cancelled, rejected | – |
+| Goods received | yes | yes; one-go receiving is taken back | the goods were already used below zero |
+| Supplier reviews | yes | yes | – |
+| Purchase requests, quotes, suppliers and buyers, approval rules, market prices | yes | yes | a request already in an RFQ |
+| Quote requests (RFQ) | while open | yes; its request is open again | a purchase came from it |
+| Store items, typed stock entries | yes | yes | entries made by another record |
+| Tasks and their lines, schedules, scouting, crop batches, stage logs, nursery batches and their entries | yes | yes | nursery plants already moved or sold; a seedling lot already sold |
+| Livestock groups, animals, events, milk and eggs, feeding, grazing | yes | yes | group not empty; sold animals |
+| Machines, plans, breakdowns, meters, devices, tests | yes | yes | – |
+| Meter readings | yes; a sensor's keeps what it sent | yes | – |
+| Typed rain and temperature | yes | yes | that day already has a typed entry; weather-service values |
+| Irrigation | yes (Water tab or its task) | yes, its task | – |
+| Incidents, damage, waste, documents, guides, training, certificates, inspections, risks, visitors, away days, cover plans | yes | yes | – |
+| Photos | caption | yes | – |
+| Alerts, pump commands | – | off the list (an alert returns while its cause is true) | a command not finished yet |
+| Manual journals | yes: reversed and entered again | yes: reversed | entries of other records (change the record); locked year |
+| Accounting years | name and dates | yes | closed |
+| **Admin panel**: plans, countries, units, states, lists and values, crop and animal names | yes | yes | something uses it (merge or deactivate instead); what the app's code needs |

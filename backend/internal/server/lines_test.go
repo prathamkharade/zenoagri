@@ -56,10 +56,8 @@ func TestActivityLinesFlow(t *testing.T) {
 		require.NoError(t, d.DB.QueryRow(ctx, `SELECT coalesce(sum(effect),0) FROM worker_ledger WHERE person_id=$1 AND status='posted'`, person).Scan(&bal))
 		return bal
 	}
-	var crop, product string
+	var crop string
 	require.NoError(t, d.DB.QueryRow(ctx, `SELECT id::text FROM catalog_items WHERE kind='crop' AND status='approved' LIMIT 1`).Scan(&crop))
-	require.NoError(t, d.DB.QueryRow(ctx, `INSERT INTO catalog_items(kind, name, attrs, reg_status, status)
-		VALUES ('pesticide','Linesprid 5% EC','{"phi_days":7,"rei_hours":12,"dose_max":2,"dose_unit":"ml/l"}','registered','approved') RETURNING id::text`).Scan(&product))
 	today := time.Now().Format("2006-01-02")
 
 	// ---- places: F1 = P1 + P2 (half an acre each); a second farm
@@ -194,32 +192,13 @@ func TestActivityLinesFlow(t *testing.T) {
 	st, _ = call(t, app, "POST", "/v1/activity-lines/"+act2["id"].(string)+"/labour", b, map[string]any{"person_id": ravi["id"], "hours": 1})
 	require.Equal(t, http.StatusNotFound, st)
 
-	// ---- input overuse: three uses of 10 kg/acre, then 40 kg/acre (before the spray: its REI would block work on P1)
+	// ---- input overuse: three uses of 10 kg/acre, then 40 kg/acre
 	for range 3 {
 		post(a, "/v1/activities", map[string]any{"plot_id": p1["id"], "type": weed, "status": "done",
 			"inputs": []any{map[string]any{"item_id": urea["id"], "qty": 5}}})
 	}
 	heavy := post(a, "/v1/activities", map[string]any{"plot_id": p1["id"], "type": weed, "status": "done", "title": "Heavy feed",
 		"inputs": []any{map[string]any{"item_id": urea["id"], "qty": 20}}})
-
-	// ---- PHI covers every place of a multi-place spray: spray P1 + P2, harvest on P2 refused
-	sprayType := lookup("activity_type", "spray")
-	sp := post(a, "/v1/activities", map[string]any{"plot_id": p1["id"], "type": sprayType, "title": "Spray",
-		"targets": []any{map[string]any{"plot_id": p2["id"]}}, "chem": map[string]any{"product_id": product, "dose": 1}})
-	st, out = call(t, app, "PATCH", "/v1/activities/"+sp["id"].(string), a, map[string]any{"status": "done", "version": sp["version"],
-		"chem": map[string]any{"product_id": product, "dose": 1, "ppe_confirmed": true, "phi_days": 7, "rei_hours": 12}})
-	require.Equal(t, http.StatusOK, st, out)
-	st, out = call(t, app, "POST", "/v1/activities", a, map[string]any{"plot_id": p2["id"], "type": lookup("activity_type", "harvest"),
-		"due_at": time.Now().Add(24 * time.Hour).Format(time.RFC3339)})
-	require.Equal(t, http.StatusUnprocessableEntity, st, out)
-	require.Equal(t, "phi_active", errCode(out))
-	st, out = call(t, app, "POST", "/v1/lots", a, map[string]any{"qty": 10, "sources": []any{map[string]any{"plot_id": p2["id"]}}})
-	require.Equal(t, "phi_active", errCode(out), out)
-	// a harvest planned before the spray is now inside its PHI → alert (writes no longer see it)
-	_, err := d.DB.Exec(ctx, `INSERT INTO activities(org_id, farm_id, block_id, field_id, plot_id, type, title, due_at, status)
-		SELECT org_id, farm_id, block_id, field_id, id, $2, 'Pick P2', now() + interval '2 days', 'todo' FROM plots WHERE id=$1`,
-		p2["id"], lookup("activity_type", "harvest"))
-	require.NoError(t, err)
 
 	// ---- worker owed > 7 days' wage; a soil test due; a solar meter with a bad day
 	post(a, "/v1/worker-ledger", map[string]any{"person_id": sita["id"], "kind": "wage_earned", "amount": 3000})
@@ -252,10 +231,6 @@ func TestActivityLinesFlow(t *testing.T) {
 	}
 	require.Len(t, byRule["input_overuse"], 1, byRule)
 	require.Equal(t, heavy["id"], byRule["input_overuse"][0]["entity_id"])
-	require.Len(t, byRule["phi_window"], 1)
-	require.Equal(t, "high", byRule["phi_window"][0]["severity"])
-	require.Len(t, byRule["rei_active"], 1)
-	require.Equal(t, sp["id"], byRule["rei_active"][0]["entity_id"])
 	require.Len(t, byRule["attendance_missing"], 1)
 	require.Len(t, byRule["worker_owed"], 1)
 	require.Equal(t, sita["id"], byRule["worker_owed"][0]["entity_id"])

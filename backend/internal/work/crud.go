@@ -62,6 +62,7 @@ func Register(group func(prefix string) fiber.Router, d *kit.Deps) {
 	r := group("/activity-lines")
 	r.Get("/:id", perm.Require("activities.view"), m.getLines)
 	r.Post("/:id/:kind", perm.Require("activities.edit"), m.addLine)
+	r.Patch("/:id/:kind/:line", perm.Require("activities.edit"), m.updateLine)
 	r.Delete("/:id/:kind/:line", perm.Require("activities.edit"), m.deleteLine)
 }
 
@@ -699,8 +700,8 @@ func (m *Module) update(e *entity) fiber.Handler {
 			if err := m.applyLines(c, tx, org, by, id, meta.FarmID, lines); err != nil {
 				return err
 			}
-			_, chemChanged := vals["chem"]
-			if err := afterActivity(c, tx, a, org, id, chemChanged); err != nil {
+			_, typeSet := vals["type"]
+			if err := afterActivity(c, tx, a, org, id, typeSet); err != nil {
 				return err
 			}
 		}

@@ -16,7 +16,7 @@ final _countriesProvider = FutureProvider.autoDispose<List<Map<String, dynamic>>
 });
 
 final _unitsProvider = FutureProvider.autoDispose.family<List<Map<String, dynamic>>, String>((ref, country) async {
-  final r = await ref.read(entityApiProvider).get('/v1/ref/units', {'country': country});
+  final r = await ref.read(entityApiProvider).get('/v1/ref/units', {'country': country, 'all': '1'});
   return (r['items'] as List? ?? const []).cast<Map<String, dynamic>>();
 });
 
@@ -27,6 +27,76 @@ final _regionsProvider = FutureProvider.autoDispose.family<List<Map<String, dyna
   });
   return (r['items'] as List? ?? const []).cast<Map<String, dynamic>>();
 });
+
+/// Asks, then deletes. When something still uses the record, the refusal names it and offers [instead] (merge it,
+/// deactivate it…). True when it is gone.
+Future<bool> adminDelete(
+  BuildContext context, {
+  required String what,
+  required Future<void> Function() run,
+  List<(String, Future<void> Function())> instead = const [],
+}) async {
+  final ok = await showDialog<bool>(
+    context: context,
+    builder: (dc) => AlertDialog(
+      title: Text('Delete $what?'),
+      scrollable: true,
+      actions: [
+        TextButton(onPressed: () => Navigator.of(dc).pop(false), child: const Text('Cancel')),
+        FilledButton(
+          key: const Key('admin-delete-ok'),
+          onPressed: () => Navigator.of(dc).pop(true),
+          child: const Text('Delete'),
+        ),
+      ],
+    ),
+  );
+  if (ok != true || !context.mounted) return false;
+  try {
+    await run();
+    if (context.mounted) _snack(context, 'Deleted');
+    return true;
+  } catch (e) {
+    final x = ApiException.from(e);
+    if (!context.mounted) return false;
+    if (x.code != 'in_use') {
+      _snack(context, x.message);
+      return false;
+    }
+    final next = await showDialog<Future<void> Function()>(
+      context: context,
+      builder: (dc) => AlertDialog(
+        key: const Key('admin-in-use'),
+        title: Text('$what cannot be deleted'),
+        scrollable: true,
+        content: Text(x.message),
+        actions: [
+          for (final (label, f) in instead)
+            TextButton(key: Key('in-use-$label'), onPressed: () => Navigator.of(dc).pop(f), child: Text(label)),
+          FilledButton(onPressed: () => Navigator.of(dc).pop(), child: const Text('Close')),
+        ],
+      ),
+    );
+    await next?.call();
+    return false;
+  }
+}
+
+/// ⋮ Edit / Delete of an admin row (English, like the panel).
+class AdminMenu extends StatelessWidget {
+  const AdminMenu({super.key, this.onEdit, this.onDelete});
+  final VoidCallback? onEdit, onDelete;
+
+  @override
+  Widget build(BuildContext context) => PopupMenuButton<VoidCallback>(
+    tooltip: 'Actions',
+    onSelected: (f) => f(),
+    itemBuilder: (_) => [
+      if (onEdit != null) PopupMenuItem(value: onEdit, child: const Text('Edit')),
+      if (onDelete != null) PopupMenuItem(value: onDelete, child: const Text('Delete')),
+    ],
+  );
+}
 
 void _snack(BuildContext context, String s) => ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(s)));
 
@@ -113,7 +183,18 @@ class CountriesTab extends ConsumerWidget {
                       '${c['currency']} ${c['currency_symbol'] ?? ''} · ${c['locale']} · ${c['date_format'] ?? ''}'
                       ' · area ${c['default_area_unit'] ?? '–'} · tax ${c['tax_name'] ?? '–'}',
                     ),
-                    trailing: const Icon(Icons.edit_outlined),
+                    trailing: AdminMenu(
+                      key: Key('country-menu-${c['code']}'),
+                      onEdit: () => edit(c),
+                      onDelete: () async {
+                        await adminDelete(
+                          context,
+                          what: '${c['name']}',
+                          run: () => api.delete('/v1/admin/countries/${c['code']}'),
+                        );
+                        ref.invalidate(_countriesProvider);
+                      },
+                    ),
                     onTap: () => edit(c),
                   ),
               ],
@@ -139,7 +220,7 @@ class _UnitsTabState extends ConsumerState<UnitsTab> {
     final body = await showRecordForm(
       context,
       title: u == null ? 'Add unit' : 'Edit ${u['code']}',
-      initial: u == null ? null : {...u, 'name_en': names['en'], 'name_hi': names['hi'], 'active': true},
+      initial: u == null ? null : {...u, 'name_en': names['en'], 'name_hi': names['hi'], 'active': u['active'] != false},
       fields: [
         const FieldSpec('code', 'Code (e.g. bigha_np)', FieldKind.text, required: true, createOnly: true),
         FieldSpec('kind', 'Kind', FieldKind.choice, required: true, createOnly: true, options: [for (final k in _unitKinds) (k, k)]),
@@ -170,6 +251,30 @@ class _UnitsTabState extends ConsumerState<UnitsTab> {
     ref.invalidate(_unitsProvider(_country));
   }
 
+  Future<void> _delete(Map<String, dynamic> u) async {
+    final api = ref.read(entityApiProvider);
+    final path = '/v1/admin/units/${u['code']}';
+    await adminDelete(
+      context,
+      what: 'unit ${u['code']}',
+      run: () => api.delete(path),
+      instead: [
+        if (u['active'] != false)
+          (
+            'Deactivate',
+            () async {
+              try {
+                await api.patchAt(path, {'active': false});
+              } catch (e) {
+                if (mounted) _snack(context, ApiException.from(e).message);
+              }
+            },
+          ),
+      ],
+    );
+    ref.invalidate(_unitsProvider(_country));
+  }
+
   @override
   Widget build(BuildContext context) {
     final countries = ref.watch(_countriesProvider).value ?? const [];
@@ -196,8 +301,13 @@ class _UnitsTabState extends ConsumerState<UnitsTab> {
                         ListTile(
                           key: Key('unit-${u['code']}'),
                           title: Text('${u['code']} · ${(u['names'] as Map?)?['en'] ?? ''}'),
-                          subtitle: Text('${u['kind']} · × ${u['to_base']} · ${u['country_code'] ?? 'everywhere'}'),
-                          trailing: const Icon(Icons.edit_outlined),
+                          subtitle: Text('${u['kind']} · × ${u['to_base']} · ${u['country_code'] ?? 'everywhere'}'
+                            '${u['active'] == false ? ' · inactive' : ''}'),
+                          trailing: AdminMenu(
+                            key: Key('unit-menu-${u['code']}'),
+                            onEdit: () => _edit(u),
+                            onDelete: u['built_in'] == true ? null : () => _delete(u),
+                          ),
                           onTap: () => _edit(u),
                         ),
                     ],
@@ -254,7 +364,7 @@ class _RegionsTabState extends ConsumerState<RegionsTab> {
   }
 
   /// Rename (name, Hindi name, forecast point) or delete a state/district (M10c-B11). Delete is refused
-  /// (409 region_in_use) while districts, farms, orgs or units use it.
+  /// (409 in_use) while districts, farms, orgs or units use it.
   Future<void> _edit(Map<String, dynamic> r) async {
     final names = (r['names'] as Map?) ?? const {};
     final body = await showRecordForm(
@@ -284,28 +394,11 @@ class _RegionsTabState extends ConsumerState<RegionsTab> {
   }
 
   Future<void> _delete(Map<String, dynamic> r) async {
-    final ok = await showDialog<bool>(
-      context: context,
-      builder: (dc) => AlertDialog(
-        title: Text('Delete ${r['name']}?'),
-        content: const Text('Only a region nothing uses can be deleted.'),
-        actions: [
-          TextButton(onPressed: () => Navigator.of(dc).pop(false), child: const Text('Cancel')),
-          FilledButton(
-            key: const Key('region-delete-ok'),
-            onPressed: () => Navigator.of(dc).pop(true),
-            child: const Text('Delete'),
-          ),
-        ],
-      ),
+    await adminDelete(
+      context,
+      what: '${r['name']}',
+      run: () => ref.read(entityApiProvider).delete('/v1/admin/regions/${r['id']}'),
     );
-    if (ok != true || !mounted) return;
-    try {
-      await ref.read(entityApiProvider).delete('/v1/admin/regions/${r['id']}');
-    } catch (e) {
-      final x = ApiException.from(e);
-      if (mounted) _snack(context, x.code == 'region_in_use' ? 'Districts, farms or units still use this region' : x.message);
-    }
     ref.invalidate(_regionsProvider((_country, _state?['id'] as String?)));
   }
 
@@ -468,32 +561,39 @@ Future<Map<String, dynamic>?> planForm(BuildContext context, Plan? p) async {
   return out;
 }
 
-/// Catalogue item edit (TODO 12): name, brand, manufacturer (kind is fixed).
-/// Catalogue item edit: name, brand, maker, parent crop (varieties and rootstocks) and the kind's attributes
+/// Kinds of the shared catalogue (server: internal/catalog/schema.go).
+const catalogKinds = ['crop', 'variety', 'rootstock', 'species', 'breed', 'pest', 'disease', 'weed', 'pollinator', 'machine_model', 'equipment'];
+
+/// Catalogue item add (x == null: also its kind) or edit: name, brand, maker, parent crop (varieties and rootstocks) and the kind's attributes
 /// as `key = value` lines (numbers and true/false are typed; the server checks keys against the kind's schema).
-Future<Map<String, dynamic>?> catalogItemForm(BuildContext context, WidgetRef ref, CatalogItem x) async {
-  final child = x.kind == 'variety' || x.kind == 'rootstock';
+Future<Map<String, dynamic>?> catalogItemForm(BuildContext context, WidgetRef ref, CatalogItem? x) async {
+  bool child(Map<String, dynamic> v) => const ['variety', 'rootstock'].contains(x?.kind ?? v['kind']);
+  bool made(Map<String, dynamic> v) => const ['machine_model', 'equipment'].contains(x?.kind ?? v['kind']);
   final body = await showRecordForm(
     context,
-    title: 'Edit ${x.name}',
-    initial: {
-      ...x.json,
-      'attrs': [for (final e in x.attrs.entries) '${e.key} = ${e.value}'],
-    },
+    title: x == null ? 'Add name' : 'Edit ${x.name}',
+    initial: x == null
+        ? null
+        : {
+            ...x.json,
+            'attrs': [for (final e in x.attrs.entries) '${e.key} = ${e.value}'],
+          },
     fields: [
+      if (x == null)
+        FieldSpec('kind', 'Kind', FieldKind.choice, required: true, options: [for (final k in catalogKinds) (k, k.replaceAll('_', ' '))]),
       const FieldSpec('name', 'Name', FieldKind.text, required: true),
-      const FieldSpec('brand', 'Brand', FieldKind.text),
-      const FieldSpec('manufacturer', 'Manufacturer', FieldKind.text),
-      if (child)
-        FieldSpec(
-          'parent_id',
-          'Crop',
-          FieldKind.ref,
-          required: true,
-          load: () => ref
-              .read(entityApiProvider)
-              .options('/v1/admin/catalog?filter[kind]=crop&sort=name', (c) => c['name'] as String? ?? ''),
-        ),
+      FieldSpec('brand', 'Brand', FieldKind.text, showIf: made),
+      FieldSpec('manufacturer', 'Manufacturer', FieldKind.text, showIf: made),
+      FieldSpec(
+        'parent_id',
+        'Crop',
+        FieldKind.ref,
+        required: true,
+        showIf: child,
+        load: () => ref
+            .read(entityApiProvider)
+            .options('/v1/admin/catalog?filter[kind]=crop&sort=name', (c) => c['name'] as String? ?? ''),
+      ),
       const FieldSpec('attrs', 'Attributes', FieldKind.lines, helper: 'One per line: key = value'),
     ],
     keyPrefix: 'catalog',

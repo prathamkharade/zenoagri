@@ -10,6 +10,7 @@ import '../../../shared/widgets/photo_strip.dart';
 import '../application/work_controllers.dart';
 import '../data/work_repository.dart';
 import 'task_page.dart' show workRowProvider;
+import 'work_fields.dart';
 import 'work_labels.dart';
 
 /// Observation page: what was seen, severity, open/closed, notes, and photos (TODO 17: observation photos).
@@ -27,16 +28,24 @@ class _ObservationPageState extends ConsumerState<ObservationPage> {
   bool _open = true;
   final _notes = TextEditingController();
 
+  String _kind = 'pest';
+  String? _date;
+  final _count = TextEditingController();
+
   void _fill(WorkRow r) {
     _row = r;
     _severity = ((r.json['severity'] as num?) ?? 0).toDouble();
     _open = r.json['open'] != false;
     _notes.text = r.json['notes'] as String? ?? '';
+    _kind = r.kind ?? 'pest';
+    _date = r.json['date'] as String?;
+    _count.text = '${r.json['count'] ?? ''}';
   }
 
   @override
   void dispose() {
     _notes.dispose();
+    _count.dispose();
     super.dispose();
   }
 
@@ -44,6 +53,9 @@ class _ObservationPageState extends ConsumerState<ObservationPage> {
     final l = AppLocalizations.of(context);
     try {
       final saved = await ref.read(workRepositoryProvider).patch('observations', _row!, {
+        'kind': _kind,
+        'date': ?_date,
+        'count': int.tryParse(_count.text.trim()),
         'severity': _severity.round(),
         'open': _open,
         'notes': _notes.text.trim(),
@@ -67,7 +79,18 @@ class _ObservationPageState extends ConsumerState<ObservationPage> {
     return Scaffold(
       appBar: AppBar(
         title: Text(r == null ? l.observations : kindLabel(l, r.kind ?? 'pest')),
-        actions: [if (canEdit) TextButton(key: const Key('observation-save'), onPressed: _save, child: Text(l.save))],
+        actions: [
+          if (canEdit) TextButton(key: const Key('observation-save'), onPressed: _save, child: Text(l.save)),
+          if (r != null && !r.pending && ref.watch(canProvider('observations.delete')))
+            IconButton(
+              key: const Key('observation-delete'),
+              tooltip: l.delete,
+              icon: const Icon(Icons.delete_outline),
+              onPressed: () async {
+                if (await deleteWorkRow(context, ref, 'observations', r.id) && context.mounted) Navigator.of(context).pop();
+              },
+            ),
+        ],
       ),
       body: ContentWidth(
         child: switch (async) {
@@ -76,11 +99,24 @@ class _ObservationPageState extends ConsumerState<ObservationPage> {
             padding: const EdgeInsets.all(Tokens.md),
             children: [
               if (r!.pending) Text(l.waitingToSync),
-              ListTile(
-                contentPadding: EdgeInsets.zero,
-                leading: const Icon(Icons.event_outlined),
-                title: Text('${r.json['date'] ?? ''}'),
-                subtitle: r.json['count'] == null ? null : Text('${l.count}: ${r.json['count']}'),
+              DropdownButtonFormField<String>(
+                key: ValueKey('observation-kind-$_kind'),
+                initialValue: _kind,
+                isExpanded: true,
+                decoration: InputDecoration(labelText: l.kind),
+                items: [for (final k in {...observationKinds, _kind}) DropdownMenuItem(value: k, child: Text(kindLabel(l, k)))],
+                onChanged: canEdit ? (v) => setState(() => _kind = v ?? _kind) : null,
+              ),
+              if (canEdit)
+                DateTile(label: l.date, value: DateTime.tryParse(_date ?? ''), onPick: (d) => setState(() => _date = ymd(d)))
+              else
+                ListTile(contentPadding: EdgeInsets.zero, leading: const Icon(Icons.event_outlined), title: Text(_date ?? '')),
+              TextField(
+                key: const Key('observation-count'),
+                controller: _count,
+                enabled: canEdit,
+                keyboardType: TextInputType.number,
+                decoration: InputDecoration(labelText: l.count),
               ),
               Text('${l.severity}: ${_severity.round()}'),
               Slider(

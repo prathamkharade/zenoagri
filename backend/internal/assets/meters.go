@@ -15,6 +15,7 @@ import (
 	"app/internal/platform/db"
 	"app/internal/platform/history"
 	"app/internal/platform/httpx"
+	"app/internal/platform/jobs"
 	"app/internal/platform/listquery"
 	"app/internal/platform/meterkind"
 	"app/internal/platform/perm"
@@ -363,6 +364,125 @@ func (m *Module) createReading(c fiber.Ctx) error {
 	})
 }
 
+// jobSensorAlerts mirrors sensors.JobAlerts (modules do not import each other): the worker judges the sensor alerts again.
+const jobSensorAlerts = "sensors.alerts"
+
+// readingChanged brings everything that counts a corrected or deleted reading in step: its day in reading_daily, the
+// meter's last value, a trip's cold chain and the sensor alerts.
+func readingChanged(c fiber.Ctx, tx pgx.Tx, org, meter, reading uuid.UUID) error {
+	if err := rebuildFrozenDay(c, tx, org, reading); err != nil {
+		return err
+	}
+	if _, err := tx.Exec(c, `UPDATE meters mt SET (last_value, last_ts) = (SELECT r.value, r.ts FROM readings r
+		WHERE r.meter_id=mt.id AND r.org_id=mt.org_id AND r.deleted_at IS NULL ORDER BY r.ts DESC LIMIT 1) WHERE mt.id=$1 AND mt.org_id=$2`, meter, org); err != nil {
+		return err
+	}
+	if err := coldchain.Corrected(c, tx, org, []uuid.UUID{meter}); err != nil {
+		return err
+	}
+	return jobs.Enqueue(c, tx, jobSensorAlerts, map[string]any{"org_id": org})
+}
+
+// updateReading: PATCH /v1/readings/:id {value?, ts?}. A typed reading changes its value and time; a sensor's keeps its
+// time and what the sensor sent (raw_value), and counts with the corrected value from now on.
+func (m *Module) updateReading(c fiber.Ctx) error {
+	id, err := idParam(c, "id")
+	if err != nil {
+		return err
+	}
+	var in readingIn
+	if err := c.Bind().Body(&in); err != nil {
+		return bad()
+	}
+	org, by := httpx.OrgID(c), httpx.UserID(c)
+	var meter uuid.UUID
+	if err := m.d.DB.QueryRow(c, `SELECT meter_id FROM readings WHERE id=$1 AND org_id=$2 AND deleted_at IS NULL`, id, org).Scan(&meter); errors.Is(err, pgx.ErrNoRows) {
+		return httpx.ErrNotFound
+	} else if err != nil {
+		return err
+	}
+	kind, _, err := meterAccess(c, m.d.DB, meter, "edit")
+	if err != nil {
+		return err
+	}
+	return m.tx(c, 200, func(tx pgx.Tx) (json.RawMessage, error) {
+		var was float64
+		var at time.Time
+		var source string
+		if err := tx.QueryRow(c, `SELECT value::float8, ts, source FROM readings WHERE id=$1 AND org_id=$2 AND deleted_at IS NULL FOR UPDATE`, id, org).
+			Scan(&was, &at, &source); errors.Is(err, pgx.ErrNoRows) {
+			return nil, httpx.ErrNotFound
+		} else if err != nil {
+			return nil, err
+		}
+		f := map[string]string{}
+		value, ts := was, at
+		if in.Value.Set {
+			if in.Value.Null || math.IsNaN(in.Value.V) || math.IsInf(in.Value.V, 0) || math.Abs(in.Value.V) > 1e12 {
+				f["value"] = "invalid"
+			}
+			value = in.Value.V
+		}
+		if in.TS.Set {
+			t, err := time.Parse(time.RFC3339, in.TS.V)
+			switch {
+			case in.TS.Null || err != nil || t.After(time.Now().Add(24*time.Hour)) || t.Year() < 2000:
+				f["ts"] = "invalid"
+			case source != "manual" && !t.Equal(at):
+				f["ts"] = "sensor_time"
+			default:
+				ts = t
+			}
+			if source != "manual" {
+				ts = at
+			}
+		}
+		if len(f) > 0 {
+			return nil, validation(f)
+		}
+		if err := foldFrozenDay(c, tx, org, id, -1); err != nil {
+			return nil, err
+		}
+		if err := rebuildFrozenDay(c, tx, org, id, id); err != nil { // the day it leaves, without it
+			return nil, err
+		}
+		if _, err := tx.Exec(c, `UPDATE readings SET value=$3, ts=$4, updated_by=$5,
+			raw_value=CASE WHEN source <> 'manual' AND value <> $3 THEN coalesce(raw_value, value) ELSE raw_value END WHERE id=$1 AND org_id=$2`, id, org, value, ts, by); err != nil {
+			return nil, err
+		}
+		if err := foldFrozenDay(c, tx, org, id, 1); err != nil {
+			return nil, err
+		}
+		if err := readingChanged(c, tx, org, meter, id); err != nil {
+			return nil, err
+		}
+		if kind == "machine_hours" { // the machine's hours had followed the wrong value
+			var asset *uuid.UUID
+			if err := tx.QueryRow(c, `SELECT target_id FROM meters WHERE id=$1 AND target_type='asset'`, meter).Scan(&asset); err != nil && !errors.Is(err, pgx.ErrNoRows) {
+				return nil, err
+			}
+			if asset != nil {
+				if _, err := tx.Exec(c, `SELECT asset_hours_fix($1, $2, $3)`, *asset, was, value); err != nil {
+					return nil, err
+				}
+				if _, err := tx.Exec(c, `UPDATE assets SET hour_meter=$2, version=version+1 WHERE id=$1 AND hour_meter < $2`, *asset, value); err != nil {
+					return nil, err
+				}
+				if err := Generate(c, tx, org, asset); err != nil {
+					return nil, err
+				}
+			}
+		}
+		if err := history.Record(c, tx, history.Entry{OrgID: org, Entity: "readings", EntityID: id, Op: "update", By: by,
+			Diff: map[string]any{"value": value, "ts": ts, "was": map[string]any{"value": was, "ts": at}}}); err != nil {
+			return nil, err
+		}
+		var j json.RawMessage
+		err := tx.QueryRow(c, `SELECT to_jsonb(t) - 'org_id' FROM readings t WHERE id=$1 AND org_id=$2`, id, org).Scan(&j)
+		return j, err
+	})
+}
+
 func (m *Module) deleteReading(c fiber.Ctx) error {
 	id, err := idParam(c, "id")
 	if err != nil {
@@ -383,20 +503,16 @@ func (m *Module) deleteReading(c fiber.Ctx) error {
 		return err
 	}
 	defer tx.Rollback(c)
-	if _, err := tx.Exec(c, `UPDATE readings SET deleted_at=now() WHERE id=$1 AND org_id=$2`, id, org); err != nil {
+	if err := foldFrozenDay(c, tx, org, id, -1); err != nil { // before it goes: it is still among the day's readings
 		return err
 	}
-	if err := foldFrozenDay(c, tx, org, id, -1); err != nil {
-		return err
-	}
-	if _, err := tx.Exec(c, `UPDATE meters mt SET (last_value, last_ts) = (SELECT r.value, r.ts FROM readings r
-		WHERE r.meter_id=mt.id AND r.org_id=mt.org_id AND r.deleted_at IS NULL ORDER BY r.ts DESC LIMIT 1) WHERE mt.id=$1 AND mt.org_id=$2`, meter, org); err != nil {
+	if _, err := tx.Exec(c, `UPDATE readings SET deleted_at=now(), updated_by=$3 WHERE id=$1 AND org_id=$2`, id, org, httpx.UserID(c)); err != nil {
 		return err
 	}
 	if err := history.Record(c, tx, history.Entry{OrgID: org, Entity: "readings", EntityID: id, Op: "delete", By: httpx.UserID(c)}); err != nil {
 		return err
 	}
-	if err := coldchain.CheckMeters(c, tx, org, []uuid.UUID{meter}); err != nil {
+	if err := readingChanged(c, tx, org, meter, id); err != nil {
 		return err
 	}
 	if err := tx.Commit(c); err != nil {
@@ -447,6 +563,19 @@ func foldFrozenDay(c fiber.Ctx, tx pgx.Tx, org, reading uuid.UUID, sign int) err
 		return err
 	}
 	_, err := tx.Exec(c, `DELETE FROM reading_daily WHERE org_id=$1 AND count <= 0`, org)
+	return err
+}
+
+// rebuildFrozenDay works a frozen day out again from its readings when all of them are still there (a day of typed
+// readings), so a wrong value also leaves min, max, first and last. except leaves readings out of it.
+func rebuildFrozenDay(c fiber.Ctx, tx pgx.Tx, org, reading uuid.UUID, except ...uuid.UUID) error {
+	_, err := tx.Exec(c, `WITH x AS (SELECT r.meter_id, (r.ts AT TIME ZONE org_tz(r.org_id))::date AS day FROM readings r WHERE r.id=$1 AND r.org_id=$2),
+			raw AS (SELECT min(r.value) AS min, max(r.value) AS max, sum(r.value) AS sum, count(*) AS count,
+				(array_agg(r.value ORDER BY r.ts))[1] AS first, (array_agg(r.value ORDER BY r.ts DESC))[1] AS last
+				FROM readings r, x WHERE r.org_id=$2 AND r.meter_id=x.meter_id AND r.deleted_at IS NULL AND r.id <> ALL($3::uuid[])
+				  AND (r.ts AT TIME ZONE org_tz(r.org_id))::date = x.day)
+		UPDATE reading_daily d SET min=raw.min, max=raw.max, sum=raw.sum, avg=round(raw.sum / raw.count, 4), first=raw.first, last=raw.last
+		FROM x, raw WHERE d.meter_id=x.meter_id AND d.day=x.day AND raw.count > 0 AND raw.count = d.count`, reading, org, append([]uuid.UUID{}, except...))
 	return err
 }
 
@@ -539,17 +668,13 @@ type irrigationIn struct {
 	Notes      opt[string]    `json:"notes"`
 }
 
-func (m *Module) createIrrigation(c fiber.Ctx) error {
-	var in irrigationIn
-	if err := c.Bind().Body(&in); err != nil {
-		return bad()
-	}
-	org, by := httpx.OrgID(c), httpx.UserID(c)
-	q := m.d.DB
-	f := map[string]string{}
+type irrigated struct{ farm, block, field, plot *uuid.UUID }
+
+func irrigationPlace(c fiber.Ctx, q db.Querier, in *irrigationIn, f map[string]string) (p irrigated, err error) {
 	// place: plot, field or farm (ancestors copied for scope and sync)
+	org := httpx.OrgID(c)
 	var farm, block, field, plot *uuid.UUID
-	var err error
+
 	switch {
 	case in.PlotID.Set && !in.PlotID.Null:
 		err = q.QueryRow(c, `SELECT farm_id, block_id, field_id, id FROM plots WHERE id=$1 AND org_id=$2 AND deleted_at IS NULL`, in.PlotID.V, org).Scan(&farm, &block, &field, &plot)
@@ -565,7 +690,7 @@ func (m *Module) createIrrigation(c fiber.Ctx) error {
 	if errors.Is(err, pgx.ErrNoRows) {
 		f["field_id"] = "invalid"
 	} else if err != nil {
-		return err
+		return p, err
 	}
 	if farm != nil { // a scoped member irrigates only places in their write scope
 		cols, id := perm.ScopeCols{Farm: "t.id"}, any(*farm)
@@ -577,11 +702,26 @@ func (m *Module) createIrrigation(c fiber.Ctx) error {
 		}
 		if sc, sargs := perm.ScopeSQL(perm.FromCtx(c), cols, 2); sc != "" {
 			if ok, err := exists(c, q, `SELECT 1 FROM `+table+` t WHERE t.id=$1 AND `+sc, append([]any{id}, sargs...)...); err != nil {
-				return err
+				return p, err
 			} else if !ok {
 				f["field_id"] = "out_of_scope"
 			}
 		}
+	}
+	return irrigated{farm, block, field, plot}, nil
+}
+
+func (m *Module) createIrrigation(c fiber.Ctx) error {
+	var in irrigationIn
+	if err := c.Bind().Body(&in); err != nil {
+		return bad()
+	}
+	org, by := httpx.OrgID(c), httpx.UserID(c)
+	q := m.d.DB
+	f := map[string]string{}
+	at, err := irrigationPlace(c, q, &in, f)
+	if err != nil {
+		return err
 	}
 	if !in.Qty.Set || in.Qty.Null || in.Qty.V <= 0 || in.Qty.V > 1e10 {
 		f["qty"] = "invalid"
@@ -624,7 +764,7 @@ func (m *Module) createIrrigation(c fiber.Ctx) error {
 	if len(f) > 0 {
 		return validation(f)
 	}
-	act := map[string]any{"farm_id": *farm, "block_id": block, "field_id": field, "plot_id": plot, "status": "done", "done_at": doneAt,
+	act := map[string]any{"farm_id": *at.farm, "block_id": at.block, "field_id": at.field, "plot_id": at.plot, "status": "done", "done_at": doneAt,
 		"title": "Irrigation", "notes": notes, "assignee_id": by}
 	deviceTime(in.DeviceTime, act)
 	return m.tx(c, 201, func(tx pgx.Tx) (json.RawMessage, error) {
@@ -644,6 +784,136 @@ func (m *Module) createIrrigation(c fiber.Ctx) error {
 			phs = append(phs, "$"+itoa(len(args)))
 		}
 		if _, err := tx.Exec(c, `INSERT INTO activity_resources(`+strings.Join(cols, ",")+`) VALUES (`+strings.Join(phs, ",")+`)`, args...); err != nil {
+			return nil, err
+		}
+		return fetchIrrigation(c, tx, id)
+	})
+}
+
+// updateIrrigation: PATCH /v1/irrigation/:id corrects a watering from the water tab: the task and its water line. What is
+// not sent stays. (Deleting one deletes its task: DELETE /v1/activities/:id.)
+func (m *Module) updateIrrigation(c fiber.Ctx) error {
+	id, err := idParam(c, "id")
+	if err != nil {
+		return err
+	}
+	var in irrigationIn
+	if err := c.Bind().Body(&in); err != nil {
+		return bad()
+	}
+	org, by, q := httpx.OrgID(c), httpx.UserID(c), m.d.DB
+	f, act, res := map[string]string{}, map[string]any{}, map[string]any{}
+	if in.PlotID.Set || in.FieldID.Set || in.BlockID.Set || in.FarmID.Set {
+		at, err := irrigationPlace(c, q, &in, f)
+		if err != nil {
+			return err
+		}
+		if at.farm != nil {
+			act["farm_id"], act["block_id"], act["field_id"], act["plot_id"], act["plant_id"] = *at.farm, at.block, at.field, at.plot, nil
+		}
+	}
+	if in.Qty.Set {
+		if in.Qty.Null || !(in.Qty.V > 0) || in.Qty.V > 1e10 {
+			f["qty"] = "invalid"
+		}
+		res["qty"] = in.Qty.V
+	}
+	if in.Unit.Set {
+		if ok, err := exists(c, q, `SELECT 1 FROM units WHERE code=$1 AND kind='volume' AND active`, in.Unit.V); err != nil {
+			return err
+		} else if !ok {
+			f["unit"] = "invalid"
+		}
+		res["unit"] = in.Unit.V
+	}
+	if in.DoneAt.Set {
+		t, err := time.Parse(time.RFC3339, in.DoneAt.V)
+		if err != nil || t.After(time.Now().Add(24*time.Hour)) {
+			f["done_at"] = "invalid"
+		}
+		act["done_at"] = t
+	}
+	nonNeg(in.Hours, "hours", 1000, f, res)
+	if err := ref(c, q, "features", in.FeatureID, false, "feature_id", f, res); err != nil {
+		return err
+	}
+	if err := ref(c, q, "meters", in.MeterID, false, "meter_id", f, res); err != nil {
+		return err
+	}
+	if in.Notes.Set {
+		n := strings.TrimSpace(in.Notes.V)
+		if len([]rune(n)) > 2000 {
+			f["notes"] = "too_long"
+		}
+		act["notes"] = n
+	}
+	if len(f) > 0 {
+		return validation(f)
+	}
+	return m.tx(c, 200, func(tx pgx.Tx) (json.RawMessage, error) {
+		cond, args := "", []any{id, org}
+		a := perm.FromCtx(c)
+		if sc, sargs := perm.ScopeSQL(a, perm.ScopeCols{Farm: "t.farm_id", Block: "t.block_id", Field: "t.field_id"}, 3); sc != "" {
+			cond, args = " AND "+sc, append(args, sargs...)
+		}
+		if a.Visibility == "assigned" && !a.IsOwner {
+			args = append(args, a.UserID)
+			cond += " AND (t.assignee_id = $" + itoa(len(args)) + " OR t.created_by = $" + itoa(len(args)) + ")"
+		}
+		var one int
+		err := tx.QueryRow(c, `SELECT 1 FROM activities t WHERE t.id=$1 AND t.org_id=$2 AND t.deleted_at IS NULL AND t.status='done'
+			AND t.type=(SELECT id FROM lookup_values WHERE list_key='activity_type' AND code='irrigation')`+cond+` FOR UPDATE`, args...).Scan(&one)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return nil, httpx.ErrNotFound
+		}
+		if err != nil {
+			return nil, err
+		}
+		set := func(table string, id uuid.UUID, v map[string]any, extra string) error {
+			sets, args := extra, []any{id}
+			for k, x := range v {
+				args = append(args, x)
+				if sets != "" {
+					sets += ", "
+				}
+				sets += k + "=$" + itoa(len(args))
+			}
+			if sets == "" {
+				return nil
+			}
+			_, err := tx.Exec(c, `UPDATE `+table+` SET `+sets+` WHERE id=$1`, args...)
+			return err
+		}
+		act["updated_by"] = by
+		if err := set("activities", id, act, "version=version+1"); err != nil {
+			return nil, err
+		}
+		if len(res) > 0 {
+			var line uuid.UUID
+			err := tx.QueryRow(c, `SELECT id FROM activity_resources WHERE activity_id=$1 AND org_id=$2 AND kind='water' AND deleted_at IS NULL ORDER BY created_at, id LIMIT 1`, id, org).Scan(&line)
+			switch {
+			case errors.Is(err, pgx.ErrNoRows): // ticked done without its water
+				if !in.Qty.Set {
+					return nil, validation(map[string]string{"qty": "required"})
+				}
+				unit := "l"
+				if in.Unit.Set {
+					unit = in.Unit.V
+				}
+				if err := tx.QueryRow(c, `INSERT INTO activity_resources(org_id, activity_id, kind, qty, unit, created_by) VALUES ($1,$2,'water',$3,$4,$5) RETURNING id`,
+					org, id, in.Qty.V, unit, by).Scan(&line); err != nil {
+					return nil, err
+				}
+			case err != nil:
+				return nil, err
+			}
+			if err := set("activity_resources", line, res, ""); err != nil {
+				return nil, err
+			}
+		}
+		delete(act, "updated_by")
+		if err := history.Record(c, tx, history.Entry{OrgID: org, Entity: "activities", EntityID: id, Op: "update", By: by,
+			Diff: map[string]any{"task": act, "water": res}}); err != nil {
 			return nil, err
 		}
 		return fetchIrrigation(c, tx, id)

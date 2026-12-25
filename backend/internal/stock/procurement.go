@@ -627,9 +627,23 @@ func (m *Module) cancelRFQ(c fiber.Ctx) error {
 	return m.finish(c, tx, "rfqs", id, "update", map[string]any{"action": "cancel"}, 200, m.fetchRFQ)
 }
 
+// deleteRFQ: while no purchase came from it (a cancelled or deleted purchase does not count). The request it was made
+// for is open again.
 func (m *Module) deleteRFQ(c fiber.Ctx) error {
-	return m.softDelete(c, "rfqs", ` AND status IN ('open','cancelled') AND NOT EXISTS (SELECT 1 FROM quote_lines ql JOIN quotes q ON q.id=ql.quote_id
-		WHERE q.rfq_id=rfqs.id AND ql.awarded)`)
+	return m.softDelete(c, "rfqs", "", func(tx pgx.Tx, id uuid.UUID) error {
+		org := httpx.OrgID(c)
+		bought, err := exists(c, tx, `SELECT 1 FROM purchases p JOIN quotes q ON q.id=p.quote_id WHERE q.rfq_id=$1 AND p.org_id=$2
+			AND p.deleted_at IS NULL AND p.status NOT IN ('cancelled','rejected')`, id, org)
+		if err != nil {
+			return err
+		}
+		if bought {
+			return httpx.Err(409, "rfq_ordered", "A purchase order was made from this quote request. Cancel the order first.")
+		}
+		_, err = tx.Exec(c, `UPDATE purchase_requests r SET status='open', version=r.version+1, updated_by=$3
+			FROM rfqs t WHERE t.id=$1 AND t.org_id=$2 AND t.deleted_at IS NULL AND t.status <> 'cancelled' AND r.id=t.request_id AND r.status IN ('rfq','ordered')`, id, org, httpx.UserID(c))
+		return err
+	})
 }
 
 // ---------------------------------------------------------------- comparison

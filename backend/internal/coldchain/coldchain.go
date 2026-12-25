@@ -215,6 +215,36 @@ func CheckMeters(ctx context.Context, q db.Querier, org uuid.UUID, meters []uuid
 	return nil
 }
 
+// Corrected re-judges the trips that meters sit on after a reading was corrected or deleted by hand (M16). Unlike a new
+// reading, that can prove an excursion never happened: its alert is resolved, and when the trip has none left, its lots
+// lose the flag, unless another trip carried them out of range.
+func Corrected(ctx context.Context, q db.Querier, org uuid.UUID, meters []uuid.UUID) error {
+	if err := CheckMeters(ctx, q, org, meters); err != nil {
+		return err
+	}
+	rows, err := q.Query(ctx, `SELECT DISTINCT target_id FROM meters WHERE org_id=$1 AND id = ANY($2) AND kind=$3 AND target_type='trip'`, org, meters, Kind)
+	if err != nil {
+		return err
+	}
+	trips, err := pgx.CollectRows(rows, pgx.RowTo[uuid.UUID])
+	if err != nil {
+		return err
+	}
+	for _, t := range trips {
+		if _, err := q.Exec(ctx, `UPDATE alerts a SET status='resolved', resolved_at=now(), version=version+1
+			WHERE org_id=$1 AND rule='cold_excursion' AND entity='trips' AND entity_id=$2 AND status <> 'resolved'
+			  AND NOT EXISTS (SELECT 1 FROM trip_excursions x WHERE x.trip_id=$2 AND x.started_at = (a.params->>'started_at')::timestamptz)`, org, t); err != nil {
+			return err
+		}
+		if _, err := q.Exec(ctx, `UPDATE lots l SET cold_excursion=false, version=version+1 WHERE l.org_id=$1 AND l.cold_excursion
+			AND EXISTS (SELECT 1 FROM trip_loads x JOIN trips tr ON tr.id=x.trip_id WHERE x.trip_id=$2 AND x.lot_id=l.id AND NOT tr.cold_excursion)
+			AND NOT EXISTS (SELECT 1 FROM trip_loads x JOIN trips tr ON tr.id=x.trip_id WHERE x.lot_id=l.id AND tr.cold_excursion AND tr.deleted_at IS NULL)`, org, t); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
 func num(f float64) string {
 	b, _ := json.Marshal(float64(int64(f*10+sign(f)*0.5)) / 10)
 	return string(b)

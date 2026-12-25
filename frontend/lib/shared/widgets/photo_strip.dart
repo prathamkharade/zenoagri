@@ -7,8 +7,9 @@ import '../../app/theme/app_theme.dart';
 import '../../core/network/api_client.dart';
 import '../../core/network/api_exception.dart';
 import '../../l10n/gen/app_localizations.dart';
+import 'confirm.dart';
 
-/// Photos attached to one org record (GET/POST/DELETE /v1/attachments). Upload is the kit media flow:
+/// Photos attached to one org record (GET/POST/PATCH/DELETE /v1/attachments). Upload is the kit media flow:
 /// presigned PUT straight to object storage, then the attachment links media → record. Needs the network.
 class AttachmentsRepository {
   AttachmentsRepository(this._dio);
@@ -48,6 +49,14 @@ class AttachmentsRepository {
       );
       await _dio.post<void>('/v1/media/${body['id']}/complete');
       await _dio.post<void>('/v1/attachments', data: {'entity': entity, 'entity_id': id, 'media_id': body['id']});
+    } catch (e) {
+      throw ApiException.from(e);
+    }
+  }
+
+  Future<void> caption(String attachmentId, String text) async {
+    try {
+      await _dio.patch<void>('/v1/attachments/$attachmentId', data: {'caption': text});
     } catch (e) {
       throw ApiException.from(e);
     }
@@ -127,7 +136,42 @@ class _PhotoStripState extends ConsumerState<PhotoStrip> {
     }
   }
 
+  Future<void> _caption(Map<String, dynamic> a) async {
+    final l = AppLocalizations.of(context);
+    final text = TextEditingController(text: a['caption'] as String? ?? '');
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (dc) => AlertDialog(
+        title: Text(l.photoCaption),
+        scrollable: true,
+        content: TextField(
+          key: const Key('photo-caption'),
+          controller: text,
+          autofocus: true,
+          maxLength: 200,
+          decoration: InputDecoration(labelText: l.photoCaption),
+        ),
+        actions: [
+          TextButton(onPressed: () => Navigator.of(dc).pop(false), child: Text(l.cancel)),
+          FilledButton(
+            key: const Key('photo-caption-save'),
+            onPressed: () => Navigator.of(dc).pop(true),
+            child: Text(l.save),
+          ),
+        ],
+      ),
+    );
+    if (ok != true) return;
+    try {
+      await _repo.caption(a['id'] as String, text.text.trim());
+      await _load();
+    } catch (e) {
+      if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(ApiException.from(e).message)));
+    }
+  }
+
   Future<void> _remove(Map<String, dynamic> a) async {
+    if (!await confirmDelete(context) || !mounted) return;
     try {
       await _repo.remove(a['id'] as String);
       await _load();
@@ -177,21 +221,42 @@ class _PhotoStripState extends ConsumerState<PhotoStrip> {
                                 ? Image.network(
                                     a['url'] as String,
                                     fit: BoxFit.cover,
-                                    semanticLabel: a['name'] as String?,
+                                    semanticLabel: '${a['caption'] ?? ''}'.isEmpty ? a['name'] as String? : a['caption'] as String,
                                     errorBuilder: (_, _, _) => const Icon(Icons.image_outlined),
                                   )
                                 : const Icon(Icons.image_outlined),
                           ),
                         ),
+                        if ('${a['caption'] ?? ''}'.isNotEmpty)
+                          Positioned(
+                            left: 0,
+                            right: 0,
+                            bottom: 0,
+                            child: ColoredBox(
+                              color: Theme.of(context).colorScheme.surfaceContainerHighest.withValues(alpha: 0.9),
+                              child: Padding(
+                                padding: const EdgeInsets.symmetric(horizontal: Tokens.xs),
+                                child: Text(
+                                  '${a['caption']}',
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: Theme.of(context).textTheme.labelSmall,
+                                ),
+                              ),
+                            ),
+                          ),
                         if (widget.canRemove)
                           Positioned(
                             right: 0,
                             top: 0,
-                            child: IconButton.filledTonal(
-                              tooltip: l.delete,
-                              iconSize: 18,
-                              onPressed: () => _remove(a),
-                              icon: const Icon(Icons.close),
+                            child: Material(
+                              color: Theme.of(context).colorScheme.surfaceContainerHighest.withValues(alpha: 0.9),
+                              shape: const CircleBorder(),
+                              child: EditDeleteMenu(
+                                key: Key('photo-menu-${a['id']}'),
+                                onEdit: () => _caption(a),
+                                onDelete: () => _remove(a),
+                              ),
                             ),
                           ),
                       ],

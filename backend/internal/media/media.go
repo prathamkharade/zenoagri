@@ -72,7 +72,30 @@ func Register(r fiber.Router, d *kit.Deps) {
 	g.Post("/uploads", m.createUpload)
 	g.Post("/:id/complete", m.complete)
 	g.Get("/:id", m.get)
+	g.Patch("/:id", m.rename)
 	g.Delete("/:id", m.delete)
+}
+
+// rename changes the name a file is shown and downloaded with; the file itself stays.
+func (m *Module) rename(c fiber.Ctx) error {
+	var in struct {
+		Name string `json:"name" validate:"required,max=255"`
+	}
+	if err := httpx.Bind(c, &in); err != nil {
+		return err
+	}
+	mm, err := m.load(c, c.Params("id"), httpx.UserID(c))
+	if err != nil {
+		return err
+	}
+	name := path.Base(strings.TrimSpace(in.Name))
+	if name == "." || name == "/" {
+		return &httpx.APIError{Status: 422, Code: "validation_failed", Message: "A name is required", Fields: map[string]string{"name": "required"}}
+	}
+	if _, err := m.d.DB.Exec(c, `UPDATE media SET original_name=$2 WHERE id=$1`, mm.ID, name); err != nil {
+		return err
+	}
+	return m.get(c)
 }
 
 func (m *Module) createUpload(c fiber.Ctx) error {

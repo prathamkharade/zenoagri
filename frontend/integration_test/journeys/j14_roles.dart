@@ -41,7 +41,6 @@ Future<void> rolesJourney(WidgetTester t) async {
 
   step('roles UI: a field worker sees only their own task and ticks it done');
   final (fwUser, fwId) = await member('Kiran', 'kiran$run', 'Field worker');
-  // a field of its own: the first field was sprayed earlier and is inside its re-entry interval (rei_active)
   final (stRf, roleField) = await a.call('POST', '/v1/fields', {'block_id': block['id'], 'name': 'Roles $run'});
   expect(stRf, 201, reason: '$roleField');
   final (stOwn, ownTask) = await a.call('POST', '/v1/activities', {

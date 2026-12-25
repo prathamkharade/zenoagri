@@ -173,6 +173,9 @@ func (m *orgModule) createRole(c fiber.Ctx) error {
 	}
 	org, by := httpx.OrgID(c), httpx.UserID(c)
 	perms := deref(in.Permissions, []string{})
+	if err := m.within(c, Role{Visibility: "assigned"}, Role{Permissions: perms, SeeMoney: deref(in.SeeMoney, false), Visibility: deref(in.Visibility, "all")}); err != nil {
+		return err
+	}
 	tx, err := m.d.DB.Begin(c)
 	if err != nil {
 		return err
@@ -217,6 +220,10 @@ func (m *orgModule) updateRole(c fiber.Ctx) error {
 		return &httpx.APIError{Status: 422, Code: "validation_failed", Message: "version is required", Fields: map[string]string{"version": "required"}}
 	}
 	if err := checkCodes(in.Permissions); err != nil {
+		return err
+	}
+	if err := m.within(c, cur, Role{Permissions: deref(in.Permissions, cur.Permissions), SeeMoney: deref(in.SeeMoney, cur.SeeMoney),
+		Visibility: deref(in.Visibility, cur.Visibility)}); err != nil {
 		return err
 	}
 	tx, err := m.d.DB.Begin(c)
@@ -290,16 +297,18 @@ type Member struct {
 	MustChangePassword bool        `json:"must_change_password"`
 	Version            int         `json:"version"`
 	CreatedAt          time.Time   `json:"created_at"`
+	PersonID           *uuid.UUID  `json:"person_id"` // the worker this login belongs to
 }
 
 const memberSelect = `SELECT u.id, u.username, u.name, m.title, m.role_id, r.name, r.is_owner, m.reports_to, m.scope,
-	m.active, u.must_change_password, m.version, m.created_at
+	m.active, u.must_change_password, m.version, m.created_at,
+	(SELECT p.id FROM people p WHERE p.org_id=m.org_id AND p.user_id=m.user_id AND p.deleted_at IS NULL)
 	FROM memberships m JOIN users u ON u.id=m.user_id JOIN roles r ON r.id=m.role_id`
 
 func scanMember(row pgx.Row) (Member, error) {
 	var x Member
 	err := row.Scan(&x.UserID, &x.Username, &x.Name, &x.Title, &x.RoleID, &x.RoleName, &x.IsOwner, &x.ReportsTo, &x.Scope,
-		&x.Active, &x.MustChangePassword, &x.Version, &x.CreatedAt)
+		&x.Active, &x.MustChangePassword, &x.Version, &x.CreatedAt, &x.PersonID)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return x, httpx.ErrNotFound
 	}
@@ -387,11 +396,13 @@ func (m *orgModule) getMember(c fiber.Ctx) error {
 }
 
 type memberInput struct {
+	PersonID     *uuid.UUID  `json:"person_id"` // optional when adding: the worker who gets the login
 	Name         *string     `json:"name" validate:"omitempty,min=1,max=100"`
 	Login        *string     `json:"login"`
 	Title        *string     `json:"title" validate:"omitempty,max=60"`
 	RoleID       *uuid.UUID  `json:"role_id"`
 	ReportsTo    *uuid.UUID  `json:"reports_to"`
+	ClearReports bool        `json:"clear_reports_to"` // true = reports to nobody
 	Scope        *perm.Scope `json:"scope"`
 	ClearScope   bool        `json:"clear_scope"` // true = back to "all farms"
 	Active       *bool       `json:"active"`
@@ -411,6 +422,15 @@ func (m *orgModule) checkRole(c fiber.Ctx, q db.Querier, roleID uuid.UUID) (bool
 	if r.IsOwner && !perm.FromCtx(c).IsOwner {
 		return false, errOwnerOnly
 	}
+	if !perm.FromCtx(c).IsOwner {
+		mine, err := m.own(c, q)
+		if err != nil {
+			return false, err
+		}
+		if beyond(mine, r) {
+			return false, errBeyond
+		}
+	}
 	return r.IsOwner, nil
 }
 
@@ -429,7 +449,7 @@ func (m *orgModule) createMember(c fiber.Ctx) error {
 	if err := httpx.Bind(c, &in); err != nil {
 		return err
 	}
-	if in.Name == nil || in.Login == nil || in.RoleID == nil {
+	if (in.Name == nil && in.PersonID == nil) || in.Login == nil || in.RoleID == nil {
 		return &httpx.APIError{Status: 422, Code: "validation_failed", Message: "Name, username and role are required",
 			Fields: map[string]string{"name": "required", "login": "required", "role_id": "required"}}
 	}
@@ -460,9 +480,20 @@ func (m *orgModule) createMember(c fiber.Ctx) error {
 	if err := m.checkReportsTo(c, tx, in.ReportsTo); err != nil {
 		return err
 	}
-	uid, pw, err := createAccount(c, tx, org, username, *in.Name, by)
+	name := deref(in.Name, "")
+	if in.PersonID != nil { // one of the workers: the login carries their name
+		if name, err = workerForLogin(c, tx, org, *in.PersonID); err != nil {
+			return err
+		}
+	}
+	uid, pw, err := createAccount(c, tx, org, username, name, by)
 	if err != nil {
 		return err
+	}
+	if in.PersonID != nil {
+		if _, err := tx.Exec(c, `UPDATE people SET user_id=$3, version=version+1, updated_by=$4 WHERE id=$1 AND org_id=$2`, *in.PersonID, org, uid, by); err != nil {
+			return err
+		}
 	}
 	if _, err := tx.Exec(c, `INSERT INTO memberships(org_id, user_id, role_id, scope, reports_to, title, created_by, updated_by)
 		VALUES ($1,$2,$3,$4,$5,$6,$7,$7)`, org, uid, *in.RoleID, in.Scope, in.ReportsTo, deref(in.Title, ""), by); err != nil {
@@ -484,6 +515,66 @@ func (m *orgModule) createMember(c fiber.Ctx) error {
 	return c.Status(201).JSON(fiber.Map{"member": x, "temporary_password": pw})
 }
 
+// within refuses a role change that adds a right the caller does not hold; rights the role already had may stay.
+func (m *orgModule) within(c fiber.Ctx, was, now Role) error {
+	if perm.FromCtx(c).IsOwner {
+		return nil
+	}
+	mine, err := m.own(c, m.d.DB)
+	if err != nil {
+		return err
+	}
+	mine.Permissions = slices.Concat(mine.Permissions, was.Permissions)
+	mine.SeeMoney = mine.SeeMoney || was.SeeMoney
+	if was.Visibility == "all" {
+		mine.Visibility = "all"
+	}
+	if beyond(mine, now) {
+		return errBeyond
+	}
+	return nil
+}
+
+// workerForLogin returns the name of a worker who can be given a login: on the farm now, and without one yet.
+func workerForLogin(c fiber.Ctx, tx pgx.Tx, org, id uuid.UUID) (string, error) {
+	var name string
+	var farm *uuid.UUID
+	var active, taken bool
+	err := tx.QueryRow(c, `SELECT left(p.name, 100), p.farm_id, p.active, EXISTS(SELECT 1 FROM memberships m WHERE m.org_id=p.org_id AND m.user_id=p.user_id AND m.deleted_at IS NULL)
+		FROM people p WHERE p.id=$1 AND p.org_id=$2 AND p.deleted_at IS NULL FOR UPDATE OF p`, id, org).Scan(&name, &farm, &active, &taken)
+	a := perm.FromCtx(c)
+	outside := !a.IsOwner && a.Scope != nil && (farm == nil || !slices.Contains(a.Scope.Farms, *farm))
+	if errors.Is(err, pgx.ErrNoRows) || (err == nil && (outside || !active)) {
+		return "", &httpx.APIError{Status: 422, Code: "validation_failed", Message: "Choose one of the farm's workers", Fields: map[string]string{"person_id": "invalid"}}
+	}
+	if err != nil {
+		return "", err
+	}
+	if taken {
+		return "", &httpx.APIError{Status: 409, Code: "worker_has_login", Message: "This worker can already sign in", Fields: map[string]string{"person_id": "taken"}}
+	}
+	return name, nil
+}
+
+// errBeyond: nobody but an owner hands out, or manages someone with, more rights than they hold themselves.
+var errBeyond = httpx.Err(403, "beyond_your_role", "This role can do more than yours. Ask an owner.")
+
+// own loads the caller's role as stored: optional modules that are switched off still count as held.
+func (m *orgModule) own(c fiber.Ctx, q db.Querier) (Role, error) {
+	return m.role(c, q, httpx.OrgID(c), perm.FromCtx(c).RoleID.String())
+}
+
+// beyond reports whether r holds a right mine does not.
+func beyond(mine, r Role) bool {
+	if mine.IsOwner {
+		return false
+	}
+	if r.IsOwner || (r.SeeMoney && !mine.SeeMoney) || (r.Visibility == "all" && mine.Visibility != "all") {
+		return true
+	}
+	return slices.ContainsFunc(r.Permissions, func(code string) bool { return !slices.Contains(mine.Permissions, code) })
+}
+
 // guard applies the owner rules shared by update, reset and delete.
 func (m *orgModule) guard(c fiber.Ctx, target Member) error {
 	a := perm.FromCtx(c)
@@ -492,6 +583,20 @@ func (m *orgModule) guard(c fiber.Ctx, target Member) error {
 	}
 	if target.IsOwner && !a.IsOwner {
 		return errOwnerOnly
+	}
+	if a.IsOwner {
+		return nil
+	}
+	mine, err := m.own(c, m.d.DB)
+	if err != nil {
+		return err
+	}
+	theirs, err := m.role(c, m.d.DB, a.OrgID, target.RoleID.String())
+	if err != nil {
+		return err
+	}
+	if beyond(mine, theirs) {
+		return errBeyond
 	}
 	return nil
 }
@@ -547,18 +652,37 @@ func (m *orgModule) updateMember(c fiber.Ctx) error {
 		return err
 	}
 	tag, err := tx.Exec(c, `UPDATE memberships SET role_id=coalesce($4,role_id), title=coalesce($5,title),
-		reports_to=coalesce($6,reports_to), active=coalesce($7,active),
+		reports_to=CASE WHEN $11 THEN NULL ELSE coalesce($6,reports_to) END, active=coalesce($7,active),
 		scope=CASE WHEN $8 THEN NULL ELSE coalesce($9,scope) END, version=version+1, updated_by=$10
 		WHERE user_id=$1 AND org_id=$2 AND version=$3 AND deleted_at IS NULL`,
-		cur.UserID, org, *in.Version, in.RoleID, in.Title, in.ReportsTo, in.Active, in.ClearScope, in.Scope, by)
+		cur.UserID, org, *in.Version, in.RoleID, in.Title, in.ReportsTo, in.Active, in.ClearScope, in.Scope, by, in.ClearReports)
 	if err != nil {
 		return err
 	}
 	if tag.RowsAffected() == 0 {
 		return c.Status(409).JSON(fiber.Map{"error": httpx.ErrConflict, "current": cur})
 	}
-	if in.Name != nil {
+	if in.Name != nil { // a login given to a worker: both carry the same name
 		if _, err := tx.Exec(c, `UPDATE users SET name=$2 WHERE id=$1`, cur.UserID, *in.Name); err != nil {
+			return err
+		}
+		if _, err := tx.Exec(c, `UPDATE people SET name=$3, version=version+1, updated_by=$4 WHERE org_id=$1 AND user_id=$2 AND deleted_at IS NULL AND name<>$3`,
+			org, cur.UserID, *in.Name, by); err != nil {
+			return err
+		}
+	}
+	if in.Login != nil {
+		var code string
+		if err := tx.QueryRow(c, `SELECT code FROM orgs WHERE id=$1`, org).Scan(&code); err != nil {
+			return err
+		}
+		username, err := Username(code, *in.Login)
+		if err != nil {
+			return err
+		}
+		if _, err := tx.Exec(c, `UPDATE users SET username=$2 WHERE id=$1 AND username<>$2`, cur.UserID, username); isUnique(err) {
+			return errUsernameTaken
+		} else if err != nil {
 			return err
 		}
 	}
@@ -569,7 +693,7 @@ func (m *orgModule) updateMember(c fiber.Ctx) error {
 	}
 	if err := history.Record(c, tx, history.Entry{OrgID: org, Entity: "memberships", EntityID: cur.UserID, Op: "update", By: by,
 		Diff: map[string]any{"role_id": in.RoleID, "title": in.Title, "reports_to": in.ReportsTo, "active": in.Active,
-			"scope": in.Scope, "clear_scope": in.ClearScope, "name_changed": in.Name != nil}}); err != nil {
+			"scope": in.Scope, "clear_scope": in.ClearScope, "name_changed": in.Name != nil, "login_changed": in.Login != nil}}); err != nil {
 		return err
 	}
 	audit.Log(c, tx, m.d.Log, by, audit.MemberChanged, m.d.IPHash(c), map[string]any{"target": cur.UserID, "op": "update"})
@@ -619,6 +743,10 @@ func (m *orgModule) deleteMember(c fiber.Ctx) error {
 	}
 	if _, err := tx.Exec(c, `UPDATE memberships SET deleted_at=now(), active=false, version=version+1, updated_by=$3
 		WHERE user_id=$1 AND org_id=$2`, cur.UserID, org, by); err != nil {
+		return err
+	}
+	// the worker stays on the farm, free to get a new login later
+	if _, err := tx.Exec(c, `UPDATE people SET user_id=NULL, version=version+1, updated_by=$3 WHERE org_id=$1 AND user_id=$2`, org, cur.UserID, by); err != nil {
 		return err
 	}
 	if _, err := tx.Exec(c, `UPDATE users SET status='suspended' WHERE id=$1`, cur.UserID); err != nil {

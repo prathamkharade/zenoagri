@@ -18,6 +18,7 @@ import (
 	"app/internal/platform/httpx"
 	"app/internal/platform/listquery"
 	"app/internal/platform/perm"
+	"app/internal/stock"
 )
 
 // Harvest lots (DATA_MODEL.md §Harvest & sales). A lot is one picking of one grade with the
@@ -171,34 +172,6 @@ func resolveSource(c fiber.Ctx, q db.Querier, s sourceIn) (srcRow, bool, error) 
 		return r, false, nil
 	}
 	return r, err == nil, err
-}
-
-// phiOnLot refuses a lot while a done spray's PHI runs (on the lot date, org-local) on any source.
-func phiOnLot(ctx context.Context, tx pgx.Tx, org, lot uuid.UUID) error {
-	var product string
-	var sprayed time.Time
-	var phi int
-	err := tx.QueryRow(ctx, `SELECT coalesce(ci.name, 'a chemical'), s.done_at, (s.chem->>'phi_days')::numeric::int
-		FROM lots l JOIN lot_sources h ON h.lot_id=l.id
-		JOIN orgs o ON o.id=l.org_id JOIN countries co ON co.code=o.country_code
-		JOIN activities s ON s.org_id=l.org_id
-		LEFT JOIN catalog_items ci ON ci.id = (s.chem->>'product_id')::uuid
-		WHERE l.id=$1 AND l.org_id=$2 AND s.deleted_at IS NULL AND s.status='done' AND s.done_at IS NOT NULL
-		  AND s.chem ? 'product_id' AND jsonb_typeof(s.chem->'phi_days')='number'
-		  AND (s.done_at AT TIME ZONE co.timezone)::date <= l.date
-		  AND l.date < (s.done_at AT TIME ZONE co.timezone)::date + (s.chem->>'phi_days')::numeric::int
-		  AND `+overlap+`
-		ORDER BY (s.done_at AT TIME ZONE co.timezone)::date + (s.chem->>'phi_days')::numeric::int DESC LIMIT 1`, lot, org).Scan(&product, &sprayed, &phi)
-	if errors.Is(err, pgx.ErrNoRows) {
-		return nil
-	}
-	if err != nil {
-		return err
-	}
-	safe := sprayed.AddDate(0, 0, phi).Format("2006-01-02")
-	return &httpx.APIError{Status: 422, Code: "phi_active",
-		Message: fmt.Sprintf("Sprayed %s on %s; its waiting period (PHI) is %d days. Harvest from %s.", product, sprayed.Format("2006-01-02"), phi, safe),
-		Fields:  map[string]string{"date": "phi_active", "safe_from": safe, "product": product, "sprayed_on": sprayed.Format("2006-01-02")}}
 }
 
 // overlap: a spray s and a source h overlap when one of the spray's places (activity_places: its own row and
@@ -388,9 +361,6 @@ func (m *Module) createLot(c fiber.Ctx) error {
 				return nil, err
 			}
 		}
-		if err := phiOnLot(c, tx, org, id); err != nil {
-			return nil, err
-		}
 		if err := lotStock(c, tx, org, httpx.UserID(c), id, v["qty"].(float64), "harvest_in", "lots", id, v["date"]); err != nil {
 			return nil, err
 		}
@@ -421,6 +391,8 @@ func nextLotCode(c context.Context, tx db.Querier, org uuid.UUID, date string) (
 
 type lotPatch struct {
 	Version  int            `json:"version"`
+	Qty      opt[float64]   `json:"qty"`
+	Date     opt[string]    `json:"date"`
 	Grade    opt[uuid.UUID] `json:"grade"`
 	Count    opt[int]       `json:"count"`
 	Rejected opt[float64]   `json:"rejected"`
@@ -430,7 +402,8 @@ type lotPatch struct {
 	ColdExcursion opt[bool] `json:"cold_excursion"`
 }
 
-// updateLot edits descriptive fields only; quantities change through moves and sales.
+// updateLot corrects a lot. Its weight and date can change while it is untouched (lotUsed); after that quantities change
+// through moves and sales.
 func (m *Module) updateLot(c fiber.Ctx) error {
 	id, err := idParam(c, "id")
 	if err != nil {
@@ -460,6 +433,15 @@ func (m *Module) updateLot(c fiber.Ctx) error {
 	posNum(in.Rejected, "rejected", f, v)
 	posNum(in.Damaged, "damaged", f, v)
 	text(in.Notes, "notes", 2000, f, v)
+	if in.Qty.Set {
+		if in.Qty.Null || in.Qty.V <= 0 || math.IsInf(in.Qty.V, 0) || in.Qty.V > 1e12 {
+			f["qty"] = "invalid"
+		}
+		v["qty"], v["qty_left"] = in.Qty.V, in.Qty.V
+	}
+	if err := dateField(c, m.d.DB, in.Date, false, "date", f, v); err != nil {
+		return err
+	}
 	if in.ColdExcursion.Set {
 		if in.ColdExcursion.Null || in.ColdExcursion.V {
 			f["cold_excursion"] = "invalid"
@@ -477,14 +459,41 @@ func (m *Module) updateLot(c fiber.Ctx) error {
 		if err != nil {
 			return nil, err
 		}
+		if in.Qty.Set || in.Date.Set {
+			if err := lotUsed(c, tx, id); err != nil {
+				return nil, err
+			}
+		}
 		if err := updateRow(c, tx, "lots", id, in.Version, cur, v, func(q db.Querier, id uuid.UUID) (json.RawMessage, error) { return m.fetchLot(c, q, id) }); err != nil {
 			return nil, err
+		}
+		if in.Qty.Set || in.Date.Set { // what the harvest put into its stock item follows
+			if err := lotStockFix(c, tx, httpx.OrgID(c), id); err != nil {
+				return nil, err
+			}
 		}
 		return m.fetchLot(c, tx, id)
 	}))
 }
 
-// deleteLot: only a lot nothing has happened to yet (no moves, not sold, not split).
+// lotStockFix brings the lot's harvest_in stock entry in step with its corrected weight and date.
+func lotStockFix(c fiber.Ctx, tx pgx.Tx, org, id uuid.UUID) error {
+	var item *uuid.UUID
+	var qty float64
+	var unit string
+	if err := tx.QueryRow(c, `SELECT item_id, qty::float8, unit FROM lots WHERE id=$1 AND org_id=$2`, id, org).Scan(&item, &qty, &unit); err != nil || item == nil {
+		return err
+	}
+	q, err := stock.Convert(c, tx, org, *item, qty, unit)
+	if err != nil {
+		return err
+	}
+	_, err = tx.Exec(c, `UPDATE stock_moves m SET qty=$3, date=l.date, version=m.version+1, updated_at=now(), updated_by=$4 FROM lots l
+		WHERE l.id=$2 AND m.org_id=$1 AND m.ref_entity='lots' AND m.ref_id=$2 AND m.kind='harvest_in'`, org, id, q, httpx.UserID(c))
+	return err
+}
+
+// deleteLot: only a lot nothing has happened to yet (no moves, not sold, not split further).
 func (m *Module) deleteLot(c fiber.Ctx) error {
 	id, err := idParam(c, "id")
 	if err != nil {
@@ -493,16 +502,52 @@ func (m *Module) deleteLot(c fiber.Ctx) error {
 	if _, err := m.fetchLot(c, m.d.DB, id); err != nil {
 		return err
 	}
+	// a lot made by a split or merge goes by undoing it: its quantity returns to the lots it came from
+	made, err := exists(c, m.d.DB, `SELECT 1 FROM lot_moves WHERE to_lot=$1 AND org_id=$2`, id, httpx.OrgID(c))
+	if err != nil {
+		return err
+	}
+	if made {
+		return m.tx(c, 204, func(tx pgx.Tx) (json.RawMessage, error) {
+			rows, err := tx.Query(c, lotMoveSel+`WHERE to_lot=$1 AND org_id=$2 ORDER BY id LIMIT 1 FOR UPDATE`, id, httpx.OrgID(c))
+			if err != nil {
+				return nil, err
+			}
+			mv, err := pgx.CollectExactlyOneRow(rows, pgx.RowToStructByPos[lotMove])
+			if err != nil {
+				return nil, err
+			}
+			return nil, undoLotMove(c, tx, httpx.OrgID(c), httpx.UserID(c), mv)
+		})
+	}
 	return m.softDelete(c, "lots", func(tx pgx.Tx, id uuid.UUID) error {
-		used, err := exists(c, tx, `SELECT 1 FROM lot_moves WHERE lot_id=$1 UNION ALL SELECT 1 FROM sale_lines WHERE lot_id=$1`, id)
-		if err != nil {
+		if err := lotUsed(c, tx, id); err != nil {
 			return err
 		}
-		if used {
-			return httpx.Err(409, "lot_in_use", "This lot has been sold, split or moved; record a move instead of deleting it")
-		}
-		return nil
+		_, err := tx.Exec(c, `DELETE FROM stock_moves WHERE org_id=$1 AND ref_entity='lots' AND ref_id=$2 AND kind='harvest_in'`, httpx.OrgID(c), id)
+		return err // what the harvest put into its stock item goes with it
 	})
+}
+
+// lotUsed refuses to change the weight of, or delete, a lot something else already counts on: a live sale, a split,
+// move or merge, a trip, or the records it is made of (milk and eggs of a day, seedlings of a nursery batch).
+func lotUsed(c fiber.Ctx, tx pgx.Tx, id uuid.UUID) error {
+	var made, used bool
+	if err := tx.QueryRow(c, `SELECT l.product IS NOT NULL OR EXISTS(SELECT 1 FROM nursery_logs WHERE lot_id=l.id AND deleted_at IS NULL),
+		cardinality(l.parent_ids) > 0
+		OR EXISTS(SELECT 1 FROM lot_moves WHERE lot_id=l.id AND kind NOT IN ('sale','sale_return'))
+		OR EXISTS(SELECT 1 FROM sale_lines sl JOIN sales s ON s.id=sl.sale_id WHERE sl.lot_id=l.id AND s.deleted_at IS NULL AND s.status NOT IN ('cancelled','rejected'))
+		OR EXISTS(SELECT 1 FROM trip_loads tl JOIN trips t ON t.id=tl.trip_id WHERE tl.lot_id=l.id AND t.deleted_at IS NULL)
+		FROM lots l WHERE l.id=$1`, id).Scan(&made, &used); err != nil {
+		return err
+	}
+	if made {
+		return httpx.Err(409, "lot_from_records", "This lot is made from other records. Change the milk, egg or nursery record instead.")
+	}
+	if used {
+		return httpx.Err(409, "lot_in_use", "This lot has been sold, split, moved or loaded on a trip. Undo that first.")
+	}
+	return nil
 }
 
 type moveIn struct {
@@ -563,10 +608,11 @@ func (m *Module) moveLot(c fiber.Ctx) error {
 		}
 		var left float64
 		var code string
+		var fromStore *uuid.UUID
 		if _, err := lock(c, tx, "lots", id); err != nil {
 			return nil, err
 		}
-		if err := tx.QueryRow(c, `SELECT qty_left, code FROM lots WHERE id=$1`, id).Scan(&left, &code); err != nil {
+		if err := tx.QueryRow(c, `SELECT qty_left, code, store_id FROM lots WHERE id=$1`, id).Scan(&left, &code, &fromStore); err != nil {
 			return nil, err
 		}
 		qty := in.Qty.V
@@ -584,10 +630,14 @@ func (m *Module) moveLot(c fiber.Ctx) error {
 			if err := tx.QueryRow(c, `SELECT count(*) FROM lots WHERE org_id=$1 AND $2 = ANY(parent_ids)`, org, id).Scan(&n); err != nil {
 				return nil, err
 			}
+			var grade any // not given = the parent's
+			if in.Grade.Set {
+				grade = in.Grade.val()
+			}
 			var child uuid.UUID
-			if err := tx.QueryRow(c, `INSERT INTO lots(org_id, code, farm_id, crop_batch_id, crop_id, activity_id, date, qty, unit, grade, store_id, qty_left, phi_ok, parent_ids, created_by, updated_by)
-				SELECT org_id, $2, farm_id, crop_batch_id, crop_id, activity_id, date, $3, unit, coalesce($4, grade), store_id, $3, phi_ok, ARRAY[id], $5, $5
-				FROM lots WHERE id=$1 RETURNING id`, id, fmt.Sprintf("%s-%d", code, n+1), qty, in.Grade.val(), by).Scan(&child); err != nil {
+			if err := tx.QueryRow(c, `INSERT INTO lots(org_id, code, farm_id, crop_batch_id, crop_id, activity_id, date, qty, unit, grade, store_id, item_id, qty_left, phi_ok, parent_ids, created_by, updated_by)
+				SELECT org_id, $2, farm_id, crop_batch_id, crop_id, activity_id, date, $3, unit, coalesce($4, grade), store_id, item_id, $3, phi_ok, ARRAY[id], $5, $5
+				FROM lots WHERE id=$1 RETURNING id`, id, fmt.Sprintf("%s-%d", code, n+1), qty, grade, by).Scan(&child); err != nil {
 				return nil, err
 			}
 			if _, err := tx.Exec(c, `INSERT INTO lot_sources(org_id, lot_id, farm_id, block_id, field_id, plot_id, plant_id)
@@ -613,13 +663,15 @@ func (m *Module) moveLot(c fiber.Ctx) error {
 		var store any
 		if in.Kind == "store" {
 			store = in.StoreID.V
+		} else {
+			fromStore = nil
 		}
 		var qv any
 		if in.Kind != "store" {
 			qv = qty
 		}
-		if _, err := tx.Exec(c, `INSERT INTO lot_moves(org_id, lot_id, kind, qty, date, to_lot, store_id, notes, created_by) VALUES ($1,$2,$3,$4,$5,$6,$7,coalesce($8, ''),$9)`,
-			org, id, in.Kind, qv, v["date"], toLot, store, v["notes"], by); err != nil {
+		if _, err := tx.Exec(c, `INSERT INTO lot_moves(org_id, lot_id, kind, qty, date, to_lot, store_id, notes, created_by, from_store) VALUES ($1,$2,$3,$4,$5,$6,$7,coalesce($8, ''),$9,$10)`,
+			org, id, in.Kind, qv, v["date"], toLot, store, v["notes"], by, fromStore); err != nil {
 			return nil, err
 		}
 		if err := history.Record(c, tx, history.Entry{OrgID: org, Entity: "lots", EntityID: id, Op: "update", By: by, Diff: map[string]any{"move": in.Kind, "qty": qv}}); err != nil {
@@ -670,7 +722,8 @@ func (m *Module) lotMoves(c fiber.Ctx) error {
 		return err
 	}
 	var j json.RawMessage
-	err = m.d.DB.QueryRow(c, `SELECT coalesce(jsonb_agg(to_jsonb(t) - 'org_id' ORDER BY t.created_at, t.id), '[]') FROM lot_moves t WHERE t.lot_id=$1 AND t.org_id=$2`,
+	err = m.d.DB.QueryRow(c, `SELECT coalesce(jsonb_agg(to_jsonb(t) - 'org_id' || jsonb_build_object('to_lot_code', (SELECT code FROM lots WHERE id=t.to_lot),
+		'store_name', (SELECT name FROM features WHERE id=t.store_id)) ORDER BY t.created_at, t.id), '[]') FROM lot_moves t WHERE t.lot_id=$1 AND t.org_id=$2`,
 		id, httpx.OrgID(c)).Scan(&j)
 	if err != nil {
 		return err

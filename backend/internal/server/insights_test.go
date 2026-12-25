@@ -202,7 +202,8 @@ func TestInsightsFlow(t *testing.T) {
 	for _, x := range alerts {
 		byRule[x.(map[string]any)["rule"].(string)] = x.(map[string]any)
 	}
-	require.Len(t, alerts, 3, alerts)
+	require.Contains(t, byRule, "attendance_missing") // the viewer is one of the workers and nobody marked the day
+	require.Len(t, alerts, 4, alerts)
 	require.Equal(t, "high", byRule["budget"]["severity"])
 	require.Equal(t, "high", alerts[0].(map[string]any)["severity"]) // sorted by severity
 	require.Equal(t, "Urea: below minimum stock", byRule["stock_low"]["title"])
@@ -223,12 +224,12 @@ func TestInsightsFlow(t *testing.T) {
 	st, _ = call(t, app, "PATCH", "/v1/alerts/"+sl["id"].(string), a, map[string]any{"status": "muted", "version": sl["version"]})
 	require.Equal(t, http.StatusConflict, st)
 	call(t, app, "POST", "/v1/insights/recompute", a, nil)
-	require.Len(t, get(a, "/v1/alerts")["items"].([]any), 3)
+	require.Len(t, get(a, "/v1/alerts")["items"].([]any), 4)
 	// condition clears → resolved by itself
 	st, out = call(t, app, "PATCH", "/v1/items/"+item["id"].(string), a, map[string]any{"min_stock": nil, "version": item["version"]})
 	require.Equal(t, http.StatusOK, st, out)
 	call(t, app, "POST", "/v1/insights/recompute", a, nil)
-	require.Len(t, get(a, "/v1/alerts")["items"].([]any), 2)
+	require.Len(t, get(a, "/v1/alerts")["items"].([]any), 3)
 	res := get(a, "/v1/alerts?status=resolved")["items"].([]any)
 	require.Len(t, res, 1)
 	require.Equal(t, "stock_low", res[0].(map[string]any)["rule"])

@@ -54,6 +54,7 @@ import '../features/stock/presentation/trip_form_page.dart' deferred as trip_for
 import '../features/stock/presentation/trip_page.dart' deferred as trip_page;
 import '../features/team/presentation/role_page.dart' deferred as role;
 import '../features/team/presentation/team_page.dart' deferred as team;
+import '../features/team/presentation/workers_tab.dart' deferred as workers;
 import '../features/work/presentation/batch_page.dart' deferred as batch_page;
 import '../features/work/presentation/nursery_page.dart' deferred as nursery_page;
 import '../features/work/presentation/observation_page.dart' deferred as observation_page;
@@ -312,7 +313,7 @@ final routerProvider = Provider<GoRouter>((ref) {
                         builder: (_, s) => DeferredPage(
                           recall.loadLibrary,
                           () => recall.RecallPage(
-                            lotId: s.uri.queryParameters['lot'],
+                            lotId: s.uri.queryParameters['lot'] ?? '',
                             code: s.uri.queryParameters['code'],
                           ),
                         ),
@@ -484,8 +485,18 @@ final routerProvider = Provider<GoRouter>((ref) {
                   ),
                   GoRoute(
                     path: 'team',
-                    builder: (_, _) => DeferredPage(team.loadLibrary, () => team.TeamPage()),
+                    builder: (_, s) => DeferredPage(team.loadLibrary, () => team.TeamPage(initialTab: s.uri.queryParameters['tab'])),
                     routes: [
+                      GoRoute(
+                        path: 'worker/:id',
+                        builder: (_, s) => DeferredPage(
+                          workers.loadLibrary,
+                          () => workers.WorkerRecordPage(
+                            personId: s.pathParameters['id']!,
+                            name: s.uri.queryParameters['name'],
+                          ),
+                        ),
+                      ),
                       GoRoute(
                         path: 'role',
                         builder: (_, s) =>

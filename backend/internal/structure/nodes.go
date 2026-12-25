@@ -57,6 +57,7 @@ func Register(group func(prefix string) fiber.Router, d *kit.Deps) {
 	p.Get("/", perm.Require("plants.view"), m.listPlants)
 	p.Get("/:id", perm.Require("plants.view"), m.getPlant)
 	p.Patch("/:id", perm.Require("plants.edit"), m.updatePlant)
+	p.Delete("/:id", perm.Require("plants.delete"), m.deletePlant)
 	group("/sync").Get("/", perm.Require("structure.view"), m.sync)
 }
 

@@ -45,6 +45,7 @@ func Register(group func(prefix string) fiber.Router, d *kit.Deps) {
 	r = group("/alerts")
 	r.Get("/", perm.Require("alerts.view"), m.listAlerts)
 	r.Patch("/:id", perm.Require("alerts.edit"), m.updateAlert)
+	r.Delete("/:id", perm.Require("alerts.delete"), m.deleteAlert)
 
 	group("/search").Get("/", m.search)
 	group("/export").Get("/:entity", m.export)
@@ -450,6 +451,43 @@ func (m *Module) listAlerts(c fiber.Ctx) error {
 		}
 	}
 	return c.JSON(fiber.Map{"items": items})
+}
+
+// deleteAlert takes an alert off the list. If its cause is still true, the next run opens it again.
+func (m *Module) deleteAlert(c fiber.Ctx) error {
+	id, err := idParam(c)
+	if err != nil {
+		return err
+	}
+	org, by := httpx.OrgID(c), httpx.UserID(c)
+	a := perm.FromCtx(c)
+	tx, err := m.d.DB.Begin(c)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback(c) //nolint:errcheck
+	var mod, rule, title string
+	var assignee *uuid.UUID
+	err = tx.QueryRow(c, `SELECT module, rule, title, assignee_id FROM alerts WHERE id=$1 AND org_id=$2 FOR UPDATE`, id, org).Scan(&mod, &rule, &title, &assignee)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return notFound()
+	}
+	if err != nil {
+		return err
+	}
+	if !a.Can(mod+".view") || (a.Visibility == "assigned" && !a.IsOwner && assignee != nil && *assignee != a.UserID) {
+		return notFound()
+	}
+	if _, err := tx.Exec(c, `DELETE FROM alerts WHERE id=$1`, id); err != nil {
+		return err
+	}
+	if err := history.Record(c, tx, history.Entry{OrgID: org, Entity: "alerts", EntityID: id, Op: "delete", By: by, Diff: map[string]any{"rule": rule, "title": title}}); err != nil {
+		return err
+	}
+	if err := tx.Commit(c); err != nil {
+		return err
+	}
+	return c.SendStatus(204)
 }
 
 type alertIn struct {

@@ -30,7 +30,7 @@ type found struct {
 type rule func(ctx context.Context, q db.Querier, org uuid.UUID, th Thresholds) ([]found, error)
 
 var rules = []rule{stockRules, budgetRule, overdueRule, receivableRule, yieldDropRule, expiryRule, sensorRules,
-	plantYieldRule, inputOveruseRule, chemRules, attendanceRule, workerBalanceRule, solarRule, repeatDiseaseRule, peerYieldRule,
+	plantYieldRule, inputOveruseRule, attendanceRule, workerBalanceRule, solarRule, repeatDiseaseRule, peerYieldRule,
 	livestockRules, livestockSensorRules, ledgerRule, loanFinanceRule, visitorRule}
 
 // sensorRuleNames are the rules sensorRules can return (RunSensorAlerts resolves only these).

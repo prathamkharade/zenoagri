@@ -8,8 +8,10 @@ import '../../../core/network/api_exception.dart';
 import '../../../core/storage/local_cache.dart';
 import '../../../l10n/gen/app_localizations.dart';
 import '../../../shared/data/entity_api.dart';
+import '../../../shared/widgets/confirm.dart';
 import '../../../shared/widgets/mini_chart.dart';
 import '../../../shared/widgets/paged_list_view.dart' show ContentWidth, EmptyState;
+import '../../../shared/widgets/record_form.dart' hide ymd;
 import '../../records/presentation/damage_labels.dart' show ImpactTile;
 import '../application/work_controllers.dart';
 import '../data/work_repository.dart';
@@ -166,6 +168,15 @@ class BatchPage extends ConsumerWidget {
                 if (saved == true) ref.invalidate(workRowProvider(('crop_batches', batchId)));
               },
             ),
+          if (r != null && !r.pending && ref.watch(canProvider('crops.delete')))
+            IconButton(
+              key: const Key('batch-delete'),
+              tooltip: l.delete,
+              icon: const Icon(Icons.delete_outline),
+              onPressed: () async {
+                if (await deleteWorkRow(context, ref, 'crop_batches', batchId) && context.mounted) context.pop();
+              },
+            ),
         ],
       ),
       floatingActionButton: r == null || !ref.watch(canProvider('crops.create'))
@@ -239,9 +250,25 @@ class BatchPage extends ConsumerWidget {
                             [
                               '${s.json['date'] ?? ''}',
                               if (s.json['condition'] != null) '${l.condition}: ${s.json['condition']}',
+                              if ((s.json['notes'] as String? ?? '').isNotEmpty) '${s.json['notes']}',
                               if (s.pending) l.waitingToSync,
                             ].join(' · '),
                           ),
+                          trailing: s.pending
+                              ? null
+                              : EditDeleteMenu(
+                                  key: Key('stage-menu-${s.id}'),
+                                  onEdit: ref.watch(canProvider('crops.edit'))
+                                      ? () => _editStage(context, ref, s, stages)
+                                      : null,
+                                  onDelete: ref.watch(canProvider('crops.delete'))
+                                      ? () async {
+                                          if (await deleteWorkRow(context, ref, 'stage_logs', s.id)) {
+                                            ref.invalidate(stageLogsProvider(batchId));
+                                          }
+                                        }
+                                      : null,
+                                ),
                         ),
                       ),
                   ],
@@ -263,6 +290,25 @@ class BatchPage extends ConsumerWidget {
 }
 
 /// Logs a growth stage on a batch: offline-safe (Outbox, client id).
+Future<void> _editStage(BuildContext context, WidgetRef ref, WorkRow s, Map<dynamic, String> stages) async {
+  final l = AppLocalizations.of(context);
+  final ok = await editEntity(
+    context,
+    ref,
+    base: '/v1/stage-logs',
+    title: l.editStageLog,
+    keyPrefix: 'stage-log',
+    row: ApiRow(s.json),
+    fields: [
+      FieldSpec('stage', l.growthStage, FieldKind.choice, required: true, options: [for (final e in stages.entries) ('${e.key}', e.value)]),
+      FieldSpec('date', l.date, FieldKind.date, required: true),
+      FieldSpec('condition', '${l.condition} (0–4)', FieldKind.integer, min: 0, max: 4),
+      FieldSpec('notes', l.notesNoNames, FieldKind.multiline),
+    ],
+  );
+  if (ok) ref.invalidate(stageLogsProvider(s.json['batch_id'] as String));
+}
+
 Future<void> showStageLogDialog(BuildContext context, WidgetRef ref, String batchId) async {
   final l = AppLocalizations.of(context);
   String? stage;

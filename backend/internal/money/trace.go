@@ -13,11 +13,10 @@ import (
 )
 
 // Traceability (RULES §11): one lot, or the lot behind a sale line, traced back to its places
-// (plots/plants), crop batch, harvest, parent lots, every chemical application on an
-// overlapping place since the crop batch started (or 1 year before the lot), each flagged
-// when the lot date fell inside its PHI, and the people involved; and forward to child lots
-// and sales. Recall: given a lot (and everything split from it) or a product sprayed in a
-// date range, which lots are affected, how much is still in store and which buyers got what.
+// (plots/plants), crop batch, harvest, parent lots, every spray on an
+// overlapping place since the crop batch started (or 1 year before the lot) with the store items
+// used, and the people involved; and forward to child lots
+// and sales. Recall: given a lot (and everything split from it), which lots are affected, how much is still in store and which buyers got what.
 
 const traceSQL = `WITH RECURSIVE
 up AS (SELECT l.id, l.parent_ids, 0 AS depth FROM lots l WHERE l.id=$1 AND l.org_id=$2
@@ -25,12 +24,13 @@ up AS (SELECT l.id, l.parent_ids, 0 AS depth FROM lots l WHERE l.id=$1 AND l.org
 down AS (SELECT l.id, 0 AS depth FROM lots l WHERE l.id=$1 AND l.org_id=$2
          UNION SELECT c.id, down.depth+1 FROM lots c JOIN down ON down.id = ANY(c.parent_ids) WHERE c.org_id=$2 AND c.deleted_at IS NULL AND down.depth < 20),
 lot AS (SELECT l.*, co.timezone FROM lots l JOIN orgs o ON o.id=l.org_id JOIN countries co ON co.code=o.country_code WHERE l.id=$1 AND l.org_id=$2),
-chem AS (
-  SELECT DISTINCT ON (s.id) s.id, s.chem, s.done_at, s.assignee_id, s.created_by, s.farm_id, s.block_id, s.field_id, s.plot_id, s.plant_id,
+spray AS (
+  SELECT DISTINCT ON (s.id) s.id, s.title, s.done_at, s.assignee_id, s.created_by, s.farm_id, s.block_id, s.field_id, s.plot_id, s.plant_id,
          (s.done_at AT TIME ZONE lot.timezone)::date AS sprayed_on
   FROM lot JOIN lot_sources h ON h.lot_id=lot.id
   JOIN activities s ON s.org_id=lot.org_id
-  WHERE s.deleted_at IS NULL AND s.status='done' AND s.done_at IS NOT NULL AND s.chem ? 'product_id'
+  JOIN lookup_values lv ON lv.id=s.type AND lv.code='spray'
+  WHERE s.deleted_at IS NULL AND s.status='done' AND s.done_at IS NOT NULL
     AND (s.done_at AT TIME ZONE lot.timezone)::date <= lot.date
     AND (s.done_at AT TIME ZONE lot.timezone)::date >= coalesce((SELECT start_date FROM crop_batches WHERE id=lot.crop_batch_id), lot.date - 365)
     AND ` + overlap + `),
@@ -48,19 +48,18 @@ SELECT jsonb_build_object(
      FROM up JOIN lots l ON l.id=up.id WHERE up.depth > 0), '[]'),
   'children', coalesce((SELECT jsonb_agg(jsonb_build_object('id', l.id, 'code', l.code, 'qty', l.qty, 'qty_left', l.qty_left, 'unit', l.unit, 'status', l.status) ORDER BY l.code)
      FROM down JOIN lots l ON l.id=down.id WHERE down.depth > 0), '[]'),
-  'chemicals', coalesce((SELECT jsonb_agg(jsonb_build_object('activity_id', s.id, 'product_id', s.chem->>'product_id',
-       'product', ci.name, 'reg_status', ci.reg_status, 'dose', s.chem->'dose', 'dose_unit', s.chem->'dose_unit',
-       'done_at', s.done_at, 'sprayed_on', s.sprayed_on, 'phi_days', s.chem->'phi_days',
-       'safe_from', CASE WHEN jsonb_typeof(s.chem->'phi_days')='number' THEN s.sprayed_on + (s.chem->>'phi_days')::numeric::int END,
-       'within_phi', jsonb_typeof(s.chem->'phi_days')='number' AND lot.date < s.sprayed_on + (s.chem->>'phi_days')::numeric::int,
+  'sprays', coalesce((SELECT jsonb_agg(jsonb_build_object('activity_id', s.id, 'title', s.title,
+       'items', coalesce((SELECT jsonb_agg(jsonb_build_object('name', i.name, 'qty', ai.qty, 'unit', i.unit) ORDER BY i.name)
+         FROM activity_inputs ai JOIN items i ON i.id=ai.item_id WHERE ai.activity_id=s.id AND ai.deleted_at IS NULL), '[]'),
+       'done_at', s.done_at, 'sprayed_on', s.sprayed_on,
        'place', ` + placeLabel + `,
        'applicator', (SELECT name FROM users WHERE id=coalesce(s.assignee_id, s.created_by))) ORDER BY s.done_at)
-     FROM chem s CROSS JOIN lot LEFT JOIN catalog_items ci ON ci.id=(s.chem->>'product_id')::uuid), '[]'),
+     FROM spray s), '[]'),
   'people', coalesce((SELECT jsonb_agg(jsonb_build_object('user_id', p.uid, 'name', u.name, 'roles', p.roles) ORDER BY u.name)
      FROM (SELECT uid, array_agg(DISTINCT role ORDER BY role) AS roles FROM (
              SELECT coalesce(assignee_id, created_by) AS uid, 'harvested' AS role FROM harvest
              UNION ALL SELECT created_by, 'recorded_lot' FROM lot
-             UNION ALL SELECT coalesce(assignee_id, created_by), 'applied_chemical' FROM chem) x
+             UNION ALL SELECT coalesce(assignee_id, created_by), 'sprayed' FROM spray) x
            WHERE uid IS NOT NULL GROUP BY uid) p JOIN users u ON u.id=p.uid), '[]'),
   'trips', coalesce((SELECT jsonb_agg(jsonb_build_object('id', tr.id, 'code', tr.code, 'status', tr.status, 'planned_at', tr.planned_at,
        'arrived_at', tr.arrived_at, 'temp_min', tr.temp_min, 'temp_max', tr.temp_max, 'cold_excursion', tr.cold_excursion,
@@ -124,43 +123,24 @@ func (m *Module) traceSaleLine(c fiber.Ctx) error {
 	return c.JSON(doc)
 }
 
-// recall: ?lot_id= (that lot and every lot split from it) or ?product_id=&from=&to= (lots whose
-// places got that product in the range before harvest). Returns lots with what is left in
+// recall: ?lot_id= (that lot and every lot split from it). Returns lots with what is left in
 // store and the buyers who received each, so they can be called.
 func (m *Module) recall(c fiber.Ctx) error {
 	org := httpx.OrgID(c)
 	var lotIDs []uuid.UUID
-	var err error
-	switch {
-	case c.Query("lot_id") != "":
-		id, perr := uuid.Parse(c.Query("lot_id"))
-		if perr != nil {
-			return httpx.ErrNotFound
-		}
-		if _, err := m.fetchLot(c, m.d.DB, id); err != nil {
-			return err
-		}
-		err = queryIDs(c, m, &lotIDs, `WITH RECURSIVE down AS (SELECT id, 0 AS depth FROM lots WHERE id=$1 AND org_id=$2
-			UNION SELECT l.id, down.depth+1 FROM lots l JOIN down ON down.id = ANY(l.parent_ids) WHERE l.org_id=$2 AND l.deleted_at IS NULL AND down.depth < 20)
-			SELECT id FROM down`, id, org)
-	case c.Query("product_id") != "":
-		pid, perr := uuid.Parse(c.Query("product_id"))
-		from, to := c.Query("from", "1900-01-01"), c.Query("to", "2999-12-31")
-		if perr != nil || !validDate(from) || !validDate(to) {
-			return validation(map[string]string{"product_id": "invalid"})
-		}
-		sc, sargs := lotScope(c, 5)
-		err = queryIDs(c, m, &lotIDs, `SELECT DISTINCT t.id FROM lots t JOIN lot_sources h ON h.lot_id=t.id
-			JOIN orgs o ON o.id=t.org_id JOIN countries co ON co.code=o.country_code
-			JOIN activities s ON s.org_id=t.org_id AND s.deleted_at IS NULL AND s.status='done' AND s.chem->>'product_id' = $2::text
-			WHERE t.org_id=$1 AND t.deleted_at IS NULL
-			  AND (s.done_at AT TIME ZONE co.timezone)::date BETWEEN $3::date AND $4::date
-			  AND (s.done_at AT TIME ZONE co.timezone)::date <= t.date AND `+overlap+sc+` LIMIT 1000`,
-			append([]any{org, pid.String(), from, to}, sargs...)...)
-	default:
+	if c.Query("lot_id") == "" {
 		return validation(map[string]string{"lot_id": "required"})
 	}
+	id, err := uuid.Parse(c.Query("lot_id"))
 	if err != nil {
+		return httpx.ErrNotFound
+	}
+	if _, err := m.fetchLot(c, m.d.DB, id); err != nil {
+		return err
+	}
+	if err := queryIDs(c, m, &lotIDs, `WITH RECURSIVE down AS (SELECT id, 0 AS depth FROM lots WHERE id=$1 AND org_id=$2
+		UNION SELECT l.id, down.depth+1 FROM lots l JOIN down ON down.id = ANY(l.parent_ids) WHERE l.org_id=$2 AND l.deleted_at IS NULL AND down.depth < 20)
+		SELECT id FROM down`, id, org); err != nil {
 		return err
 	}
 	if lotIDs == nil {

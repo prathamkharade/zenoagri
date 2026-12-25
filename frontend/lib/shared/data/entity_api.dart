@@ -8,6 +8,7 @@ import '../../core/network/api_exception.dart';
 import '../../core/offline/outbox.dart';
 import '../../core/pagination/paged.dart';
 import '../../core/storage/local_cache.dart';
+import '../widgets/confirm.dart';
 import '../widgets/paged_list_view.dart';
 import '../widgets/record_form.dart';
 
@@ -81,6 +82,7 @@ class EntityApi {
       _call('POST', path, {'id': const Uuid().v7(), ...body});
   Future<Map<String, dynamic>> patch(String path, int version, Map<String, dynamic> body) =>
       _call('PATCH', path, {...body, 'version': version});
+  Future<Map<String, dynamic>> patchAt(String path, Map<String, dynamic> body) => _call('PATCH', path, body);
   Future<Map<String, dynamic>> put(String path, Map<String, dynamic> body) => _call('PUT', path, body);
   Future<void> delete(String path) => _call('DELETE', path);
 
@@ -239,6 +241,57 @@ Future<bool> editEntity(
     } else {
       if (body.isEmpty) return false;
       await api.patch('$base/${row.id}', row.version, body);
+    }
+    return true;
+  } catch (e) {
+    if (context.mounted) showError(context, ApiException.from(e).message);
+    return false;
+  }
+}
+
+/// Corrects one record at [path] through [showRecordForm]: only what changed is sent (a cleared field as null), or the
+/// body [transform] makes of it. True when saved; with [offline], queued on this device counts too.
+Future<bool> patchRow(
+  BuildContext context,
+  WidgetRef ref, {
+  required String path,
+  required String title,
+  required List<FieldSpec> fields,
+  required Map<String, dynamic> row,
+  String keyPrefix = 'form',
+  Map<String, dynamic> Function(Map<String, dynamic> body)? transform,
+  bool offline = false,
+}) async {
+  final body = await showRecordForm(context, title: title, fields: fields, initial: row, keyPrefix: keyPrefix);
+  if (body == null || body.isEmpty || !context.mounted) return false;
+  try {
+    final api = ref.read(entityApiProvider);
+    final out = {...(transform?.call(body) ?? body), if (row['version'] is int) 'version': row['version']};
+    final res = offline ? await api.send('PATCH', path, out) : await api.patchAt(path, out);
+    if (res == null && context.mounted) showSavedOffline(context);
+    return true;
+  } catch (e) {
+    if (context.mounted) showError(context, ApiException.from(e).message);
+    return false;
+  }
+}
+
+/// Asks, then deletes the record at [path]. A refusal ("already sold…") is shown. True when it is gone.
+Future<bool> deleteRow(
+  BuildContext context,
+  WidgetRef ref,
+  String path, {
+  String? title,
+  String? body,
+  bool offline = false,
+}) async {
+  if (!await confirmDelete(context, title: title, body: body) || !context.mounted) return false;
+  try {
+    final api = ref.read(entityApiProvider);
+    if (offline) {
+      if (await api.send('DELETE', path) == null && context.mounted) showSavedOffline(context);
+    } else {
+      await api.delete(path);
     }
     return true;
   } catch (e) {

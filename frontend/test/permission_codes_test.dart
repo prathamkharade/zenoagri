@@ -6,13 +6,13 @@ import 'package:flutter_test/flutter_test.dart';
 
 Set<String> _serverCodes() {
   final src = File('../backend/internal/platform/perm/registry.go').readAsStringSync();
-  const crud = ['view', 'create', 'edit', 'delete', 'export'];
-  const crudApp = ['view', 'create', 'edit', 'delete', 'approve', 'export'];
+  const crud = ['view', 'create', 'edit', 'delete'];
+  const crudExp = [...crud, 'export'];
   final codes = <String>{};
-  for (final m in RegExp(r'\{"([a-z_]+)", "[a-z]+", (crudApp|crud|\[\]string\{([^}]*)\})').allMatches(src)) {
+  for (final m in RegExp(r'\{"([a-z_]+)", "[a-z]+", (crudExp|crud|\[\]string\{([^}]*)\})').allMatches(src)) {
     final actions = switch (m.group(2)) {
       'crud' => crud,
-      'crudApp' => crudApp,
+      'crudExp' => crudExp,
       _ => [for (final a in m.group(3)!.split(',')) a.trim().toLowerCase()],
     };
     for (final a in actions) {
@@ -25,7 +25,7 @@ Set<String> _serverCodes() {
 void main() {
   test('every permission code used in lib/ exists on the server', () {
     final server = _serverCodes();
-    expect(server.length, greaterThan(150), reason: 'registry parsed');
+    expect(server.length, greaterThan(140), reason: 'registry parsed');
     final code = RegExp(r"'([a-z_]+\.(?:view|create|edit|delete|approve|export))'");
     final unknown = <String>{};
     var used = 0;

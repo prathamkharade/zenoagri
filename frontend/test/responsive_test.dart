@@ -82,6 +82,7 @@ import 'package:app/features/team/data/team_repository.dart';
 import 'package:app/features/team/presentation/org_settings_dialog.dart';
 import 'package:app/features/team/presentation/role_page.dart';
 import 'package:app/features/team/presentation/team_page.dart';
+import 'package:app/features/team/presentation/workers_tab.dart';
 import 'package:app/features/work/data/work_repository.dart';
 import 'package:app/features/work/presentation/batch_page.dart';
 import 'package:app/features/work/presentation/nursery_page.dart' show NurseryPage, nurseryBatchProvider;
@@ -163,7 +164,7 @@ class _Work extends WorkRepository {
   @override
   Future<TodayData> today() async => TodayData.fromJson({
     'date': '2026-12-06',
-    'overdue': [_task('a1', chem: {'product_id': 'c1'}), _task('a2')],
+    'overdue': [_task('a1', chem: {'ppe_confirmed': true}), _task('a2')],
     'due_today': [_task('a3')],
     'open_observations': 12,
   });
@@ -283,7 +284,7 @@ class _Attachments extends AttachmentsRepository {
   _Attachments() : super(Dio());
   @override
   Future<List<Map<String, dynamic>>> list(String entity, String id) async => [
-    {'id': 'at1', 'name': 'leaf.jpg', 'kind': 'image'},
+    {'id': 'at1', 'name': 'leaf.jpg', 'kind': 'image', 'caption': 'Spots on the lower leaves, north side'},
   ];
 }
 
@@ -302,14 +303,6 @@ class _Farm extends FarmRepository {
   Future<List<Map<String, dynamic>>> lookups(String key) async => [
     {'id': 't-spray', 'code': 'spray', 'labels': {'en': 'Spray', 'hi': 'छिड़काव'}},
     {'id': 't-irr', 'code': 'irrigation', 'labels': {'en': 'Irrigation', 'hi': 'सिंचाई'}},
-  ];
-  @override
-  Future<List<Map<String, dynamic>>> chemProducts() async => [
-    {
-      'id': 'c1',
-      'name': 'Imidacloprid 17.8% SL extra long trade name for testing wrap',
-      'attrs': {'phi_days': 7, 'rei_hours': 24, 'dose_max': 2, 'dose_unit': 'ml/l'},
-    },
   ];
   @override
   Future<int> sync() async => 0;
@@ -333,7 +326,7 @@ class _Farm extends FarmRepository {
   // M10c-B6
   @override
   Future<Map<String, dynamic>> plant(String id) async =>
-      {'id': id, 'code': 'NO-B1-F1-P1-R02-004', 'status': 'alive', 'planted_on': '2019-07-15', 'health': 3};
+      {'id': id, 'code': 'NO-B1-F1-P1-R02-004', 'kind': 'tree', 'version': 1, 'status': 'alive', 'planted_on': '2019-07-15', 'health': 3};
   @override
   Future<Map<String, dynamic>> plantPage(String id) async => {
     'timeline': [
@@ -442,7 +435,11 @@ class _Money extends MoneyRepository {
           MoneyRow({'id': 'e3', 'kind': 'repayment', 'date': '2026-12-04', 'amount': 2000, 'effect': -2000, 'status': 'posted',
             'reversed_by': 'e4', 'settled_by': 'e5'}),
         ],
-        '/v1/attendance' => [MoneyRow({'id': 'a1', 'person_id': 'w1', 'status': 'half'})],
+        '/v1/attendance' => [
+          for (final (i, st) in ['present', 'half', 'absent', 'leave', 'off'].indexed)
+            MoneyRow({'id': 'a$i', 'person_id': 'w1', 'status': st,
+              'date': '${q.filters['date][gte']?.substring(0, 8) ?? '2026-12-'}0${i + 1}'}),
+        ],
         '/v1/payments' => [
           MoneyRow({'id': 'pay1', 'party_name': 'Shri Ganesh Agro Kendra and Fertiliser Depot', 'direction': 'out', 'method': 'cheque',
             'amount': 1234567.5, 'date': '2026-12-06', 'status': 'pending', 'allocations': [{}, {}]}),
@@ -454,7 +451,9 @@ class _Money extends MoneyRepository {
         _ => [MoneyRow({'id': 'x1', 'date': '2026-12-06', 'category': 'c1', 'amount': 1234567.5, 'status': 'pending', 'notes': _long})],
       });
   @override
-  Future<MoneyRow> get(String path) async => _person;
+  Future<MoneyRow> get(String path) async => path == '/v1/attendance-roster'
+      ? MoneyRow({'items': [{'id': 'w1', 'name': 'Rameshwar Prasad Vishwakarma', 'active': true}, {'id': 'w2', 'name': _long, 'active': false}]})
+      : _person;
   @override
   Future<Map<String, dynamic>> getJson(String path, [Map<String, dynamic>? params]) async => switch (path) {
     '/v1/parties' => {'items': [{'id': 'pa1', 'name': 'Shri Ganesh Agro Kendra and Fertiliser Depot, Nashik'}]},
@@ -525,7 +524,7 @@ class _Assets extends AssetsRepository {
   Future<Map<String, dynamic>> weather() async => {
     'farm_id': 'f1',
     'days': [
-      {'date': '2026-12-06', 'tmin': 21.5, 'tmax': 33, 'rain_mm': 12.5, 'source': 'manual'},
+      {'id': 'wd1', 'date': '2026-12-06', 'tmin': 21.5, 'tmax': 33, 'rain_mm': 12.5, 'source': 'manual'},
       {'date': '2026-12-05', 'tmin': 20, 'tmax': 32, 'rain_mm': 0, 'source': 'api'},
     ],
     'forecast': [
@@ -631,6 +630,13 @@ class _Harvest extends HarvestRepository {
             ]},
           ],
         }
+      : path.endsWith('/moves')
+      ? {
+          'items': [
+            {'id': 'mv1', 'kind': 'split', 'qty': 1234.5, 'date': '2026-12-06', 'to_lot_code': 'L261206-001-12-3', 'notes': _long},
+            {'id': 'mv2', 'kind': 'store', 'date': '2026-12-07', 'store_id': 'st1', 'store_name': 'Main store near the pump house', 'notes': ''},
+          ],
+        }
       : path == '/v1/sale-complaints'
       ? {'items': [{'id': 'k1', 'kind': 'residue', 'status': 'open', 'date': '2026-12-07', 'lot_code': 'L261206-001-12', 'details': _long, 'version': 1}]}
       : {'id': 's1', 'party_name': 'Shri Ganesh Fruit Commission Agents, Vashi APMC', 'date': '2026-12-06', 'status': 'confirmed',
@@ -640,7 +646,7 @@ class _Harvest extends HarvestRepository {
             {'id': 'sl1', 'lot_id': 'l1', 'lot_code': 'L261206-001-12', 'qty': 1234.5, 'unit': 'quintal', 'price': 12345.5, 'amount': 15240019.75,
               'crop_name': 'Mango Alphonso (Hapus)'},
           ],
-          'returns': [{'date': '2026-12-07', 'qty': 12.5, 'credit': 500, 'restock': false, 'reason': _long}]};
+          'returns': [{'id': 'sr1', 'sale_line_id': 'sl1', 'refund': 250, 'date': '2026-12-07', 'qty': 12.5, 'credit': 500, 'restock': false, 'reason': _long}]};
   @override
   Future<List<HarvestOption>> buyers() async =>
       const [HarvestOption('b1', 'Shri Ganesh Fruit Commission Agents, Vashi APMC, Navi Mumbai')];
@@ -656,11 +662,11 @@ class _Harvest extends HarvestRepository {
       {'label': 'North orchard / B1 / F1 / P2', 'plot_id': 'y'},
     ],
     'parents': [{'code': 'L261206-001'}],
-    'chemicals': [
-      {'activity_id': 'c1', 'product': 'Imidacloprid 17.8% SL $_long', 'sprayed_on': '2026-12-04', 'phi_days': 7,
-        'safe_from': '2026-12-11', 'within_phi': true, 'place': 'North orchard / B1 / F1', 'applicator': 'Rameshwar Prasad Vishwakarma'},
+    'sprays': [
+      {'activity_id': 'c1', 'title': _long, 'sprayed_on': '2026-12-04', 'place': 'North orchard / B1 / F1',
+        'items': [{'name': 'Imidacloprid 17.8% SL $_long', 'qty': 1234.5, 'unit': 'l'}], 'applicator': 'Rameshwar Prasad Vishwakarma'},
     ],
-    'people': [{'name': 'Rameshwar Prasad Vishwakarma', 'roles': ['applied_chemical', 'harvested', 'recorded_lot']}],
+    'people': [{'name': 'Rameshwar Prasad Vishwakarma', 'roles': ['sprayed', 'harvested', 'recorded_lot']}],
     'children': [],
     'sales': [{'party_name': 'Shri Ganesh Fruit Commission Agents', 'date': '2026-12-06', 'lot_code': 'L261206-001-12',
       'qty': 1234.5, 'unit': 'quintal', 'status': 'confirmed'}],
@@ -891,6 +897,11 @@ class _Trips extends TripsRepository {
       {'id': 'o$i', 'name': '$_haulLong $i', 'code': 'LOT-2026-12-1$i', 'qty_left': 12345.5, 'unit': 'kg', 'crop_name': 'Grapes', 'version': 1},
   ];
   @override
+  Future<List<Map<String, dynamic>>> readings(String id) async => [
+    for (var i = 0; i < 12; i++)
+      {'id': 'rd$i', 'ts': '2026-12-11T0${i % 9}:00:00Z', 'value': 9.5 + i, 'source': i == 0 ? 'sensor' : 'manual', 'meter_id': 'm1'},
+  ];
+  @override
   Future<Map<String, dynamic>> sale(String id) async => {
     'id': 's1', 'party_id': 'o1', 'party_name': '$_haulLong 1',
     'lines': [
@@ -1056,7 +1067,11 @@ Future<void> _pump(WidgetTester t, Size size, Widget page, {double scale = 1, St
 
 
 
-void main() {
+void main() => screenMatrix();
+
+/// Every screen × size × text, or only slice [part] of [of] (tool/test_all.sh runs the slices side by side).
+void screenMatrix([int part = 0, int of = 1]) {
+  var n = 0;
   setUpAll(() async {
     dotenv.loadFromString(envString: 'APP_NAME=ZenoAgri\nAPI_BASE_URL=http://localhost:8080');
     await LocalCache.initAt(Directory.systemTemp.createTempSync('resp').path);
@@ -1113,8 +1128,14 @@ void main() {
     'Team: roles': () => const TeamPage(),
     'Add member dialog + password': () => const TeamPage(),
     'Member sheet': () => const TeamPage(),
+    'Team: workers': () => const TeamPage(initialTab: 'workers'),
+    'Team: delete worker dialog': () => const TeamPage(initialTab: 'workers'),
+    'Team: worker record': () => const WorkerRecordPage(personId: 'w1'),
+    'Team: attendance calendar': () => const TeamPage(initialTab: 'attendance'),
+    'Edit sale': () => const SaleFormPage(sale: {'id': 's1', 'date': '2026-12-06', 'version': 1, 'discount': 12, 'paid': 0, 'party_id': 'b1',
+          'lines': [{'lot_id': 'l1', 'qty': 12.5, 'price': 1234.5}]}),
     'Role editor': () => const RolePage(roleId: 'r1'),
-    'Worker edit dialog': () => const WorkerPage(personId: 'w1'),
+    'Worker edit dialog': () => const WorkerRecordPage(personId: 'w1'),
     'Pay wages dialogs': () => const WorkerPage(personId: 'w1'),
     'Farm settings dialog': () => const _SettingsHost(),
     'Notifications': () => const NotificationsPage(),
@@ -1183,7 +1204,6 @@ void main() {
     'Vendor clouds': () => const VendorConnectionsPage(),
     // M10c-B10
     'Recall (lot)': () => const RecallPage(lotId: 'l1', code: 'L261206-001-12'),
-    'Recall (product)': () => const RecallPage(),
     // M12-B1 livestock
     'Animals tab': () => const LivestockPage(),
     'Animals tab: groups': () => const LivestockPage(),
@@ -1246,6 +1266,7 @@ void main() {
     'Trips: reading dialog': () => const TripPage(tripId: 'tr1'),
     'Trips: add lot': () => const TripPage(tripId: 'tr1'),
     'Trips: attach logger': () => const TripPage(tripId: 'tr1'),
+    for (final e in _m16.entries) e.key: e.value.page,
     // M10c-B9: the last two pages outside the matrix
     'Settings': () => const SettingsPage(),
     'Files': () => const MediaPage(),
@@ -1259,8 +1280,10 @@ void main() {
         (1.3, 'hi', false),
         if (_darkSizes.contains(s.key)) (1.0, 'en', true),
       ]) {
+        if (n++ % of != part) continue;
         testWidgets('${p.key} · ${s.key} · text ×$scale · $lang${dark ? ' · dark' : ''}', (t) async {
           await _pump(t, s.value, p.value(), scale: scale, lang: lang, dark: dark);
+          if (_m16[p.key] case final m?) await _drive(t, m.taps, m.reach);
           if (p.key.startsWith('Books')) await _books(t, p.key.substring(7));
           if (p.key.startsWith('Loans')) await _loans(t, p.key.substring(7));
           if (p.key.startsWith('Procure')) await _procure(t, p.key.substring(9));
@@ -1270,14 +1293,6 @@ void main() {
             await t.tap(find.byKey(const Key('record-type')));
             await t.pumpAndSettle();
             await t.tap(find.text(lang == 'hi' ? 'छिड़काव' : 'Spray').last);
-            await t.pumpAndSettle();
-            expect(find.byKey(const Key('record-product')), findsOneWidget);
-            await t.ensureVisible(find.byKey(const Key('record-product')));
-            await t.pumpAndSettle();
-            expect(find.byKey(const Key('record-product')).hitTestable(), findsOneWidget, reason: 'product reachable');
-            await t.tap(find.byKey(const Key('record-product')));
-            await t.pumpAndSettle();
-            await t.tap(find.textContaining('Imidacloprid').last);
             await t.pumpAndSettle();
             await t.scrollUntilVisible(
               find.byKey(const Key('record-ppe')),
@@ -1322,16 +1337,19 @@ void main() {
             }
           }
           if (p.key == 'Team: roles') {
-            await t.ensureVisible(find.byType(Tab).at(1));
+            await t.ensureVisible(find.byKey(const Key('team-tab-roles')));
             await t.pumpAndSettle();
-            await t.tap(find.byType(Tab).at(1));
+            await t.tap(find.byKey(const Key('team-tab-roles')));
             await t.pumpAndSettle();
             expect(find.byKey(const Key('team-add-role')).hitTestable(), findsOneWidget);
           }
           if (p.key == 'Add member dialog + password') {
             await t.tap(find.byKey(const Key('team-add-member')));
             await t.pumpAndSettle();
-            await t.enterText(find.byKey(const Key('member-name')), 'Rameshwar Prasad Vishwakarma');
+            await t.tap(find.byKey(const Key('member-worker')));
+            await t.pumpAndSettle();
+            await t.tap(find.textContaining('Rameshwar').last);
+            await t.pumpAndSettle();
             await t.enterText(find.byKey(const Key('member-login')), 'rameshwar');
             await t.ensureVisible(find.byKey(const Key('member-role')));
             await t.pumpAndSettle();
@@ -1356,9 +1374,39 @@ void main() {
             await t.pumpAndSettle();
             await t.tap(find.byKey(const Key('member-Ravi')));
             await t.pumpAndSettle();
-            await t.ensureVisible(find.byKey(const Key('member-sheet-remove')));
+            await t.scrollUntilVisible(
+              find.byKey(const Key('member-active')),
+              100,
+              scrollable: find.descendant(of: find.byType(rf.RecordForm), matching: find.byType(Scrollable)).first,
+            );
+            expect(find.byKey(const Key('member-save')).hitTestable(), findsOneWidget);
+          }
+          if (p.key == 'Team: worker record') {
+            expect(find.byKey(const Key('worker-attendance')).hitTestable(), findsOneWidget);
+            expect(find.byKey(const Key('worker-delete')).hitTestable(), findsOneWidget);
+          }
+          if (p.key == 'Team: delete worker dialog') {
+            final menu = find.byKey(const Key('worker-menu-Rameshwar Prasad Vishwakarma'));
+            await t.scrollUntilVisible(menu, 60, scrollable: find.descendant(of: find.byType(CustomScrollView), matching: find.byType(Scrollable)).first);
+            await t.ensureVisible(menu);
             await t.pumpAndSettle();
-            expect(find.byKey(const Key('member-sheet-remove')).hitTestable(), findsOneWidget);
+            await t.tap(menu);
+            await t.pumpAndSettle();
+            await t.tap(find.byKey(const Key('menu-delete')));
+            await t.pumpAndSettle();
+            expect(find.byKey(const Key('confirm-ok')).hitTestable(), findsOneWidget);
+          }
+          if (p.key == 'Team: attendance calendar') {
+            await t.tap(find.byIcon(Icons.calendar_month_outlined));
+            await t.pumpAndSettle();
+            await t.tap(find.byKey(const Key('att-prev')));
+            await t.pumpAndSettle();
+            await t.scrollUntilVisible(find.byKey(const Key('att-total-off')), 80, scrollable: find.descendant(of: find.byKey(const Key('att-calendar')), matching: find.byType(Scrollable)).first);
+            await t.ensureVisible(find.byKey(const Key('att-day-15')));
+            await t.pumpAndSettle();
+            await t.tap(find.byKey(const Key('att-day-15')));
+            await t.pumpAndSettle();
+            expect(find.byKey(const Key('att-pick-present')).hitTestable(), findsOneWidget);
           }
           if (p.key == 'Role editor') {
             final list = find.descendant(of: find.byType(ListView), matching: find.byType(Scrollable)).first;
@@ -1614,11 +1662,11 @@ void main() {
           }
           if (p.key == 'Lot trace') {
             await t.scrollUntilVisible(
-              find.byKey(const Key('trace-chem-c1')),
+              find.byKey(const Key('trace-spray-c1')),
               100,
               scrollable: find.descendant(of: find.byKey(const Key('trace-list')), matching: find.byType(Scrollable)).first,
             );
-            expect(find.byKey(const Key('trace-chem-c1')), findsOneWidget);
+            expect(find.byKey(const Key('trace-spray-c1')), findsOneWidget);
           }
           if (p.key == 'Attendance') {
             expect(find.byKey(const Key('att-save')).hitTestable(), findsOneWidget);
@@ -1753,7 +1801,7 @@ void main() {
               await reach('nursery-NUR26-0042');
               await reach('work-new-nursery');
             case 'Nursery page':
-              for (final k in ['nursery-stat-alive', 'nursery-unit-cost', 'nursery-log-transplanted-nl3', 'nursery-undo-nl3', 'nursery-record']) {
+              for (final k in ['nursery-stat-alive', 'nursery-unit-cost', 'nursery-log-transplanted-nl3', 'nursery-log-menu-nl3', 'nursery-record']) {
                 await reach(k);
               }
               await tapKey('nursery-record');
@@ -1912,11 +1960,15 @@ void main() {
               }
             case 'Lot actions: merge dialog':
               await tapKey('lot-actions');
+              await t.ensureVisible(find.text(lang == 'hi' ? 'लॉट मिलाएँ' : 'Merge lots').last); // the menu scrolls on a phone on its side
+              await t.pumpAndSettle();
               await t.tap(find.text(lang == 'hi' ? 'लॉट मिलाएँ' : 'Merge lots').last);
               await t.pumpAndSettle();
               await reach('merge-save');
             case 'Lot label with QR':
               await tapKey('lot-actions');
+              await t.ensureVisible(find.text(lang == 'hi' ? 'लेबल' : 'Label').last); // the menu scrolls on a phone on its side
+              await t.pumpAndSettle();
               await t.tap(find.text(lang == 'hi' ? 'लेबल' : 'Label').last);
               await t.pumpAndSettle();
               await reach('lot-qr');
@@ -2414,6 +2466,7 @@ class _Entity extends EntityApi {
       const [('o1', _long)];
   @override
   Future<List<Map<String, dynamic>>> rows(String path) async => switch (Uri.parse(path).path) {
+    '/v1/people' => [{'id': 'w1', 'name': 'Rameshwar Prasad Vishwakarma'}],
     '/v1/farms' => [{'id': 'fm1', 'name': _long}, {'id': 'fm2', 'name': 'Second farm'}],
     '/v1/blocks' => [{'id': 'bl1', 'name': _long}],
     '/v1/fields' => [{'id': 'fl1', 'block_id': 'bl1', 'name': _long}],
@@ -2471,8 +2524,8 @@ Future<void> _books(WidgetTester t, String what) async {
     case 'journal entry':
       await tab('journal');
       await tap(find.byKey(const Key('journal-J26-00000')));
-      await reach(find.byKey(const Key('journal-reverse')));
-      expect(find.byKey(const Key('journal-reverse')).hitTestable(), findsOneWidget);
+      await reach(find.byKey(const Key('journal-delete')));
+      expect(find.byKey(const Key('journal-delete')).hitTestable(), findsOneWidget);
     case 'new journal':
       await tab('journal');
       await tap(find.byKey(const Key('books-add-journal')));
@@ -2666,5 +2719,121 @@ Future<void> _trips(WidgetTester t, String what) async {
     case 'attach logger':
       await tapAt(find.byKey(const Key('trip-attach-logger')));
       await reach(find.byKey(const Key('trip-device-o2')));
+  }
+}
+
+// M16: edit and delete on every record. Each entry opens its page, taps its way to the form and checks the form's last
+// field and its save button can be reached.
+final _m16 = <String, ({Widget Function() page, List<String> taps, List<String> reach})>{
+  'M16: lot moves': (
+    page: () => const LotTracePage(lotId: 'l1', code: 'L261206-001-12'),
+    taps: ['lot-move-menu-split', 'menu-edit'],
+    reach: ['lotmove-notes', 'lotmove-save'],
+  ),
+  'M16: return': (
+    page: () => const SalePage(saleId: 's1'),
+    taps: ['return-menu-sr1', 'menu-edit'],
+    reach: ['return-qty', 'return-credit', 'return-reason', 'return-save'],
+  ),
+  'M16: plant': (
+    page: () => const PlantPage(plantId: 'pl1', code: 'NO-B1-F1-P1-R02-004'),
+    taps: ['plant-menu', 'menu-edit'],
+    reach: ['plant-status', 'plant-notes', 'plant-save'],
+  ),
+  'M16: goods receipt': (
+    page: () => const PurchasePage(purchaseId: 'p1'),
+    taps: ['receipt-menu-GRN26-001', 'menu-edit'],
+    reach: ['grn-recv-0', 'grn-rej-2', 'grn-save'],
+  ),
+  'M16: journal': (
+    page: () => const BooksPage(),
+    taps: ['books-tab-journal', 'journal-J26-00000', 'journal-edit'],
+    reach: ['journal-narration', 'journal-add-line', 'journal-save'],
+  ),
+  'M16: accounting year': (
+    page: () => const BooksPage(),
+    taps: ['books-tab-periods', 'period-menu-FY 2026-27', 'menu-edit'],
+    reach: ['period-name', 'period-save'],
+  ),
+  'M16: loan payment': (
+    page: () => const LoanPage(loanId: 'ln1'),
+    taps: ['loanpay-menu-py2', 'menu-edit'],
+    reach: ['loanpay-amount', 'loanpay-emi', 'loanpay-save'],
+  ),
+  'M16: trip readings': (
+    page: () => const TripPage(tripId: 'tr1'),
+    taps: ['trip-readings', 'trip-reading-menu-rd11', 'menu-edit'],
+    reach: ['reading-value', 'reading-ts', 'reading-save'],
+  ),
+  'M16: meter reading': (
+    page: () => const MeterPage(meterId: 'm1'),
+    taps: ['reading-menu-rd1', 'menu-edit'],
+    reach: ['reading-value', 'reading-ts', 'reading-save'],
+  ),
+  'M16: weather': (
+    page: () => const AssetsPage(initialTab: 'weather'),
+    taps: ['rain-menu-2026-12-06', 'menu-edit'],
+    reach: ['weather-date', 'weather-tmax', 'weather-save'],
+  ),
+  'M16: watering': (
+    page: () => const AssetsPage(initialTab: 'water'),
+    taps: ['irrigation-menu-ir1', 'menu-edit'],
+    reach: ['irrigation-qty', 'irrigation-done_at', 'irrigation-save'],
+  ),
+  'M16: task line': (
+    page: () => const TaskPage(taskId: 'a1'),
+    taps: ['line-menu-labour-lb1', 'menu-edit'],
+    reach: ['line-option', 'line-units', 'line-ok'],
+  ),
+  'M16: photo caption': (
+    page: () => const TaskPage(taskId: 'a1'),
+    taps: ['photo-menu-at1', 'menu-edit'],
+    reach: ['photo-caption', 'photo-caption-save'],
+  ),
+  'M16: nursery entry': (
+    page: () => const NurseryPage(batchId: 'nb1'),
+    taps: ['nursery-log-menu-nl3', 'menu-edit'],
+    reach: ['nlog-qty', 'nlog-notes', 'nlog-save'],
+  ),
+  'M16: rename a file': (
+    page: () => const MediaPage(),
+    taps: ['file-menu-md1', 'menu-edit'],
+    reach: ['file-name', 'file-save'],
+  ),
+  'M16: quote request': (
+    page: () => const RFQPage(rfqId: 'rf1'),
+    taps: ['rfq-delete'],
+    reach: ['confirm-ok'],
+  ),
+};
+
+Future<void> _drive(WidgetTester t, List<String> taps, List<String> keys) async {
+  Future<Finder> show(String k) async {
+    final f = find.byKey(Key(k));
+    if (f.evaluate().isEmpty) {
+      // the page's (or the open sheet's) own list, not a multi-line text field inside it
+      final lists = find
+          .byType(Scrollable)
+          .evaluate()
+          .where((e) => (e.widget as Scrollable).axisDirection == AxisDirection.down && e.findAncestorWidgetOfExactType<EditableText>() == null);
+      // moved by its position: a drag that starts on a text field or the photo strip scrolls that instead
+      final pos = ((lists.last as StatefulElement).state as ScrollableState).position;
+      while (f.evaluate().isEmpty && pos.pixels < pos.maxScrollExtent) {
+        pos.jumpTo((pos.pixels + 120).clamp(0, pos.maxScrollExtent));
+        await t.pumpAndSettle();
+      }
+    }
+    await t.ensureVisible(f);
+    await t.pumpAndSettle();
+    expect(f.hitTestable(), findsOneWidget, reason: k);
+    return f;
+  }
+
+  for (final k in taps) {
+    await t.tap(await show(k));
+    await t.pumpAndSettle();
+  }
+  for (final k in keys) {
+    await show(k);
   }
 }

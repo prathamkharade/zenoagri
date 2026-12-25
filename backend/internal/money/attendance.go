@@ -13,11 +13,12 @@ import (
 	"app/internal/platform/history"
 	"app/internal/platform/httpx"
 	"app/internal/platform/listquery"
+	"app/internal/platform/perm"
 )
 
 // Attendance: one row per person per day. Marking is an upsert on (person, date), so an
 // offline replay or a second supervisor marking the same day updates the row instead of
-// failing. PUT /attendance/day marks a whole roster in one request.
+// failing. Fields left out keep what the day already had. PUT /attendance/day marks a whole roster in one request.
 
 var attStatuses = []string{"present", "half", "absent", "leave", "off"}
 
@@ -96,6 +97,15 @@ func (m *Module) upsertAtt(c fiber.Ctx, tx pgx.Tx, in attIn, date string) (uuid.
 	if len(f) > 0 {
 		return uuid.Nil, validation(f)
 	}
+	// Changing a day someone else marked needs attendance.edit; sending the same mark again is no change.
+	if a := perm.FromCtx(c); !a.Can("attendance.edit") {
+		if ok, err := exists(c, tx, `SELECT 1 FROM attendance WHERE person_id=$1 AND date=$2 AND deleted_at IS NULL AND status<>$3
+			AND created_by IS DISTINCT FROM $4`, in.PersonID, date, in.Status, by); err != nil {
+			return uuid.Nil, err
+		} else if ok {
+			return uuid.Nil, httpx.Err(403, "marked_by_other", "Someone else already marked this day. Ask them or a manager to change it.")
+		}
+	}
 	id := in.ID.V
 	if !in.ID.Set || in.ID.Null {
 		id = uuid.Must(uuid.NewV7())
@@ -104,10 +114,13 @@ func (m *Module) upsertAtt(c fiber.Ctx, tx pgx.Tx, in attIn, date string) (uuid.
 	var created bool
 	err := tx.QueryRow(c, `INSERT INTO attendance(id, org_id, person_id, date, status, hours, overtime_h, field_id, shift, notes, created_by, updated_by)
 		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$11)
-		ON CONFLICT (person_id, date) WHERE deleted_at IS NULL DO UPDATE SET status=EXCLUDED.status, hours=EXCLUDED.hours,
-			overtime_h=EXCLUDED.overtime_h, field_id=EXCLUDED.field_id, shift=EXCLUDED.shift, notes=EXCLUDED.notes,
+		ON CONFLICT (person_id, date) WHERE deleted_at IS NULL DO UPDATE SET status=EXCLUDED.status,
+			hours=CASE WHEN $12 THEN EXCLUDED.hours ELSE attendance.hours END, overtime_h=CASE WHEN $13 THEN EXCLUDED.overtime_h ELSE attendance.overtime_h END,
+			field_id=CASE WHEN $14 THEN EXCLUDED.field_id ELSE attendance.field_id END, shift=CASE WHEN $15 THEN EXCLUDED.shift ELSE attendance.shift END,
+			notes=CASE WHEN $16 THEN EXCLUDED.notes ELSE attendance.notes END,
 			updated_by=EXCLUDED.updated_by, version=attendance.version+1
-		RETURNING id, (xmax = 0)`, id, org, in.PersonID, date, in.Status, hours, ot, field, shift, notes, by).Scan(&out, &created)
+		RETURNING id, (xmax = 0)`, id, org, in.PersonID, date, in.Status, hours, ot, field, shift, notes, by,
+		in.Hours.Set, in.OvertimeH.Set, in.FieldID.Set, in.Shift.Set, in.Notes.Set).Scan(&out, &created)
 	if err != nil {
 		return uuid.Nil, err
 	}
@@ -185,4 +198,25 @@ func (m *Module) markDay(c fiber.Ctx) error {
 
 func (m *Module) deleteAttendance(c fiber.Ctx) error {
 	return m.softDelete(c, "attendance", func(tx pgx.Tx, id uuid.UUID) error { return scoped404(c, tx, "attendance", id) })
+}
+
+// attendanceRoster: GET /attendance-roster — id, name and active of every worker the caller may mark, with no phone,
+// wage or balance, so roles that take attendance need no access to the workers' records.
+func (m *Module) attendanceRoster(c fiber.Ctx) error {
+	sc, args := scopeCond(c, "people", 2)
+	rows, err := m.d.DB.Query(c, `SELECT t.id, t.name, t.active FROM people t WHERE t.org_id=$1 AND t.deleted_at IS NULL`+sc+
+		` ORDER BY t.name, t.id LIMIT 2000`, append([]any{httpx.OrgID(c)}, args...)...)
+	if err != nil {
+		return err
+	}
+	type entry struct {
+		ID     uuid.UUID `json:"id"`
+		Name   string    `json:"name"`
+		Active bool      `json:"active"`
+	}
+	items, err := pgx.CollectRows(rows, pgx.RowToStructByPos[entry])
+	if err != nil {
+		return err
+	}
+	return c.JSON(fiber.Map{"items": items})
 }

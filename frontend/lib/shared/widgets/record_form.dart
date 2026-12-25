@@ -6,9 +6,9 @@ import '../../l10n/gen/app_localizations.dart';
 import 'place_picker.dart';
 
 /// What a [FieldSpec] edits. Values go to the API as: text → String, number → num, integer → int,
-/// date → 'YYYY-MM-DD', choice/ref → the option id, refs → list of ids, toggle → bool, lines → list of strings.
+/// date → 'YYYY-MM-DD', dateTime → ISO time (UTC), choice/ref → the option id, refs → list of ids, toggle → bool, lines → list of strings.
 /// place → farm_id, block_id, field_id and plot_id ([PlacePicker]; the spec's own key is only its widget key).
-enum FieldKind { text, multiline, number, integer, date, choice, ref, refs, toggle, lines, place }
+enum FieldKind { text, multiline, number, integer, date, dateTime, choice, ref, refs, toggle, lines, place }
 
 typedef FieldOptions = List<(String, String)>;
 
@@ -48,6 +48,9 @@ class FieldSpec {
   /// With [FieldKind.place] and [required]: how exact the place must be.
   final PlaceLevel level;
 }
+
+String dayTime(DateTime t) =>
+    '${ymd(t)} ${t.hour.toString().padLeft(2, '0')}:${t.minute.toString().padLeft(2, '0')}';
 
 String ymd(DateTime d) => '${d.year}-${d.month.toString().padLeft(2, '0')}-${d.day.toString().padLeft(2, '0')}';
 
@@ -306,6 +309,33 @@ class _RecordFormState extends State<RecordForm> {
             ),
           ),
         );
+      case FieldKind.dateTime:
+        final at = DateTime.tryParse(_values[f.key] as String? ?? '')?.toLocal();
+        return FormField<String>(
+          key: key,
+          validator: (_) => f.required && at == null ? l.required : null,
+          builder: (st) => InputDecorator(
+            decoration: deco.copyWith(errorText: st.errorText),
+            child: InkWell(
+              onTap: () async {
+                final now = DateTime.now();
+                final d = await showDatePicker(
+                  context: context,
+                  initialDate: at ?? now,
+                  firstDate: DateTime(2000),
+                  lastDate: DateTime(now.year, now.month, now.day),
+                );
+                if (d == null || !mounted) return;
+                final t = await showTimePicker(context: context, initialTime: TimeOfDay.fromDateTime(at ?? now));
+                if (t == null || !mounted) return;
+                setState(
+                  () => _values[f.key] = DateTime(d.year, d.month, d.day, t.hour, t.minute).toUtc().toIso8601String(),
+                );
+              },
+              child: Text(at == null ? l.pickDate : dayTime(at)),
+            ),
+          ),
+        );
       case FieldKind.place:
         return FormField<PlaceValue>(
           key: key,
@@ -385,8 +415,7 @@ class _RecordFormState extends State<RecordForm> {
                           child: Text(label, overflow: TextOverflow.ellipsis),
                         ),
                         selected: sel.contains(id),
-                        onSelected: (on) => setState(() => _values[f.key] = on ? [...sel, id] : [...sel]
-                          ..remove(id)),
+                        onSelected: (on) => setState(() => _values[f.key] = on ? [...sel, id] : ([...sel]..remove(id))),
                       ),
                   ],
                 ),

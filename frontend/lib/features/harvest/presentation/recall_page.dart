@@ -6,118 +6,36 @@ import '../../../app/theme/app_theme.dart';
 import '../../../core/network/api_exception.dart';
 import '../../../l10n/gen/app_localizations.dart';
 import '../../../shared/widgets/paged_list_view.dart' show ContentWidth, EmptyState;
-import '../../farm/data/farm_repository.dart';
-import '../../work/presentation/work_fields.dart' show DateTile;
 import '../data/harvest_repository.dart';
 import 'harvest_page.dart' show fmtQty, lotStatusLabel;
 
-String _ymd(DateTime d) => '${d.year}-${d.month.toString().padLeft(2, '0')}-${d.day.toString().padLeft(2, '0')}';
+final _recallProvider = FutureProvider.autoDispose.family<Map<String, dynamic>, String>(
+  (ref, lot) => ref.read(harvestRepositoryProvider).getJson('/v1/recall?lot_id=$lot'),
+);
 
-/// Recall (GET /v1/recall): by lot (that lot and every lot split from it) or by product (lots whose places
-/// got that chemical in a date range before harvest). Shows what is still in store and the buyers who got
-/// each lot, so they can be called. Online; the last answer per query is kept for offline reading.
-class RecallPage extends ConsumerStatefulWidget {
-  const RecallPage({super.key, this.lotId, this.code});
-  final String? lotId;
+/// Recall of a lot (GET /v1/recall): that lot and every lot split from it, what is still in store and the buyers who
+/// got it, so they can be called. Online; the last answer per lot is kept for offline reading.
+class RecallPage extends ConsumerWidget {
+  const RecallPage({super.key, required this.lotId, this.code});
+  final String lotId;
   final String? code;
 
   @override
-  ConsumerState<RecallPage> createState() => _RecallPageState();
-}
-
-class _RecallPageState extends ConsumerState<RecallPage> {
-  List<Map<String, dynamic>> _products = const [];
-  String? _product;
-  DateTime? _from, _to;
-  Future<Map<String, dynamic>>? _result;
-
-  @override
-  void initState() {
-    super.initState();
-    if (widget.lotId != null) {
-      _result = _query('/v1/recall?lot_id=${widget.lotId}');
-    } else {
-      ref
-          .read(farmRepositoryProvider)
-          .chemProducts()
-          .then((v) => mounted ? setState(() => _products = v) : null, onError: (_) {});
-    }
-  }
-
-  Future<Map<String, dynamic>> _query(String path) => ref.read(harvestRepositoryProvider).getJson(path);
-
-  void _find() {
-    if (_product == null) return;
-    final q = [
-      'product_id=$_product',
-      if (_from != null) 'from=${_ymd(_from!)}',
-      if (_to != null) 'to=${_ymd(_to!)}',
-    ].join('&');
-    setState(() {
-      _result = _query('/v1/recall?$q');
-    });
-  }
-
-  @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context, WidgetRef ref) {
     final l = AppLocalizations.of(context);
     return Scaffold(
-      appBar: AppBar(title: Text(widget.code == null ? l.recall : l.recallOf(widget.code!))),
+      appBar: AppBar(title: Text(code == null ? l.recall : l.recallOf(code!))),
       body: ContentWidth(
         child: ListView(
           key: const Key('recall-list'),
           padding: const EdgeInsets.all(Tokens.md),
           children: [
-            if (widget.lotId == null) ...[
-              Text(l.recallByProductHelp, style: Theme.of(context).textTheme.bodySmall),
-              DropdownButtonFormField<String>(
-                key: const Key('recall-product'),
-                initialValue: _product,
-                isExpanded: true,
-                decoration: InputDecoration(labelText: l.product),
-                items: [
-                  for (final p in _products)
-                    DropdownMenuItem(
-                      value: p['id'] as String,
-                      child: Text(p['name'] as String? ?? '', overflow: TextOverflow.ellipsis),
-                    ),
-                ],
-                onChanged: (v) => setState(() => _product = v),
-              ),
-              DateTile(
-                label: l.fromDate,
-                value: _from,
-                onPick: (d) => setState(() => _from = d),
-                onClear: () => setState(() => _from = null),
-              ),
-              DateTile(
-                label: l.toDate,
-                value: _to,
-                onPick: (d) => setState(() => _to = d),
-                onClear: () => setState(() => _to = null),
-              ),
-              Align(
-                alignment: AlignmentDirectional.centerEnd,
-                child: FilledButton.icon(
-                  key: const Key('recall-find'),
-                  onPressed: _product == null ? null : _find,
-                  icon: const Icon(Icons.search),
-                  label: Text(l.findLots),
-                ),
-              ),
-              const Divider(),
-            ],
-            if (_result != null)
-              FutureBuilder<Map<String, dynamic>>(
-                future: _result,
-                builder: (c, s) {
-                  if (s.hasError) {
-                    return EmptyState(icon: Icons.cloud_off_outlined, title: ApiException.from(s.error!).message);
-                  }
-                  if (!s.hasData) return const Center(child: CircularProgressIndicator());
-                  return _Result(s.data!);
-                },
-              ),
+            Text(l.recallHelp, style: Theme.of(context).textTheme.bodySmall),
+            switch (ref.watch(_recallProvider(lotId))) {
+              AsyncValue(:final value?) => _Result(value),
+              AsyncError(:final error) => EmptyState(icon: Icons.cloud_off_outlined, title: ApiException.from(error).message),
+              _ => const Center(child: CircularProgressIndicator()),
+            },
           ],
         ),
       ),

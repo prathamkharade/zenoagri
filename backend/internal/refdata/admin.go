@@ -3,6 +3,7 @@ package refdata
 import (
 	"errors"
 	"regexp"
+	"strconv"
 	"strings"
 
 	"github.com/gofiber/fiber/v3"
@@ -11,6 +12,7 @@ import (
 	"github.com/jackc/pgx/v5/pgconn"
 
 	"app/internal/platform/audit"
+	"app/internal/platform/db"
 	"app/internal/platform/history"
 	"app/internal/platform/httpx"
 	"app/internal/platform/kit"
@@ -32,13 +34,17 @@ func RegisterAdmin(r fiber.Router, d *kit.Deps) {
 	role := httpx.RequireRole("super_admin", "catalog_editor")
 	l := r.Group("/lookups", role)
 	l.Post("/", m.createList)
+	l.Patch("/:key", m.updateList)
+	l.Delete("/:key", m.deleteList)
 	l.Post("/:key/values", m.createValue)
 	v := r.Group("/lookup-values", role)
 	v.Patch("/:id", m.updateValue)
 	v.Post("/:id/merge", m.mergeValue)
+	v.Delete("/:id", m.deleteValue)
 	k := r.Group("/countries", role)
 	k.Post("/", m.createCountry)
 	k.Patch("/:code", m.updateCountry)
+	k.Delete("/:code", m.deleteCountry)
 	g := r.Group("/regions", role)
 	g.Post("/", m.createRegion)
 	g.Patch("/:id", m.updateRegion)
@@ -46,6 +52,7 @@ func RegisterAdmin(r fiber.Router, d *kit.Deps) {
 	u := r.Group("/units", role)
 	u.Post("/", m.createUnit)
 	u.Patch("/:code", m.updateUnit)
+	u.Delete("/:code", m.deleteUnit)
 }
 
 var (
@@ -110,6 +117,210 @@ func (m *adminModule) createList(c fiber.Ctx) error {
 	}
 	m.changed(c, "lookup_list", map[string]any{"key": in.Key})
 	return m.send(c, `SELECT key, names, version FROM lookup_lists WHERE key=$1`, in.Key)
+}
+
+// updateList renames a list; its key is fixed (forms read it).
+func (m *adminModule) updateList(c fiber.Ctx) error {
+	var in struct {
+		Names       map[string]string `json:"names" validate:"required"`
+		Description *string           `json:"description" validate:"omitempty,max=300"`
+	}
+	if err := httpx.Bind(c, &in); err != nil {
+		return err
+	}
+	if err := checkLabels("names", in.Names); err != nil {
+		return err
+	}
+	key := c.Params("key")
+	tag, err := m.d.DB.Exec(c, `UPDATE lookup_lists SET names=$2, description=coalesce($3, description), version=version+1, updated_at=now() WHERE key=$1`,
+		key, in.Names, in.Description)
+	if err != nil {
+		return err
+	}
+	if tag.RowsAffected() == 0 {
+		return httpx.ErrNotFound
+	}
+	m.changed(c, "lookup_list", map[string]any{"key": key})
+	return m.send(c, `SELECT key, names, version, built_in FROM lookup_lists WHERE key=$1`, key)
+}
+
+const mergeOrHide = "Merge it into another value, or deactivate it."
+
+// deleteList removes a list with its values, when no record uses one of them.
+func (m *adminModule) deleteList(c fiber.Ctx) error {
+	key := c.Params("key")
+	tx, err := m.d.DB.Begin(c)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback(c) //nolint:errcheck
+	var builtIn bool
+	err = tx.QueryRow(c, `SELECT built_in FROM lookup_lists WHERE key=$1 FOR UPDATE`, key).Scan(&builtIn)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return httpx.ErrNotFound
+	}
+	if err != nil {
+		return err
+	}
+	if builtIn {
+		return refs.ErrBuiltIn
+	}
+	rows, err := tx.Query(c, `SELECT id, code FROM lookup_values WHERE list_key=$1 ORDER BY sort, code`, key)
+	if err != nil {
+		return err
+	}
+	type value struct {
+		ID   uuid.UUID
+		Code string
+	}
+	values, err := pgx.CollectRows(rows, pgx.RowToStructByPos[value])
+	if err != nil {
+		return err
+	}
+	for _, v := range values {
+		uses, err := refs.InUse(c, tx, refs.Lookup, v.ID, refs.Lookup)
+		if err != nil {
+			return err
+		}
+		if uses != "" {
+			return refs.ErrInUse(uses+" (value "+v.Code+")", "")
+		}
+	}
+	if _, err := tx.Exec(c, `UPDATE lookup_values SET merged_into=NULL WHERE list_key=$1`, key); err != nil {
+		return err
+	}
+	if _, err := tx.Exec(c, `DELETE FROM lookup_values WHERE list_key=$1`, key); err != nil {
+		return inUseRace(err)
+	}
+	if _, err := tx.Exec(c, `DELETE FROM lookup_lists WHERE key=$1`, key); err != nil {
+		return inUseRace(err)
+	}
+	if err := tx.Commit(c); err != nil {
+		return err
+	}
+	m.changed(c, "lookup_list", map[string]any{"key": key, "deleted": true, "values": len(values)})
+	return c.SendStatus(204)
+}
+
+// inUseRace: a record started to use the row between the check and the delete.
+func inUseRace(err error) error {
+	if pgCode(err) == "23503" {
+		return refs.ErrInUse("a record added just now", "")
+	}
+	return err
+}
+
+// deleteValue removes a value no record uses.
+func (m *adminModule) deleteValue(c fiber.Ctx) error {
+	id, err := uuid.Parse(c.Params("id"))
+	if err != nil {
+		return httpx.ErrNotFound
+	}
+	tx, err := m.d.DB.Begin(c)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback(c) //nolint:errcheck
+	var key, code string
+	var builtIn bool
+	err = tx.QueryRow(c, `SELECT list_key, code, built_in FROM lookup_values WHERE id=$1 FOR UPDATE`, id).Scan(&key, &code, &builtIn)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return httpx.ErrNotFound
+	}
+	if err != nil {
+		return err
+	}
+	if builtIn {
+		return refs.ErrBuiltIn
+	}
+	uses, err := refs.InUse(c, tx, refs.Lookup, id)
+	if err != nil {
+		return err
+	}
+	if uses != "" {
+		return refs.ErrInUse(uses, mergeOrHide)
+	}
+	if _, err := tx.Exec(c, `DELETE FROM lookup_values WHERE id=$1`, id); err != nil {
+		return inUseRace(err)
+	}
+	if _, err := tx.Exec(c, `UPDATE lookup_lists SET version=version+1, updated_at=now() WHERE key=$1`, key); err != nil {
+		return err
+	}
+	if err := history.Record(c, tx, history.Entry{Entity: "lookup_values", EntityID: id, Op: "delete", By: httpx.UserID(c),
+		Diff: map[string]any{"list": key, "code": code}}); err != nil {
+		return err
+	}
+	if err := tx.Commit(c); err != nil {
+		return err
+	}
+	m.changed(c, "lookup_value", map[string]any{"list": key, "code": code, "deleted": true})
+	return c.SendStatus(204)
+}
+
+// deleteCountry: a country without states, units or farm accounts.
+func (m *adminModule) deleteCountry(c fiber.Ctx) error {
+	return m.deleteCoded(c, "countries", "country", "", func(q db.Querier, code string) (string, error) { return "", nil })
+}
+
+// deleteUnit: a unit no record, country default or farm setting uses.
+func (m *adminModule) deleteUnit(c fiber.Ctx) error {
+	return m.deleteCoded(c, "units", "unit", "Deactivate it instead.", func(q db.Querier, code string) (string, error) {
+		var k, o, r int
+		err := q.QueryRow(c, `SELECT (SELECT count(*) FROM countries WHERE $1 IN (default_area_unit, weight_unit, volume_unit)),
+			(SELECT count(*) FROM orgs WHERE overrides->>'area_unit' = $1),
+			(SELECT count(*) FROM schedules WHERE ration @> jsonb_build_array(jsonb_build_object('unit', $1::text)))
+			+ (SELECT count(*) FROM meters WHERE unit = $1)`, code).Scan(&k, &o, &r)
+		switch {
+		case err != nil:
+			return "", err
+		case k > 0:
+			return strconv.Itoa(k) + " countries as their default", nil
+		case o > 0:
+			return strconv.Itoa(o) + " farm accounts as their area unit", nil
+		case r > 0:
+			return strconv.Itoa(r) + " schedules or meters", nil
+		}
+		return "", nil
+	})
+}
+
+// deleteCoded removes a country or unit (code as key) nothing uses; more finds uses that are no foreign key.
+func (m *adminModule) deleteCoded(c fiber.Ctx, table, what, instead string, more func(db.Querier, string) (string, error)) error {
+	code := c.Params("code")
+	tx, err := m.d.DB.Begin(c)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback(c) //nolint:errcheck
+	var builtIn bool
+	err = tx.QueryRow(c, `SELECT coalesce((to_jsonb(t)->>'built_in')::boolean, false) FROM `+table+` t WHERE code=$1 FOR UPDATE`, code).Scan(&builtIn)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return httpx.ErrNotFound
+	}
+	if err != nil {
+		return err
+	}
+	if builtIn {
+		return refs.ErrBuiltIn
+	}
+	uses, err := refs.InUse(c, tx, table, code)
+	if err == nil && uses == "" {
+		uses, err = more(tx, code)
+	}
+	if err != nil {
+		return err
+	}
+	if uses != "" {
+		return refs.ErrInUse(uses, instead)
+	}
+	if _, err := tx.Exec(c, `DELETE FROM `+table+` WHERE code=$1`, code); err != nil {
+		return inUseRace(err)
+	}
+	if err := tx.Commit(c); err != nil {
+		return err
+	}
+	m.changed(c, what, map[string]any{"code": code, "deleted": true})
+	return c.SendStatus(204)
 }
 
 type valueInput struct {
@@ -451,7 +662,7 @@ func (m *adminModule) updateRegion(c fiber.Ctx) error {
 	return m.send(c, `SELECT id::text AS id, parent_id::text AS parent_id, level, code, name, names FROM regions WHERE id=$1`, id)
 }
 
-// deleteRegion removes a region nothing points at (no districts, farms, orgs or local units); else 409 region_in_use.
+// deleteRegion removes a region nothing points at (no districts, farms, orgs or local units); else 409 in_use naming them.
 func (m *adminModule) deleteRegion(c fiber.Ctx) error {
 	id, err := uuid.Parse(c.Params("id"))
 	if err != nil {
@@ -459,7 +670,10 @@ func (m *adminModule) deleteRegion(c fiber.Ctx) error {
 	}
 	tag, err := m.d.DB.Exec(c, `DELETE FROM regions WHERE id=$1`, id)
 	if pgCode(err) == "23503" {
-		return httpx.Err(409, "region_in_use", "Districts, farms or units still use this region")
+		if uses, uerr := refs.InUse(c, m.d.DB, "regions", id); uerr == nil && uses != "" {
+			return refs.ErrInUse(uses, "")
+		}
+		return inUseRace(err)
 	}
 	if err != nil {
 		return err

@@ -6,6 +6,7 @@ import (
 	"errors"
 	"math"
 	"slices"
+	"strconv"
 
 	"github.com/gofiber/fiber/v3"
 	"github.com/google/uuid"
@@ -71,10 +72,12 @@ type returnIn struct {
 	Date       opt[string] `json:"date"`
 	// Refund pays back, as an outgoing payment linked to the return, the part of the credit the buyer
 	// already paid. Without it a credit cannot be more than the buyer still owes.
-	Refund *struct {
-		Method opt[string] `json:"method"`
-		Ref    opt[string] `json:"ref"`
-	} `json:"refund"`
+	Refund *refundIn `json:"refund"`
+}
+
+type refundIn struct {
+	Method opt[string] `json:"method"`
+	Ref    opt[string] `json:"ref"`
 }
 
 // createReturn records goods a buyer sent back on a confirmed or paid sale. Restocked goods go
@@ -90,11 +93,39 @@ func (m *Module) createReturn(c fiber.Ctx) error {
 	if err := c.Bind().Body(&in); err != nil {
 		return bad()
 	}
+	v, err := m.checkReturn(c, &in, true)
+	if err != nil {
+		return err
+	}
+	return m.tx(c, 201, func(tx pgx.Tx) (json.RawMessage, error) {
+		if err := returnableSale(c, tx, id); err != nil {
+			return nil, err
+		}
+		if err := postReturn(c, tx, id, nil, true, in, v); err != nil {
+			return nil, err
+		}
+		return m.fetchSale(c, tx, id)
+	})
+}
+
+// returnableSale locks the sale; only a confirmed or paid one has returns.
+func returnableSale(c fiber.Ctx, tx pgx.Tx, id uuid.UUID) error {
+	var status string
+	if _, err := lock(c, tx, "sales", id, &status); err != nil {
+		return err
+	}
+	if status != "confirmed" && status != "paid" {
+		return httpx.Err(409, "not_returnable", "Only a confirmed or paid sale can take a return")
+	}
+	return nil
+}
+
+// checkReturn validates a return's own fields (date and reason end in the result).
+func (m *Module) checkReturn(c fiber.Ctx, in *returnIn, creating bool) (map[string]any, error) {
 	a := perm.FromCtx(c)
 	if !a.SeeMoney && in.Credit != 0 {
-		return httpx.Err(403, "forbidden", "You cannot record money")
+		return nil, httpx.Err(403, "forbidden", "You cannot record money")
 	}
-	org, by := httpx.OrgID(c), httpx.UserID(c)
 	f, v := map[string]string{}, map[string]any{}
 	if in.Qty <= 0 || math.IsInf(in.Qty, 0) || math.IsNaN(in.Qty) || in.Qty > 1e12 {
 		f["qty"] = "invalid"
@@ -102,9 +133,9 @@ func (m *Module) createReturn(c fiber.Ctx) error {
 	if in.Credit < 0 || math.IsInf(in.Credit, 0) || math.IsNaN(in.Credit) || in.Credit > 1e12 {
 		f["credit"] = "invalid"
 	}
-	credit := math.Round(in.Credit*100) / 100
-	if err := dateField(c, m.d.DB, in.Date, true, "date", f, v); err != nil {
-		return err
+	in.Credit = math.Round(in.Credit*100) / 100
+	if err := dateField(c, m.d.DB, in.Date, creating, "date", f, v); err != nil {
+		return nil, err
 	}
 	text(in.Reason, "reason", 500, f, v)
 	if in.Refund != nil {
@@ -116,96 +147,269 @@ func (m *Module) createReturn(c fiber.Ctx) error {
 		}
 	}
 	if len(f) > 0 {
-		return validation(f)
+		return nil, validation(f)
 	}
+	return v, nil
+}
+
+// postReturn books a return on a locked sale. redo = the id of a return being corrected (it was undone just before);
+// goods = false when the correction leaves the goods alone (only money or words changed), so lots and stock stay.
+func postReturn(c fiber.Ctx, tx pgx.Tx, id uuid.UUID, redo *uuid.UUID, goods bool, in returnIn, v map[string]any) error {
+	org, by, credit := httpx.OrgID(c), httpx.UserID(c), in.Credit
 	restock := in.Restock == nil || *in.Restock
-	return m.tx(c, 201, func(tx pgx.Tx) (json.RawMessage, error) {
-		var status string
-		if _, err := lock(c, tx, "sales", id, &status); err != nil {
+	var lot uuid.UUID
+	var party *uuid.UUID
+	var lineQty, lineAmount, total, paid, doneQty, doneCredit float64
+	err := tx.QueryRow(c, `SELECT sl.lot_id, s.party_id, sl.qty::float8, sl.amount::float8, s.total::float8, s.paid::float8,
+		coalesce((SELECT sum(qty) FROM sale_returns WHERE sale_line_id=sl.id), 0)::float8,
+		coalesce((SELECT sum(credit) FROM sale_returns WHERE sale_line_id=sl.id), 0)::float8
+		FROM sale_lines sl JOIN sales s ON s.id=sl.sale_id WHERE sl.id=$1 AND sl.sale_id=$2 AND sl.org_id=$3`,
+		in.SaleLineID, id, org).Scan(&lot, &party, &lineQty, &lineAmount, &total, &paid, &doneQty, &doneCredit)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return validation(map[string]string{"sale_line_id": "invalid"})
+	}
+	if err != nil {
+		return err
+	}
+	if in.Qty > lineQty-doneQty+1e-9 {
+		return validation(map[string]string{"qty": "over_sold"})
+	}
+	if credit > lineAmount-doneCredit+0.005 {
+		return validation(map[string]string{"credit": "over_line"})
+	}
+	refund := 0.0
+	if owed := math.Max(total-paid, 0); credit > owed+0.005 {
+		if in.Refund == nil {
+			return validation(map[string]string{"credit": "over_owed"})
+		}
+		if party == nil {
+			return validation(map[string]string{"refund": "no_party"}) // a walk-in sale has no one to pay back
+		}
+		refund = math.Round((credit-owed)*100) / 100
+	}
+	var rid uuid.UUID
+	if err := tx.QueryRow(c, `INSERT INTO sale_returns(org_id, sale_id, sale_line_id, date, qty, credit, refund, restock, reason, created_by, id)
+		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,coalesce($9,''),$10,coalesce($11, uuidv7())) RETURNING id`, org, id, in.SaleLineID, v["date"], in.Qty, credit, refund, restock, v["reason"], by, redo).Scan(&rid); err != nil {
+		return err
+	}
+	if refund > 0 {
+		var method any
+		if in.Refund.Method.Set && !in.Refund.Method.Null {
+			method = in.Refund.Method.V
+		}
+		var pid uuid.UUID
+		if err := tx.QueryRow(c, `INSERT INTO payments(org_id, party_id, direction, amount, date, method, ref, notes, sale_return_id, created_by, updated_by)
+			VALUES ($1,$2,'out',$3,$4,$5,$6,'refund for a sale return',$7,$8,$8) RETURNING id`,
+			org, *party, refund, v["date"], method, in.Refund.Ref.V, rid, by).Scan(&pid); err != nil {
+			return err
+		}
+		if _, err := tx.Exec(c, `UPDATE sales SET paid=paid-$2 WHERE id=$1`, id, refund); err != nil {
+			return err
+		}
+		if err := history.Record(c, tx, history.Entry{OrgID: org, Entity: "payments", EntityID: pid, Op: "create", By: by,
+			Diff: map[string]any{"direction": "out", "amount": refund, "sale_return_id": rid}}); err != nil {
+			return err
+		}
+	}
+	notes := "written off"
+	if restock {
+		notes = ""
+	}
+	if restock && goods {
+		if err := takeFromLot(c, tx, lot, -in.Qty, "sale", by); err != nil {
+			return err
+		}
+		if err := lotStock(c, tx, org, by, lot, in.Qty, "return", "sales", id, v["date"]); err != nil {
+			return err
+		}
+	}
+	if goods {
+		if _, err := tx.Exec(c, `INSERT INTO lot_moves(org_id, lot_id, kind, qty, date, ref_id, notes, created_by) VALUES ($1,$2,'sale_return',$3,$4,$5,$6,$7)`,
+			org, lot, in.Qty, v["date"], in.SaleLineID, notes, by); err != nil {
+			return err
+		}
+	}
+	if _, err := tx.Exec(c, `UPDATE sales SET returned=returned+$2, total=total-$2,
+		status=CASE WHEN status='confirmed' AND paid >= total-$2 - 0.005 AND total-$2 > 0 THEN 'paid' ELSE status END,
+		version=version+1, updated_by=$3 WHERE id=$1`, id, credit, by); err != nil {
+		return err
+	}
+	if err := history.Record(c, tx, history.Entry{OrgID: org, Entity: "sales", EntityID: id, Op: "update", By: by,
+		Diff: map[string]any{"return": rid, "qty": in.Qty, "credit": credit, "refund": refund, "restock": restock}}); err != nil {
+		return err
+	}
+	return nil
+}
+
+// ---- correcting a return (M16)
+
+type returnRow struct {
+	Line, Lot    uuid.UUID
+	Qty          float64
+	Credit       float64
+	Refund       float64
+	Restock      bool
+	Date, Reason string
+	Method, Ref  *string
+}
+
+func (r returnRow) diff() map[string]any {
+	return map[string]any{"qty": r.Qty, "credit": r.Credit, "refund": r.Refund, "restock": r.Restock, "date": r.Date, "reason": r.Reason}
+}
+
+// undoReturn takes a return back: the goods leave the lot (and its store item) again, the credit goes back on the sale,
+// its refund payment is deleted and the books are reversed.
+func undoReturn(c fiber.Ctx, tx pgx.Tx, sale, id uuid.UUID, goods bool) (returnRow, error) {
+	org, by := httpx.OrgID(c), httpx.UserID(c)
+	var r returnRow
+	err := tx.QueryRow(c, `SELECT t.sale_line_id, sl.lot_id, t.qty::float8, t.credit::float8, t.refund::float8, t.restock, t.date::text, t.reason, p.method, p.ref
+		FROM sale_returns t JOIN sale_lines sl ON sl.id=t.sale_line_id LEFT JOIN payments p ON p.sale_return_id=t.id AND p.deleted_at IS NULL
+		WHERE t.id=$1 AND t.sale_id=$2 AND t.org_id=$3 FOR UPDATE OF t`, id, sale, org).
+		Scan(&r.Line, &r.Lot, &r.Qty, &r.Credit, &r.Refund, &r.Restock, &r.Date, &r.Reason, &r.Method, &r.Ref)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return r, httpx.ErrNotFound
+	}
+	if err != nil {
+		return r, err
+	}
+	if r.Restock && goods {
+		err := takeFromLot(c, tx, r.Lot, r.Qty, "sale", by)
+		var ae *httpx.APIError
+		if errors.As(err, &ae) {
+			return r, httpx.Err(409, "return_used", "The returned goods were already sold or used again. Undo that first.")
+		}
+		if err != nil {
+			return r, err
+		}
+		if err := dropLotStock(c, tx, org, by, r.Lot, r.Qty, "return", "sale_out", "sales", sale, r.Date); err != nil {
+			return r, err
+		}
+	}
+	if goods {
+		if _, err := tx.Exec(c, `DELETE FROM lot_moves WHERE id=(SELECT id FROM lot_moves WHERE org_id=$1 AND lot_id=$2 AND kind='sale_return' AND ref_id=$3
+			AND qty=$4::numeric AND date=$5::date ORDER BY created_at DESC LIMIT 1)`, org, r.Lot, r.Line, r.Qty, r.Date); err != nil {
+			return r, err
+		}
+	}
+	rows, err := tx.Query(c, `UPDATE payments SET deleted_at=now(), sale_return_id=NULL, version=version+1, updated_by=$2 WHERE sale_return_id=$1 RETURNING id`, id, by)
+	if err != nil {
+		return r, err
+	}
+	pays, err := pgx.CollectRows(rows, pgx.RowTo[uuid.UUID])
+	if err != nil {
+		return r, err
+	}
+	for _, p := range pays {
+		if err := history.Record(c, tx, history.Entry{OrgID: org, Entity: "payments", EntityID: p, Op: "delete", By: by, Diff: map[string]any{"sale_return_id": id}}); err != nil {
+			return r, err
+		}
+	}
+	// no lines = the return's journal entry is reversed
+	if _, err := tx.Exec(c, `SELECT ledger_post($1, 'sale_returns', $2, 'return', $3::date, 'Sale return deleted', '[]')`, org, id, r.Date); err != nil {
+		return r, err
+	}
+	if _, err := tx.Exec(c, `DELETE FROM sale_returns WHERE id=$1`, id); err != nil {
+		return r, err
+	}
+	_, err = tx.Exec(c, `UPDATE sales SET returned=returned-$2::numeric, total=total+$2::numeric, paid=paid+$3::numeric,
+		status=CASE WHEN total+$2::numeric > 0 AND paid+$3::numeric >= total+$2::numeric - 0.005 THEN 'paid' ELSE 'confirmed' END,
+		version=version+1, updated_by=$4 WHERE id=$1`, sale, r.Credit, r.Refund, by)
+	return r, err
+}
+
+func (m *Module) deleteReturn(c fiber.Ctx) error {
+	id, rid, err := returnParams(c)
+	if err != nil {
+		return err
+	}
+	return m.tx(c, 200, func(tx pgx.Tx) (json.RawMessage, error) {
+		if err := returnableSale(c, tx, id); err != nil {
 			return nil, err
 		}
-		if status != "confirmed" && status != "paid" {
-			return nil, httpx.Err(409, "not_returnable", "Only a confirmed or paid sale can take a return")
-		}
-		var lot uuid.UUID
-		var party *uuid.UUID
-		var lineQty, lineAmount, total, paid, doneQty, doneCredit float64
-		err := tx.QueryRow(c, `SELECT sl.lot_id, s.party_id, sl.qty::float8, sl.amount::float8, s.total::float8, s.paid::float8,
-			coalesce((SELECT sum(qty) FROM sale_returns WHERE sale_line_id=sl.id), 0)::float8,
-			coalesce((SELECT sum(credit) FROM sale_returns WHERE sale_line_id=sl.id), 0)::float8
-			FROM sale_lines sl JOIN sales s ON s.id=sl.sale_id WHERE sl.id=$1 AND sl.sale_id=$2 AND sl.org_id=$3`,
-			in.SaleLineID, id, org).Scan(&lot, &party, &lineQty, &lineAmount, &total, &paid, &doneQty, &doneCredit)
-		if errors.Is(err, pgx.ErrNoRows) {
-			return nil, validation(map[string]string{"sale_line_id": "invalid"})
-		}
+		was, err := undoReturn(c, tx, id, rid, true)
 		if err != nil {
 			return nil, err
 		}
-		if in.Qty > lineQty-doneQty+1e-9 {
-			return nil, validation(map[string]string{"qty": "over_sold"})
+		if was.Credit > 0 && !perm.FromCtx(c).SeeMoney {
+			return nil, httpx.Err(403, "forbidden", "You cannot record money")
 		}
-		if credit > lineAmount-doneCredit+0.005 {
-			return nil, validation(map[string]string{"credit": "over_line"})
-		}
-		refund := 0.0
-		if owed := math.Max(total-paid, 0); credit > owed+0.005 {
-			if in.Refund == nil {
-				return nil, validation(map[string]string{"credit": "over_owed"})
-			}
-			if party == nil {
-				return nil, validation(map[string]string{"refund": "no_party"}) // a walk-in sale has no one to pay back
-			}
-			refund = math.Round((credit-owed)*100) / 100
-		}
-		var rid uuid.UUID
-		if err := tx.QueryRow(c, `INSERT INTO sale_returns(org_id, sale_id, sale_line_id, date, qty, credit, refund, restock, reason, created_by)
-			VALUES ($1,$2,$3,$4,$5,$6,$7,$8,coalesce($9,''),$10) RETURNING id`, org, id, in.SaleLineID, v["date"], in.Qty, credit, refund, restock, v["reason"], by).Scan(&rid); err != nil {
-			return nil, err
-		}
-		if refund > 0 {
-			var method any
-			if in.Refund.Method.Set && !in.Refund.Method.Null {
-				method = in.Refund.Method.V
-			}
-			var pid uuid.UUID
-			if err := tx.QueryRow(c, `INSERT INTO payments(org_id, party_id, direction, amount, date, method, ref, notes, sale_return_id, created_by, updated_by)
-				VALUES ($1,$2,'out',$3,$4,$5,$6,'refund for a sale return',$7,$8,$8) RETURNING id`,
-				org, *party, refund, v["date"], method, in.Refund.Ref.V, rid, by).Scan(&pid); err != nil {
-				return nil, err
-			}
-			if _, err := tx.Exec(c, `UPDATE sales SET paid=paid-$2 WHERE id=$1`, id, refund); err != nil {
-				return nil, err
-			}
-			if err := history.Record(c, tx, history.Entry{OrgID: org, Entity: "payments", EntityID: pid, Op: "create", By: by,
-				Diff: map[string]any{"direction": "out", "amount": refund, "sale_return_id": rid}}); err != nil {
-				return nil, err
-			}
-		}
-		notes := "written off"
-		if restock {
-			notes = ""
-			if err := takeFromLot(c, tx, lot, -in.Qty, "sale", by); err != nil {
-				return nil, err
-			}
-			if err := lotStock(c, tx, org, by, lot, in.Qty, "return", "sales", id, v["date"]); err != nil {
-				return nil, err
-			}
-		}
-		if _, err := tx.Exec(c, `INSERT INTO lot_moves(org_id, lot_id, kind, qty, date, ref_id, notes, created_by) VALUES ($1,$2,'sale_return',$3,$4,$5,$6,$7)`,
-			org, lot, in.Qty, v["date"], in.SaleLineID, notes, by); err != nil {
-			return nil, err
-		}
-		if _, err := tx.Exec(c, `UPDATE sales SET returned=returned+$2, total=total-$2,
-			status=CASE WHEN status='confirmed' AND paid >= total-$2 - 0.005 AND total-$2 > 0 THEN 'paid' ELSE status END,
-			version=version+1, updated_by=$3 WHERE id=$1`, id, credit, by); err != nil {
-			return nil, err
-		}
-		if err := history.Record(c, tx, history.Entry{OrgID: org, Entity: "sales", EntityID: id, Op: "update", By: by,
-			Diff: map[string]any{"return": rid, "qty": in.Qty, "credit": credit, "refund": refund, "restock": restock}}); err != nil {
+		if err := history.Record(c, tx, history.Entry{OrgID: httpx.OrgID(c), Entity: "sales", EntityID: id, Op: "update", By: httpx.UserID(c),
+			Diff: map[string]any{"return_deleted": rid, "was": was.diff()}}); err != nil {
 			return nil, err
 		}
 		return m.fetchSale(c, tx, id)
 	})
+}
+
+// updateReturn: PATCH /v1/sales/:id/returns/:rid with the return as POST takes it (its line stays): the old one is taken
+// back and the new one booked under the same id. What is not sent stays; a refund stays a refund, paid the same way.
+func (m *Module) updateReturn(c fiber.Ctx) error {
+	id, rid, err := returnParams(c)
+	if err != nil {
+		return err
+	}
+	var in returnIn
+	if err := c.Bind().Body(&in); err != nil {
+		return bad()
+	}
+	v, err := m.checkReturn(c, &in, false)
+	if err != nil {
+		return err
+	}
+	return m.tx(c, 200, func(tx pgx.Tx) (json.RawMessage, error) {
+		if err := returnableSale(c, tx, id); err != nil {
+			return nil, err
+		}
+		restock, date := "", ""
+		if in.Restock != nil {
+			restock = strconv.FormatBool(*in.Restock)
+		}
+		if d, ok := v["date"].(string); ok {
+			date = d
+		}
+		goods, err := exists(c, tx, `SELECT 1 FROM sale_returns WHERE id=$1 AND (qty <> $2::numeric OR ($3 <> '' AND restock::text <> $3) OR ($4 <> '' AND date::text <> $4))`,
+			rid, in.Qty, restock, date)
+		if err != nil {
+			return nil, err
+		}
+		was, err := undoReturn(c, tx, id, rid, goods)
+		if err != nil {
+			return nil, err
+		}
+		if !perm.FromCtx(c).SeeMoney && was.Credit > 0 {
+			return nil, httpx.Err(403, "forbidden", "You cannot record money")
+		}
+		in.SaleLineID = was.Line
+		if _, ok := v["date"]; !ok {
+			v["date"] = was.Date
+		}
+		if _, ok := v["reason"]; !ok {
+			v["reason"] = was.Reason
+		}
+		if in.Restock == nil {
+			in.Restock = &was.Restock
+		}
+		if in.Refund == nil && was.Refund > 0 {
+			in.Refund = &refundIn{}
+			if was.Method != nil {
+				in.Refund.Method = opt[string]{Set: true, V: *was.Method}
+			}
+			if was.Ref != nil {
+				in.Refund.Ref = opt[string]{Set: true, V: *was.Ref}
+			}
+		}
+		if err := postReturn(c, tx, id, &rid, goods, in, v); err != nil {
+			return nil, err
+		}
+		return m.fetchSale(c, tx, id)
+	})
+}
+
+func returnParams(c fiber.Ctx) (sale, id uuid.UUID, err error) {
+	if sale, err = idParam(c, "id"); err == nil {
+		id, err = idParam(c, "rid")
+	}
+	return
 }
 
 // ---- complaints -------------------------------------------------------------------

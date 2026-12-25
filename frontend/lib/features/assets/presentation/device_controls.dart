@@ -5,6 +5,8 @@ import '../../../app/theme/app_theme.dart';
 import '../../../core/access/org_access.dart';
 import '../../../core/network/api_exception.dart';
 import '../../../l10n/gen/app_localizations.dart';
+import '../../../shared/data/entity_api.dart';
+import '../../../shared/widgets/confirm.dart';
 import '../data/assets_repository.dart';
 
 /// Valve/pump controls on a sensor sheet (M10b): interlock checks, one button per command (on-commands ask for
@@ -162,7 +164,30 @@ class _DeviceControlsState extends ConsumerState<DeviceControls> {
             key: Key('command-row-${x['id']}'),
             title: Text('${x['command']} · ${_status(l, x['status'] as String)}', overflow: TextOverflow.ellipsis),
             subtitle: (x['reason'] as String? ?? '').isEmpty ? null : Text(x['reason'] as String, maxLines: 2),
-            trailing: x['source'] == 'interlock' ? const Icon(Icons.shield_outlined) : null,
+            trailing: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                if (x['source'] == 'interlock') const Icon(Icons.shield_outlined),
+                EditDeleteMenu(
+                  key: Key('command-menu-${x['id']}'),
+                  onDelete:
+                      ref.watch(canProvider('automation.delete')) &&
+                          !const ['pending', 'queued', 'sent'].contains(x['status'])
+                      ? () async {
+                          if (await deleteRow(
+                            context,
+                            ref,
+                            '/v1/commands/${x['id']}',
+                            title: l.deleteEntryQ,
+                            body: l.deleteCommandBody,
+                          )) {
+                            await _load();
+                          }
+                        }
+                      : null,
+                ),
+              ],
+            ),
           ),
       ],
     );

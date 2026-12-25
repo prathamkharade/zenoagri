@@ -8,7 +8,6 @@ import 'dart:typed_data';
 import 'package:app/core/offline/outbox.dart';
 import 'package:app/core/storage/local_cache.dart';
 import 'package:app/features/admin/presentation/admin_ref.dart' show parseAttrLines;
-import 'package:app/features/farm/data/farm_repository.dart';
 import 'package:app/features/harvest/data/harvest_repository.dart';
 import 'package:app/features/harvest/presentation/recall_page.dart';
 import 'package:app/features/stock/presentation/stock_forms.dart';
@@ -73,14 +72,6 @@ class _Harvest extends HarvestRepository {
       ],
     };
   }
-}
-
-class _Farm extends FarmRepository {
-  _Farm() : super(Dio(), Outbox(Dio()));
-  @override
-  Future<List<Map<String, dynamic>>> chemProducts() async => [
-    {'id': 'c1', 'name': 'Neem oil'},
-  ];
 }
 
 Widget _app(Widget home, {List<Override> overrides = const []}) => ProviderScope(
@@ -230,24 +221,5 @@ void main() {
     expect(find.text('Still in store: 30 kg'), findsOneWidget);
     expect(find.byKey(const Key('recall-lot-L-1a')), findsOneWidget);
     expect(find.text('Mandi trader'), findsOneWidget);
-  });
-
-  testWidgets('recall by product: pick product, find', (t) async {
-    final h = _Harvest();
-    await t.pumpWidget(
-      _app(
-        const RecallPage(),
-        overrides: [harvestRepositoryProvider.overrideWithValue(h), farmRepositoryProvider.overrideWithValue(_Farm())],
-      ),
-    );
-    await t.pumpAndSettle();
-    await t.tap(find.byKey(const Key('recall-product')));
-    await t.pumpAndSettle();
-    await t.tap(find.text('Neem oil').last);
-    await t.pumpAndSettle();
-    await t.tap(find.byKey(const Key('recall-find')));
-    await t.pumpAndSettle();
-    expect(h.paths.single, '/v1/recall?product_id=c1');
-    expect(find.byKey(const Key('recall-summary')), findsOneWidget);
   });
 }

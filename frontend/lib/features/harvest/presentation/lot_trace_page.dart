@@ -12,7 +12,7 @@ import '../application/harvest_controllers.dart';
 import 'harvest_page.dart' show fmtQty, lotStatusLabel, saleStatusLabel;
 import 'lot_actions.dart';
 
-/// One lot traced back (places, crop batch, harvest, every chemical application on those places
+/// One lot traced back (places, crop batch, harvest, every spray on those places
 /// with its PHI, people) and forward (split lots, sales). Inside-PHI applications carry a
 /// warning icon and text, never colour alone (RULES §14).
 class LotTracePage extends ConsumerWidget {
@@ -37,11 +37,16 @@ class LotTracePage extends ConsumerWidget {
                 '/more/sales/recall?lot=$lotId${code == null ? '' : '&code=${Uri.encodeComponent(code!)}'}',
               ),
             ),
-          if (ref.watch(canProvider('harvest.edit')) && t.value?['lot'] is Map)
+          if ((ref.watch(canProvider('harvest.edit')) || ref.watch(canProvider('harvest.delete'))) && t.value?['lot'] is Map)
             LotActionsButton(
+              onDeleted: () {
+                ref.invalidate(harvestListProvider('/v1/lots'));
+                context.pop();
+              },
               lot: (t.value!['lot'] as Map).cast<String, dynamic>(),
               onDone: () {
                 ref.invalidate(traceProvider(lotId));
+                ref.invalidate(lotMovesProvider(lotId));
                 ref.invalidate(harvestListProvider('/v1/lots'));
               },
             ),
@@ -62,7 +67,7 @@ class LotTracePage extends ConsumerWidget {
           List<Map<String, dynamic>> list(String k) => ((d[k] as List?) ?? const []).cast<Map<String, dynamic>>();
           final lot = (d['lot'] as Map?)?.cast<String, dynamic>() ?? const {};
           final batch = (d['crop_batch'] as Map?)?.cast<String, dynamic>();
-          final chems = list('chemicals');
+          final sprays = list('sprays');
           final sales = d['sales'] == null ? null : list('sales');
           Widget head(String s) => Padding(
             padding: const EdgeInsets.fromLTRB(16, 16, 16, 4),
@@ -134,6 +139,14 @@ class LotTracePage extends ConsumerWidget {
                       onTap: () => context.push('/more/buying/trip/${tr['id']}'),
                     ),
                 ],
+                LotMoves(
+                  lot: lot,
+                  onChanged: () {
+                    ref.invalidate(traceProvider(lotId));
+                    ref.invalidate(lotMovesProvider(lotId));
+                    ref.invalidate(harvestListProvider('/v1/lots'));
+                  },
+                ),
                 head(l.traceSources),
                 for (final s in list('sources'))
                   ListTile(
@@ -149,19 +162,19 @@ class LotTracePage extends ConsumerWidget {
                     title: Text(l.splitFrom(p['code'] as String? ?? '')),
                   ),
                 head(l.traceChemicals),
-                if (chems.isEmpty) ListTile(dense: true, title: Text(l.noChemicals)),
-                for (final c in chems)
+                if (sprays.isEmpty) ListTile(dense: true, title: Text(l.noChemicals)),
+                for (final c in sprays)
                   ListTile(
-                    key: Key('trace-chem-${c['activity_id']}'),
-                    leading: Icon(c['within_phi'] == true ? Icons.warning_amber_rounded : Icons.science_outlined),
-                    title: Text('${c['product'] ?? ''} · ${c['sprayed_on'] ?? ''}'),
+                    key: Key('trace-spray-${c['activity_id']}'),
+                    leading: const Icon(Icons.science_outlined),
+                    title: Text('${(c['title'] as String? ?? '').isEmpty ? l.roleSprayed : c['title']} · ${c['sprayed_on'] ?? ''}'),
                     subtitle: Text(
                       [
+                        for (final i in ((c['items'] as List?) ?? const []).cast<Map<dynamic, dynamic>>())
+                          '${i['name']} ${fmtQty(i['qty'] as num?)} ${i['unit'] ?? ''}'.trim(),
                         (c['place'] as String?) ?? '',
-                        if (c['phi_days'] != null) 'PHI ${fmtQty(c['phi_days'] as num?)} d → ${c['safe_from'] ?? ''}',
-                        if (c['within_phi'] == true) l.withinPhi,
                         if (c['applicator'] != null) c['applicator'] as String,
-                      ].join(' · '),
+                      ].where((x) => x.isNotEmpty).join(' · '),
                     ),
                   ),
                 head(l.tracePeople),
@@ -175,7 +188,7 @@ class LotTracePage extends ConsumerWidget {
                           .map(
                             (r) => switch (r) {
                               'harvested' => l.roleHarvested,
-                              'applied_chemical' => l.roleAppliedChemical,
+                              'sprayed' => l.roleSprayed,
                               'recorded_lot' => l.roleRecordedLot,
                               _ => '$r',
                             },

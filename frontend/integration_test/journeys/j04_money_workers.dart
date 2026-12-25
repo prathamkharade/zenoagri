@@ -1,5 +1,6 @@
-// Journey: workers and their money (M5). A worker added in Money, advance 5000 then 2000 paid back (balance 3000,
-// both ledger rows kept), attendance marked present.
+// Journey: workers and their money. A worker added in People & access, advance 5000 then 2000 paid back in Money
+// (balance 3000), attendance marked and corrected in the calendar, an entry edited, a login given to the worker and
+// deleted, then the worker deleted with their records.
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -11,17 +12,32 @@ Future<void> moneyWorkersJourney(WidgetTester t) async {
   final o = await newOrg('e2ewage');
   await startAs(t, o.owner);
 
-  step('money UI: add worker');
-  await goTab(t, 'Money');
-  await pumpUntil(t, find.byKey(const Key('money-add-worker')));
-  await settle(t);
-  await t.tap(find.byKey(const Key('money-add-worker')));
+  Future<void> tapOn(Key k) async {
+    await pumpUntil(t, find.byKey(k));
+    await settle(t);
+    await t.ensureVisible(find.byKey(k));
+    await settle(t);
+    await t.tap(find.byKey(k));
+    await settle(t);
+  }
+
+  Future<void> teamTab(String tab) async {
+    await goMore(t, 'more-team');
+    await tapOn(Key('team-tab-$tab'));
+  }
+
+  step('team UI: add worker');
+  await teamTab('workers');
+  await tapOn(const Key('team-add-worker'));
   await pumpUntil(t, find.byKey(const Key('worker-name')));
   await settle(t);
   await typeInto(t, find.byKey(const Key('worker-name')), 'Ramesh $run');
   await typeInto(t, find.byKey(const Key('worker-wage')), '400');
   await t.tap(find.byKey(const Key('worker-save')));
   await pumpUntil(t, find.text('Ramesh $run'));
+  await goTab(t, 'Money');
+  await pumpUntil(t, find.byKey(Key('worker-Ramesh $run')));
+  await settle(t);
 
   step('money UI: give 5000, received 2000');
   Future<void> money(String button, String amount, String shows) async {
@@ -34,7 +50,7 @@ Future<void> moneyWorkersJourney(WidgetTester t) async {
     await settle(t);
   }
 
-  await t.tap(find.text('Ramesh $run'));
+  await t.tap(find.byKey(Key('worker-Ramesh $run')));
   await pumpUntil(t, find.byKey(const Key('ledger-give')));
   await settle(t);
   await money('ledger-give', '5000', 'Advance');
@@ -58,4 +74,55 @@ Future<void> moneyWorkersJourney(WidgetTester t) async {
   await pumpUntil(t, find.text('Attendance saved'));
   final att = await o.get('/v1/attendance?filter[person_id]=${ramesh['id']}');
   expect(((att['items'] as List).single as Map)['status'], 'present');
+
+  step('team UI: the calendar shows the mark; tapping the day corrects it');
+  await teamTab('attendance');
+  await settle(t);
+  await t.tap(find.text('Calendar'));
+  await tapOn(Key('att-day-${DateTime.now().day}'));
+  await tapOn(const Key('att-pick-half'));
+  await pollApi(t, o.api, '/v1/attendance?filter[person_id]=${ramesh['id']}',
+      (x) => ((x['items'] as List).single as Map)['status'] == 'half', 'corrected day');
+  await pumpUntil(t, find.text('Days worked: 0.5'));
+
+  step('team UI: edit a money entry');
+  await teamTab('workers');
+  await tapOn(Key('team-worker-Ramesh $run'));
+  final advance = (ledger['items'] as List).firstWhere((x) => (x as Map)['kind'] == 'advance') as Map;
+  await tapOn(Key('entry-menu-${advance['id']}'));
+  await tapOn(const Key('menu-edit'));
+  await pumpUntil(t, find.byKey(const Key('entry-amount')));
+  await typeInto(t, find.byKey(const Key('entry-amount')), '4000');
+  await tapOn(const Key('entry-save'));
+  await pollApi(t, o.api, '/v1/people/${ramesh['id']}', (x) => x['balance'] == 2000, 'balance follows the edit');
+  await settle(t);
+  await t.tap(find.byTooltip('Back').last);
+
+  step('team UI: the worker becomes a member, then the login is deleted');
+  await teamTab('members');
+  await tapOn(const Key('team-add-member'));
+  await tapOn(const Key('member-worker'));
+  await t.tap(find.text('Ramesh $run').last);
+  await settle(t);
+  await typeInto(t, find.byKey(const Key('member-login')), 'ramesh');
+  await tapOn(const Key('member-role'));
+  await t.tap(find.text('Field worker').last);
+  await settle(t);
+  await tapOn(const Key('member-age'));
+  await tapOn(const Key('member-save'));
+  await tapOn(const Key('member-done'));
+  await tapOn(Key('member-menu-Ramesh $run'));
+  await tapOn(const Key('menu-delete'));
+  await tapOn(const Key('confirm-ok'));
+  await pollApi(t, o.api, '/v1/people/${ramesh['id']}', (x) => x['username'] == null, 'login deleted, worker kept');
+
+  step('team UI: delete the worker with their records');
+  await teamTab('workers');
+  await tapOn(Key('worker-menu-Ramesh $run'));
+  await tapOn(const Key('menu-delete'));
+  await tapOn(const Key('worker-delete-records'));
+  await tapOn(const Key('confirm-ok'));
+  await pollApi(t, o.api, '/v1/people', (x) => (x['items'] as List).isEmpty, 'worker deleted');
+  final rest = await o.get('/v1/worker-ledger?filter[person_id]=${ramesh['id']}');
+  expect(rest['items'], isEmpty);
 }

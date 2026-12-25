@@ -8,13 +8,17 @@ import 'package:app/core/format/org_format.dart';
 import 'package:app/core/offline/outbox.dart';
 import 'package:app/core/pagination/paged.dart';
 import 'package:app/core/storage/local_cache.dart';
+import 'package:app/features/auth/application/auth_controller.dart';
 import 'package:app/features/money/data/money_repository.dart';
 import 'package:app/features/money/presentation/money_widgets.dart';
 import 'package:app/features/money/presentation/worker_page.dart';
 import 'package:app/features/team/data/team_repository.dart';
 import 'package:app/features/team/presentation/role_page.dart';
 import 'package:app/features/team/presentation/team_page.dart';
+import 'package:app/features/team/presentation/workers_tab.dart';
 import 'package:app/l10n/gen/app_localizations.dart';
+import 'package:app/shared/data/entity_api.dart';
+import 'package:app/shared/widgets/record_form.dart' show FieldOptions;
 import 'package:cupertino_ui/cupertino_ui.dart' show GlobalCupertinoLocalizations;
 import 'package:dio/dio.dart';
 import 'package:flutter_localizations/flutter_localizations.dart' show GlobalWidgetsLocalizations;
@@ -26,6 +30,7 @@ class FakeTeam extends TeamRepository {
   FakeTeam() : super(Dio());
   final saved = <Map<String, dynamic>>[];
   final updates = <Map<String, dynamic>>[];
+  final removed = <String>[];
   static final roleList = [
     Role({
       'id': 'r0',
@@ -70,7 +75,7 @@ class FakeTeam extends TeamRepository {
   Future<List<Role>> roles() async => roleList;
   @override
   Future<List<PermModule>> permissions() async => const [
-    PermModule('activities', 'work', ['view', 'create', 'edit', 'delete', 'approve', 'export'], false),
+    PermModule('activities', 'work', ['view', 'create', 'edit', 'delete', 'export'], false),
     PermModule('expenses', 'money', ['view', 'create'], true),
   ];
   @override
@@ -82,7 +87,7 @@ class FakeTeam extends TeamRepository {
   @override
   Future<(Member, String)> addMember(Map<String, dynamic> body) async {
     saved.add(body);
-    return (Member({'id': 'u3', 'name': body['name'], 'username': 'farm1.${body['login']}'}), 'Temp-Pass-123');
+    return (Member({'id': 'u3', 'name': 'Mohan', 'username': 'farm1.${body['login']}'}), 'Temp-Pass-123');
   }
 
   @override
@@ -90,6 +95,9 @@ class FakeTeam extends TeamRepository {
     updates.add({'id': id, ...body});
     return Member({'id': id});
   }
+
+  @override
+  Future<void> removeMember(String id) async => removed.add(id);
 
   @override
   Future<Role> saveRole(String? id, Map<String, dynamic> body) async {
@@ -108,7 +116,13 @@ class FakeMoney extends MoneyRepository {
     ListQuery q,
     String? cursor, {
     Map<String, String> extra = const {},
-  }) async => PageData([
+  }) async => PageData(switch (path) {
+    '/v1/people' => [
+      MoneyRow({'id': 'w1', 'name': 'Sita', 'type': 'daily', 'balance': -500, 'version': 2}),
+      MoneyRow({'id': 'w2', 'name': 'Ravi', 'type': 'daily', 'username': 'farm1.ravi', 'version': 1}),
+    ],
+    '/v1/attendance' => _attendance(q),
+    _ => [
     MoneyRow({
       'id': 'e1',
       'kind': 'wage_earned',
@@ -119,9 +133,40 @@ class FakeMoney extends MoneyRepository {
       'period_from': '2026-11-01',
       'period_to': '2026-11-30',
     }),
-  ]);
+    ],
+  });
+
+  /// Marks on the 1st to 4th of last month.
+  List<MoneyRow> _attendance(ListQuery q) {
+    asked.add(q);
+    final first = q.filters['date][gte'] ?? '';
+    if (first != _firstOf(-1)) return const [];
+    return [
+      for (final (i, s) in ['present', 'present', 'half', 'absent'].indexed)
+        MoneyRow({'id': 'a$i', 'person_id': 'w1', 'status': s, 'date': '${first.substring(0, 8)}0${i + 1}'}),
+    ];
+  }
+
+  final asked = <ListQuery>[];
+
   @override
-  Future<MoneyRow> get(String path) async => MoneyRow({
+  Future<MoneyRow?> attendanceDay(String date, List<Map<String, dynamic>> entries) async {
+    calls.add('mark $date ${entries.single}');
+    return MoneyRow({'items': entries});
+  }
+
+  @override
+  Future<void> deleteWorker(String id, {bool records = false}) async => calls.add('delete $id records=$records');
+
+  @override
+  Future<MoneyRow> get(String path) async => path == '/v1/attendance-roster'
+      ? MoneyRow({
+          'items': [
+            {'id': 'w1', 'name': 'Sita', 'active': true},
+            {'id': 'w3', 'name': 'Gopi', 'active': false},
+          ],
+        })
+      : MoneyRow({
     'id': 'w1',
     'name': 'Sita',
     'type': 'daily',
@@ -156,6 +201,39 @@ class FakeMoney extends MoneyRepository {
   }
 }
 
+String _firstOf(int month) {
+  final now = DateTime.now(), d = DateTime(now.year, now.month + month);
+  return '${d.year}-${d.month.toString().padLeft(2, '0')}-01';
+}
+
+class FakeEntity extends EntityApi {
+  FakeEntity() : super(Dio());
+  final calls = <String>[];
+  List<Map<String, dynamic>> workers = [
+    {'id': 'w1', 'name': 'Mohan Lal', 'username': null},
+    {'id': 'w2', 'name': 'Ravi', 'username': 'farm1.ravi'},
+  ];
+  @override
+  Future<List<Map<String, dynamic>>> rows(String path) async => workers;
+  @override
+  Future<FieldOptions> options(String path, String Function(Map<String, dynamic>) label, {String id = 'id'}) async => const [
+    ('f1', 'North farm'),
+    ('f2', 'South farm'),
+  ];
+  @override
+  Future<void> delete(String path) async => calls.add('DELETE $path');
+  @override
+  Future<Map<String, dynamic>> patch(String path, int version, Map<String, dynamic> body) async {
+    calls.add('PATCH $path $version $body');
+    return const {};
+  }
+}
+
+class _Me extends AuthController {
+  @override
+  AuthState build() => const AuthSignedIn(User(id: 'u1', username: 'farm1.asha'));
+}
+
 class _Access extends OrgAccessController {
   _Access(this.a);
   final OrgAccess a;
@@ -174,6 +252,7 @@ Future<ProviderContainer> _pump(
   OrgAccess access = const OrgAccess(isOwner: true),
   FakeTeam? team,
   FakeMoney? money,
+  FakeEntity? entity,
 }) async {
   t.view.physicalSize = const Size(412, 915);
   t.view.devicePixelRatio = 1;
@@ -184,6 +263,8 @@ Future<ProviderContainer> _pump(
       orgFormatProvider.overrideWith(_Format.new),
       teamRepositoryProvider.overrideWithValue(team ?? FakeTeam()),
       moneyRepositoryProvider.overrideWithValue(money ?? FakeMoney()),
+      entityApiProvider.overrideWithValue(entity ?? FakeEntity()),
+      authControllerProvider.overrideWith(_Me.new),
     ],
   );
   addTearDown(c.dispose);
@@ -240,10 +321,15 @@ void main() {
     await _pump(t, const TeamPage(), team: team);
     expect(find.text('Asha Owner'), findsOneWidget);
     expect(find.textContaining('Supervisor · Head · farm1.ravi · Disabled'), findsOneWidget);
-    expect(find.byType(Tab), findsNWidgets(3), reason: 'Members · Roles · Attendance (M15)');
+    expect(find.byType(Tab), findsNWidgets(4), reason: 'Members · Workers · Roles · Attendance');
     await t.tap(find.byKey(const Key('team-add-member')));
     await t.pumpAndSettle();
-    await t.enterText(find.byKey(const Key('member-name')), 'Mohan');
+    await t.tap(find.byKey(const Key('member-worker')));
+    await t.pumpAndSettle();
+    expect(find.text('Ravi').hitTestable(), findsNothing, reason: 'he can already sign in');
+    await t.tap(find.text('Mohan Lal').last);
+    await t.pumpAndSettle();
+    expect(find.widgetWithText(TextField, 'Mohan Lal'), findsOneWidget, reason: 'the worker\'s name');
     await t.enterText(find.byKey(const Key('member-login')), 'mo han!');
     await t.tap(find.byKey(const Key('member-role')));
     await t.pumpAndSettle();
@@ -254,13 +340,13 @@ void main() {
     await t.pumpAndSettle();
     await t.tap(find.byKey(const Key('member-save')));
     await t.pumpAndSettle();
-    expect(team.saved.single, {'name': 'Mohan', 'login': 'mohan', 'role_id': 'r1', 'age_confirmed': true});
+    expect(team.saved.single, {'person_id': 'w1', 'login': 'mohan', 'role_id': 'r1', 'age_confirmed': true});
     expect(find.text('Temp-Pass-123'), findsOneWidget);
     expect(find.text('farm1.mohan'), findsOneWidget);
   });
 
   testWidgets('members: non-owner cannot hand out the owner role', (t) async {
-    await _pump(t, const TeamPage(), access: const OrgAccess(codes: {'members.view', 'members.create', 'roles.view'}));
+    await _pump(t, const TeamPage(), access: const OrgAccess(codes: {'members.view', 'members.create', 'roles.view', 'people.view'}));
     await t.tap(find.byKey(const Key('team-add-member')));
     await t.pumpAndSettle();
     await t.tap(find.byKey(const Key('member-role')));
@@ -268,16 +354,117 @@ void main() {
     expect(find.text('Owner'), findsNothing);
   });
 
-  testWidgets('member sheet: re-enable sends only the change with the version', (t) async {
+  testWidgets('members: added on their own by typing a name', (t) async {
+    final team = FakeTeam();
+    await _pump(t, const TeamPage(), team: team, entity: FakeEntity()..workers = []);
+    await t.tap(find.byKey(const Key('team-add-member')));
+    await t.pumpAndSettle();
+    expect(find.byKey(const Key('member-worker')), findsNothing, reason: 'no worker to pick');
+    await t.enterText(find.byKey(const Key('member-name')), 'Rao');
+    await t.enterText(find.byKey(const Key('member-login')), 'rao');
+    await t.tap(find.byKey(const Key('member-role')));
+    await t.pumpAndSettle();
+    await t.tap(find.text('Supervisor').last);
+    await t.pumpAndSettle();
+    await t.tap(find.byKey(const Key('member-age')));
+    await t.pumpAndSettle();
+    await t.tap(find.byKey(const Key('member-save')));
+    await t.pumpAndSettle();
+    expect(team.saved.single, {'name': 'Rao', 'login': 'rao', 'role_id': 'r1', 'age_confirmed': true});
+  });
+
+  testWidgets('member: edit sends only the change with the version; farms become the scope', (t) async {
     final team = FakeTeam();
     await _pump(t, const TeamPage(), team: team);
     await t.tap(find.byKey(const Key('member-Ravi')));
     await t.pumpAndSettle();
-    await t.tap(find.byKey(const Key('member-sheet-active')));
+    await t.enterText(find.byKey(const Key('member-name')), 'Ravi Kumar');
+    await t.scrollUntilVisible(find.byKey(const Key('member-farms-f2')), 100, scrollable: find.byType(Scrollable).first);
+    await t.tap(find.byKey(const Key('member-farms-f2')));
+    await t.scrollUntilVisible(find.byKey(const Key('member-active')), 100, scrollable: find.byType(Scrollable).first);
+    await t.tap(find.byKey(const Key('member-active')));
     await t.pumpAndSettle();
-    await t.tap(find.byKey(const Key('member-sheet-save')));
+    await t.tap(find.byKey(const Key('member-save')));
     await t.pumpAndSettle();
-    expect(team.updates.single, {'id': 'u2', 'version': 4, 'active': true});
+    expect(team.updates.single, {
+      'id': 'u2',
+      'version': 4,
+      'name': 'Ravi Kumar',
+      'active': true,
+      'scope': {
+        'farms': ['f2'],
+      },
+    });
+  });
+
+  testWidgets('member: delete from the menu; no menu on yourself', (t) async {
+    final team = FakeTeam();
+    await _pump(t, const TeamPage(), team: team);
+    expect(find.byKey(const Key('member-menu-Asha Owner')), findsNothing);
+    await t.tap(find.byKey(const Key('member-menu-Ravi')));
+    await t.pumpAndSettle();
+    await t.tap(find.byKey(const Key('menu-delete')));
+    await t.pumpAndSettle();
+    await t.tap(find.byKey(const Key('confirm-ok')));
+    await t.pumpAndSettle();
+    expect(team.removed, ['u2']);
+  });
+
+  testWidgets('workers: delete asks about their records and shows what is not settled', (t) async {
+    final money = FakeMoney();
+    await _pump(t, const TeamPage(initialTab: 'workers'), money: money);
+    await t.tap(find.byKey(const Key('worker-menu-Sita')));
+    await t.pumpAndSettle();
+    await t.tap(find.byKey(const Key('menu-delete')));
+    await t.pumpAndSettle();
+    expect(find.textContaining('Not settled yet'), findsOneWidget);
+    await t.tap(find.byKey(const Key('worker-delete-records')));
+    await t.tap(find.byKey(const Key('confirm-ok')));
+    await t.pumpAndSettle();
+    expect(money.calls, ['delete w1 records=true']);
+  });
+
+  testWidgets('worker record: a money entry is deleted from its menu', (t) async {
+    final api = FakeEntity();
+    await _pump(t, const WorkerRecordPage(personId: 'w1'), entity: api);
+    await t.tap(find.byKey(const Key('entry-menu-e1')));
+    await t.pumpAndSettle();
+    await t.tap(find.byKey(const Key('menu-delete')));
+    await t.pumpAndSettle();
+    await t.tap(find.byKey(const Key('confirm-ok')));
+    await t.pumpAndSettle();
+    expect(api.calls, ['DELETE /v1/worker-ledger/e1']);
+  });
+
+  testWidgets('attendance calendar: marks, totals, tap a day to correct it', (t) async {
+    final money = FakeMoney();
+    await _pump(t, const TeamPage(initialTab: 'attendance'), money: money);
+    await t.tap(find.text('Calendar'));
+    await t.pumpAndSettle();
+    expect(t.widget<IconButton>(find.byKey(const Key('att-next'))).onPressed, isNull, reason: 'no future months');
+    await t.tap(find.byKey(const Key('att-prev')));
+    await t.pumpAndSettle();
+    expect(money.asked.last.filters['person_id'], 'w1');
+    await t.scrollUntilVisible(find.byKey(const Key('att-total-none')), 100, scrollable: find.byType(Scrollable).last);
+    expect(find.text('Days worked: 2.5'), findsOneWidget);
+    expect(find.text('Present: 2'), findsOneWidget);
+    expect(find.text('Absent: 1'), findsOneWidget);
+    final last = _firstOf(-1);
+    await t.ensureVisible(find.byKey(const Key('att-day-4')));
+    await t.tap(find.byKey(const Key('att-day-4')));
+    await t.pumpAndSettle();
+    await t.tap(find.byKey(const Key('att-pick-present')));
+    await t.pumpAndSettle();
+    expect(money.calls, ['mark ${last.substring(0, 8)}04 {person_id: w1, status: present}']);
+  });
+
+  testWidgets('attendance calendar: view only without attendance.create', (t) async {
+    await _pump(t, const TeamPage(), access: const OrgAccess(codes: {'attendance.view'}));
+    expect(find.byKey(const Key('att-view')), findsNothing);
+    expect(find.byKey(const Key('att-calendar')), findsOneWidget);
+    await t.tap(find.byKey(const Key('att-day-1')));
+    await t.pumpAndSettle();
+    expect(find.byKey(const Key('att-pick-present')), findsNothing);
   });
 
   testWidgets('members: roles tab hidden without roles.view, no add without members.create', (t) async {
@@ -315,7 +502,7 @@ void main() {
 
   testWidgets('worker: edit sends only changed fields; skills picker', (t) async {
     final money = FakeMoney();
-    await _pump(t, const WorkerPage(personId: 'w1'), money: money);
+    await _pump(t, const WorkerRecordPage(personId: 'w1'), money: money);
     await t.tap(find.byKey(const Key('worker-edit')));
     await t.pumpAndSettle();
     await t.tap(find.byKey(const Key('worker-skill-Pruning')));
@@ -338,6 +525,11 @@ void main() {
     );
     expect(find.byKey(const Key('ledger-pay-wages')), findsNothing);
     expect(find.descendant(of: find.byType(BalanceChip), matching: find.byType(Text)), findsNothing);
+    await _pump(
+      t,
+      const WorkerRecordPage(personId: 'w1', name: 'x'),
+      access: const OrgAccess(codes: {'people.view', 'people.edit'}, seeMoney: false),
+    );
     await t.tap(find.byKey(const Key('worker-edit')));
     await t.pumpAndSettle();
     expect(find.byKey(const Key('worker-wage')), findsNothing);

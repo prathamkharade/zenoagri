@@ -83,6 +83,15 @@ class MoneyRepository {
     }
   }
 
+  /// Takes a worker off the lists; [records] also deletes their attendance and money entries.
+  Future<void> deleteWorker(String id, {bool records = false}) async {
+    try {
+      await _dio.delete<void>('/v1/people/$id', queryParameters: {if (records) 'records': 'true'});
+    } catch (e) {
+      throw ApiException.from(e);
+    }
+  }
+
   /// Daily-wage worker: adds a `wage_earned` entry from attendance in [from]..[to] (online).
   Future<MoneyRow> computeWages(String personId, String from, String to) async {
     try {
@@ -108,15 +117,6 @@ class MoneyRepository {
   Future<MoneyRow?> expense(Map<String, dynamic> body) => _record('POST', '/v1/expenses', body);
   Future<MoneyRow?> attendanceDay(String date, List<Map<String, dynamic>> entries) =>
       _record('PUT', '/v1/attendance/day', {'date': date, 'entries': entries}, clientId: false);
-
-  Future<MoneyRow> reverse(String entryId) async {
-    try {
-      final r = await _dio.post<Map<String, dynamic>>('/v1/worker-ledger/$entryId/reverse', data: const {});
-      return MoneyRow(r.data!);
-    } catch (e) {
-      throw ApiException.from(e);
-    }
-  }
 
   /// Every attendance row of one day (a roster is at most a few hundred people).
   Future<Map<String, String>> attendanceOn(String date) async {

@@ -3,6 +3,8 @@ package orgs
 import (
 	"context"
 	"errors"
+	"strconv"
+	"strings"
 	"time"
 
 	"github.com/gofiber/fiber/v3"
@@ -13,6 +15,7 @@ import (
 	"app/internal/platform/db"
 	"app/internal/platform/httpx"
 	"app/internal/platform/kit"
+	"app/internal/platform/refs"
 )
 
 // Plan limits: NULL = unlimited. max_members is enforced on member creation (M1);
@@ -53,6 +56,44 @@ func registerPlans(g fiber.Router, d *kit.Deps) {
 	g.Get("/", m.list)
 	g.Post("/", httpx.RequireRole("super_admin"), m.create)
 	g.Patch("/:id", httpx.RequireRole("super_admin"), m.update)
+	g.Delete("/:id", httpx.RequireRole("super_admin"), m.delete)
+}
+
+// delete removes a plan no farm account is on. New accounts start on the plan with the code "free", so it stays.
+func (m *planModule) delete(c fiber.Ctx) error {
+	id, err := uuid.Parse(c.Params("id"))
+	if err != nil {
+		return httpx.ErrNotFound
+	}
+	var code string
+	var farms int
+	var names []string
+	err = m.d.DB.QueryRow(c, `SELECT p.code, (SELECT count(*) FROM orgs WHERE plan_id=p.id)::int,
+		ARRAY(SELECT name FROM orgs WHERE plan_id=p.id ORDER BY name LIMIT 3) FROM plans p WHERE p.id=$1`, id).Scan(&code, &farms, &names)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return httpx.ErrNotFound
+	}
+	if err != nil {
+		return err
+	}
+	if code == "free" {
+		return refs.ErrBuiltIn
+	}
+	const instead = "Move them to another plan, or make this one inactive."
+	if farms > 0 {
+		list := strings.Join(names, ", ")
+		if farms > len(names) {
+			list += ", …"
+		}
+		return refs.ErrInUse(strconv.Itoa(farms)+" farm accounts ("+list+")", instead)
+	}
+	if _, err := m.d.DB.Exec(c, `DELETE FROM plans WHERE id=$1`, id); isFK(err) {
+		return refs.ErrInUse("a farm account added just now", instead)
+	} else if err != nil {
+		return err
+	}
+	audit.Log(c, m.d.DB, m.d.Log, httpx.UserID(c), audit.PlanChanged, m.d.IPHash(c), map[string]any{"plan": id, "code": code, "op": "delete"})
+	return c.SendStatus(204)
 }
 
 func (m *planModule) list(c fiber.Ctx) error {

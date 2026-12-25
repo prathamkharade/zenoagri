@@ -122,7 +122,7 @@ func (m *Module) applyLines(c fiber.Ctx, tx pgx.Tx, org, by, id uuid.UUID, farm 
 			return err
 		}
 		for i, x := range ls {
-			if err := insertLabour(c, tx, org, by, id, x, "labour."+strconv.Itoa(i)+"."); err != nil {
+			if err := writeLabour(c, tx, org, by, id, nil, x, "labour."+strconv.Itoa(i)+"."); err != nil {
 				return err
 			}
 		}
@@ -133,7 +133,7 @@ func (m *Module) applyLines(c fiber.Ctx, tx pgx.Tx, org, by, id uuid.UUID, farm 
 			return err
 		}
 		for i, x := range ms {
-			if err := insertMachine(c, tx, org, by, id, x, "machine."+strconv.Itoa(i)+"."); err != nil {
+			if err := writeMachine(c, tx, org, by, id, nil, x, "machine."+strconv.Itoa(i)+"."); err != nil {
 				return err
 			}
 		}
@@ -144,7 +144,7 @@ func (m *Module) applyLines(c fiber.Ctx, tx pgx.Tx, org, by, id uuid.UUID, farm 
 			return err
 		}
 		for i, x := range rs {
-			if err := insertResource(c, tx, org, by, id, x, "resources."+strconv.Itoa(i)+"."); err != nil {
+			if err := writeResource(c, tx, org, by, id, nil, x, "resources."+strconv.Itoa(i)+"."); err != nil {
 				return err
 			}
 		}
@@ -203,7 +203,8 @@ func num01(v *float64, max float64) bool {
 	return v == nil || (*v > 0 && *v <= max && !math.IsNaN(*v) && !math.IsInf(*v, 0))
 }
 
-func insertLabour(c fiber.Ctx, tx pgx.Tx, org, by, id uuid.UUID, x labourIn, pfx string) error {
+// writeLabour adds a labour line, or corrects line when it is given (its cost is worked out again by syncLines).
+func writeLabour(c fiber.Ctx, tx pgx.Tx, org, by, id uuid.UUID, line *uuid.UUID, x labourIn, pfx string) error {
 	a := perm.FromCtx(c)
 	if !a.Can("people.view") {
 		return perm.ErrDenied
@@ -226,7 +227,8 @@ func insertLabour(c fiber.Ctx, tx pgx.Tx, org, by, id uuid.UUID, x labourIn, pfx
 		f[pfx+"hours"] = "required"
 	}
 	var ok bool
-	if err := tx.QueryRow(c, `SELECT EXISTS(SELECT 1 FROM people WHERE id=$1 AND org_id=$2 AND deleted_at IS NULL)`, x.PersonID, org).Scan(&ok); err != nil {
+	if err := tx.QueryRow(c, `SELECT EXISTS(SELECT 1 FROM people WHERE id=$1 AND org_id=$2
+		AND (deleted_at IS NULL OR id=(SELECT person_id FROM activity_labour WHERE id=$3)))`, x.PersonID, org, line).Scan(&ok); err != nil {
 		return err
 	}
 	if !ok {
@@ -235,12 +237,17 @@ func insertLabour(c fiber.Ctx, tx pgx.Tx, org, by, id uuid.UUID, x labourIn, pfx
 	if len(f) > 0 {
 		return validation(f)
 	}
+	if line != nil { // an agreed amount the caller cannot see stays
+		_, err := tx.Exec(c, `UPDATE activity_labour SET person_id=$2, hours=$3, units=$4, amount=CASE WHEN $6 THEN $5 ELSE amount END, cost=NULL, ledger_id=NULL WHERE id=$1`,
+			*line, x.PersonID, x.Hours, x.Units, x.Amount, a.SeeMoney)
+		return err
+	}
 	_, err := tx.Exec(c, `INSERT INTO activity_labour(org_id, activity_id, person_id, hours, units, amount, created_by) VALUES ($1,$2,$3,$4,$5,$6,$7)`,
 		org, id, x.PersonID, x.Hours, x.Units, x.Amount, by)
 	return err
 }
 
-func insertMachine(c fiber.Ctx, tx pgx.Tx, org, by, id uuid.UUID, x machineIn, pfx string) error {
+func writeMachine(c fiber.Ctx, tx pgx.Tx, org, by, id uuid.UUID, line *uuid.UUID, x machineIn, pfx string) error {
 	if !perm.FromCtx(c).Can("assets.view") {
 		return perm.ErrDenied
 	}
@@ -266,7 +273,8 @@ func insertMachine(c fiber.Ctx, tx pgx.Tx, org, by, id uuid.UUID, x machineIn, p
 		f[pfx+"hours"] = "required"
 	}
 	var ok bool
-	if err := tx.QueryRow(c, `SELECT EXISTS(SELECT 1 FROM assets WHERE id=$1 AND org_id=$2 AND deleted_at IS NULL)`, x.AssetID, org).Scan(&ok); err != nil {
+	if err := tx.QueryRow(c, `SELECT EXISTS(SELECT 1 FROM assets WHERE id=$1 AND org_id=$2
+		AND (deleted_at IS NULL OR id=(SELECT asset_id FROM activity_machine WHERE id=$3)))`, x.AssetID, org, line).Scan(&ok); err != nil {
 		return err
 	}
 	if !ok {
@@ -274,6 +282,11 @@ func insertMachine(c fiber.Ctx, tx pgx.Tx, org, by, id uuid.UUID, x machineIn, p
 	}
 	if len(f) > 0 {
 		return validation(f)
+	}
+	if line != nil {
+		_, err := tx.Exec(c, `UPDATE activity_machine SET asset_id=$2, hours=$3, meter_start=$4, meter_end=$5, fuel_l=$6, area_covered_m2=$7, cost=NULL WHERE id=$1`,
+			*line, x.AssetID, x.Hours, x.MeterStart, x.MeterEnd, x.FuelL, x.AreaM2)
+		return err
 	}
 	_, err := tx.Exec(c, `INSERT INTO activity_machine(org_id, activity_id, asset_id, hours, meter_start, meter_end, fuel_l, area_covered_m2, created_by)
 		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9)`, org, id, x.AssetID, x.Hours, x.MeterStart, x.MeterEnd, x.FuelL, x.AreaM2, by)
@@ -283,7 +296,7 @@ func insertMachine(c fiber.Ctx, tx pgx.Tx, org, by, id uuid.UUID, x machineIn, p
 // resource kinds → unit kind and the module that may record them.
 var resourceKinds = map[string][2]string{"energy": {"energy", "energy"}, "fuel": {"volume", "energy"}, "water": {"volume", "water"}}
 
-func insertResource(c fiber.Ctx, tx pgx.Tx, org, by, id uuid.UUID, x resourceIn, pfx string) error {
+func writeResource(c fiber.Ctx, tx pgx.Tx, org, by, id uuid.UUID, line *uuid.UUID, x resourceIn, pfx string) error {
 	a := perm.FromCtx(c)
 	k, ok := resourceKinds[x.Kind]
 	if !ok {
@@ -312,6 +325,11 @@ func insertResource(c fiber.Ctx, tx pgx.Tx, org, by, id uuid.UUID, x resourceIn,
 	}
 	if len(f) > 0 {
 		return validation(f)
+	}
+	if line != nil { // source, meter and pump hours stay; so does a cost the caller cannot see
+		_, err := tx.Exec(c, `UPDATE activity_resources SET kind=$2, qty=$3, unit=$4, cost=CASE WHEN $6 THEN $5 ELSE cost END WHERE id=$1`,
+			*line, x.Kind, x.Qty, x.Unit, x.Cost, a.SeeMoney)
+		return err
 	}
 	_, err := tx.Exec(c, `INSERT INTO activity_resources(org_id, activity_id, kind, qty, unit, cost, created_by) VALUES ($1,$2,$3,$4,$5,$6,$7)`,
 		org, id, x.Kind, x.Qty, x.Unit, x.Cost, by)
@@ -538,6 +556,100 @@ func (m *Module) addLine(c fiber.Ctx) error {
 		return err
 	}
 	c.Status(201).Set(fiber.HeaderContentType, fiber.MIMEApplicationJSON)
+	return c.Send(j)
+}
+
+// updateLine: PATCH /v1/activity-lines/:id/:kind/:line with the whole line, as POST takes it. On a done task its cost is
+// worked out again; piece-rate pay is taken back and posted anew.
+func (m *Module) updateLine(c fiber.Ctx) error {
+	id, err := idParam(c)
+	if err != nil {
+		return err
+	}
+	kind := c.Params("kind")
+	table, ok := lineTables[kind]
+	line, perr := uuid.Parse(c.Params("line"))
+	if !ok || perr != nil {
+		return httpx.ErrNotFound
+	}
+	org, by := httpx.OrgID(c), httpx.UserID(c)
+	tx, err := m.d.DB.Begin(c)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback(c)
+	if _, err := m.fetch(c, tx, entities["activities"], id, false); err != nil {
+		return err
+	}
+	var was json.RawMessage
+	err = tx.QueryRow(c, `SELECT to_jsonb(t) - 'org_id' FROM `+table+` t WHERE id=$1 AND activity_id=$2 AND org_id=$3 AND deleted_at IS NULL FOR UPDATE`, line, id, org).Scan(&was)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return httpx.ErrNotFound
+	}
+	if err != nil {
+		return err
+	}
+	bad := httpx.Err(400, "bad_request", "Malformed request body")
+	switch kind {
+	case "labour":
+		var x labourIn
+		var old struct {
+			LedgerID *uuid.UUID `json:"ledger_id"`
+		}
+		if json.Unmarshal(c.Body(), &x) != nil || json.Unmarshal(was, &old) != nil {
+			return bad
+		}
+		if old.LedgerID != nil {
+			if err := reverseWage(c, tx, org, by, *old.LedgerID); err != nil {
+				return err
+			}
+		}
+		err = writeLabour(c, tx, org, by, id, &line, x, "")
+	case "machine":
+		var x, old machineIn
+		if json.Unmarshal(c.Body(), &x) != nil || json.Unmarshal(was, &old) != nil {
+			return bad
+		}
+		if err = writeMachine(c, tx, org, by, id, &line, x, ""); err != nil {
+			return err
+		}
+		if old.MeterEnd != nil { // a mistyped end reading had moved the machine's hour meter
+			to := 0.0
+			if x.MeterEnd != nil && x.AssetID == old.AssetID {
+				to = *x.MeterEnd
+			} else if old.MeterStart != nil {
+				to = *old.MeterStart
+			}
+			_, err = tx.Exec(c, `SELECT asset_hours_fix($1, $2, $3)`, old.AssetID, *old.MeterEnd, to)
+		}
+	case "resources":
+		var x resourceIn
+		if json.Unmarshal(c.Body(), &x) != nil {
+			return bad
+		}
+		err = writeResource(c, tx, org, by, id, &line, x, "")
+	}
+	if err != nil {
+		return err
+	}
+	if err := syncLines(c, tx, org, by, id, false); err != nil {
+		return err
+	}
+	if err := touch(c, tx, id); err != nil {
+		return err
+	}
+	if err := history.Record(c, tx, history.Entry{OrgID: org, Entity: "activities", EntityID: id, Op: "update", By: by,
+		Diff: map[string]any{"line_edited": kind, "was": was}}); err != nil {
+		return err
+	}
+	j, err := m.linesJSON(c, tx, id)
+	if err != nil {
+		return err
+	}
+	if err := tx.Commit(c); err != nil {
+		return err
+	}
+	c.Set(fiber.HeaderContentType, fiber.MIMEApplicationJSON)
 	return c.Send(j)
 }
 

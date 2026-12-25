@@ -422,7 +422,7 @@ func refundLocked(c fiber.Ctx, tx pgx.Tx, id uuid.UUID) error {
 	if ok, err := exists(c, tx, `SELECT 1 FROM payments WHERE id=$1 AND sale_return_id IS NOT NULL`, id); err != nil {
 		return err
 	} else if ok {
-		return httpx.Err(409, "refund_locked", "This refund belongs to a sale return and cannot be changed")
+		return httpx.Err(409, "refund_locked", "This refund belongs to a sale return. Change or delete the return on its sale instead.")
 	}
 	return nil
 }

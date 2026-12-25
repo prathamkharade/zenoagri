@@ -7,9 +7,11 @@ import '../../../core/network/api_exception.dart';
 import '../../../core/storage/local_cache.dart';
 import '../../../l10n/gen/app_localizations.dart';
 import '../../../shared/data/entity_api.dart';
+import '../../../shared/widgets/confirm.dart';
 import '../../../shared/widgets/paged_list_view.dart' show ContentWidth, EmptyState, showError;
 import '../../../shared/widgets/record_form.dart';
 import '../../work/presentation/nursery_page.dart' show nurseryMoney;
+import '../application/records_controllers.dart';
 import 'damage_labels.dart';
 
 typedef Json = Map<String, dynamic>;
@@ -100,6 +102,22 @@ class IncidentPage extends ConsumerWidget {
                   ],
                 );
                 if (ok) ref.invalidate(incidentProvider(incidentId));
+              },
+            ),
+          if (inc != null && ref.watch(canProvider('risks.delete')))
+            IconButton(
+              key: const Key('incident-delete'),
+              tooltip: l.delete,
+              icon: const Icon(Icons.delete_outline),
+              onPressed: () async {
+                if (!await confirmDelete(context) || !context.mounted) return;
+                try {
+                  await ref.read(entityApiProvider).delete('/v1/incidents/$incidentId');
+                  ref.invalidate(recordListProvider('/v1/incidents'));
+                  if (context.mounted) Navigator.of(context).pop();
+                } catch (e) {
+                  if (context.mounted) showError(context, ApiException.from(e).message);
+                }
               },
             ),
         ],
@@ -206,7 +224,11 @@ class IncidentPage extends ConsumerWidget {
     final canDelete = ref.watch(canProvider('risks.delete'));
     return [
       for (final x in items)
-        ImpactTile(impact: x, onDelete: canDelete ? () => _delete(context, ref, '${x['id']}') : null),
+        ImpactTile(
+          impact: x,
+          onEdit: ref.watch(canProvider('risks.edit')) ? () => _editImpact(context, ref, x) : null,
+          onDelete: canDelete ? () => _delete(context, ref, '${x['id']}') : null,
+        ),
     ];
   }
 
@@ -232,6 +254,31 @@ class IncidentPage extends ConsumerWidget {
     } catch (e) {
       if (context.mounted) showError(context, ApiException.from(e).message);
     }
+    ref.invalidate(incidentDamageProvider(incidentId));
+    ref.invalidate(incidentProvider(incidentId));
+  }
+
+  List<FieldSpec> _impactFields(WidgetRef ref, AppLocalizations l) => [
+      FieldSpec('area_pct', l.dmg_areaPct, FieldKind.number, min: 0, max: 100),
+      FieldSpec('qty_lost', l.dmg_qtyLost, FieldKind.number, min: 0),
+      FieldSpec('unit', l.dmg_unit, FieldKind.choice, options: [for (final u in lossUnits) (u, u)]),
+      if (ref.read(seeMoneyProvider))
+        FieldSpec('est_loss', l.dmg_estLoss, FieldKind.number, min: 0, helper: l.dmg_estHelp),
+      FieldSpec('notes', l.notesLabel, FieldKind.multiline),
+  ];
+
+  Future<void> _editImpact(BuildContext context, WidgetRef ref, Json x) async {
+    final l = AppLocalizations.of(context);
+    final ok = await editEntity(
+      context,
+      ref,
+      base: '/v1/incident-impacts',
+      title: l.editDamage,
+      keyPrefix: 'damage',
+      row: ApiRow(x),
+      fields: _impactFields(ref, l),
+    );
+    if (!ok) return;
     ref.invalidate(incidentDamageProvider(incidentId));
     ref.invalidate(incidentProvider(incidentId));
   }
@@ -279,12 +326,7 @@ class IncidentPage extends ConsumerWidget {
           required: true,
           load: () => api.options(path, (x) => '${x['name'] ?? x['code'] ?? ''}'),
         ),
-        FieldSpec('area_pct', l.dmg_areaPct, FieldKind.number, min: 0, max: 100),
-        FieldSpec('qty_lost', l.dmg_qtyLost, FieldKind.number, min: 0),
-        FieldSpec('unit', l.dmg_unit, FieldKind.choice, options: [for (final u in lossUnits) (u, u)]),
-        if (ref.read(seeMoneyProvider))
-          FieldSpec('est_loss', l.dmg_estLoss, FieldKind.number, min: 0, helper: l.dmg_estHelp),
-        FieldSpec('notes', l.notesLabel, FieldKind.multiline),
+        ..._impactFields(ref, l),
       ],
     );
     if (body == null || !context.mounted) return;

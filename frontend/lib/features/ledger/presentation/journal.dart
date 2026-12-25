@@ -5,6 +5,7 @@ import 'package:material_ui/material_ui.dart';
 import '../../../app/theme/app_theme.dart';
 import '../../../core/access/org_access.dart';
 import '../../../l10n/gen/app_localizations.dart';
+import '../../../shared/data/entity_api.dart';
 import '../../../shared/widgets/paged_list_view.dart';
 import '../data/ledger_repository.dart';
 import 'books_widgets.dart';
@@ -36,6 +37,7 @@ class JournalList extends ConsumerWidget {
             (s) => sourceLabel(l, s),
           )),
           ListFilter.date('date', l.date),
+          ListFilter('corrected', l.bk_corrected, options: [('true', l.bk_showCorrected)]),
         ]),
         empty: EmptyState(icon: Icons.menu_book_outlined, title: l.bk_noEntries),
         itemBuilder: (c, j) {
@@ -76,12 +78,10 @@ Future<void> showEntrySheet(BuildContext context, WidgetRef ref, String id) asyn
           }
           final j = s.data!;
           final lines = rowsOf(j['lines']);
-          final canReverse =
-              ref.watch(canProvider('ledger.create')) &&
-              j['source_entity'] == 'journal' &&
-              j['status'] == 'posted' &&
-              j['reverses'] == null &&
-              j['reversed_by'] == null;
+          // only a manual journal is corrected here; the others follow the record they come from
+          final manual = j['source_entity'] == 'journal' && j['reverses'] == null && j['reversed_by'] == null;
+          final canEdit = manual && ref.watch(canProvider('ledger.edit'));
+          final canReverse = manual && !canEdit && j['status'] == 'posted' && ref.watch(canProvider('ledger.create'));
           return SafeArea(
             child: ConstrainedBox(
               constraints: BoxConstraints(maxHeight: MediaQuery.sizeOf(c).height * 0.85),
@@ -110,6 +110,41 @@ Future<void> showEntrySheet(BuildContext context, WidgetRef ref, String id) asyn
                         if ('${x['memo'] ?? ''}'.isNotEmpty) x['memo'],
                       ].join(' · '),
                       amount: (x['debit'] as num) > 0 ? x['debit'] as num : x['credit'] as num,
+                    ),
+                  if (canEdit)
+                    Padding(
+                      padding: const EdgeInsets.all(Tokens.md),
+                      child: Wrap(
+                        spacing: Tokens.sm,
+                        runSpacing: Tokens.sm,
+                        children: [
+                          OutlinedButton.icon(
+                            key: const Key('journal-edit'),
+                            style: OutlinedButton.styleFrom(minimumSize: const Size(0, Tokens.touch)),
+                            icon: const Icon(Icons.edit_outlined),
+                            label: Text(l.edit),
+                            onPressed: () async {
+                              if (await showJournalForm(c, ref, old: j) && c.mounted) Navigator.pop(c, true);
+                            },
+                          ),
+                          OutlinedButton.icon(
+                            key: const Key('journal-delete'),
+                            style: OutlinedButton.styleFrom(minimumSize: const Size(0, Tokens.touch)),
+                            icon: const Icon(Icons.delete_outline),
+                            label: Text(l.delete),
+                            onPressed: () async {
+                              final gone = await deleteRow(
+                                c,
+                                ref,
+                                '/v1/ledger/journals/$id',
+                                title: l.deleteEntryQ,
+                                body: j['status'] == 'posted' ? l.bk_deleteJournalBody : null,
+                              );
+                              if (gone && c.mounted) Navigator.pop(c, true);
+                            },
+                          ),
+                        ],
+                      ),
                     ),
                   if (canReverse)
                     Padding(
@@ -159,7 +194,17 @@ Future<void> showEntrySheet(BuildContext context, WidgetRef ref, String id) asyn
 }
 
 class _Line {
+  _Line();
+  _Line.of(Json x) : account = x['account_id'] as String?, party = x['party_id'] as String?, memo = '${x['memo'] ?? ''}' {
+    String t(Object? v) => v is num && v > 0 ? (v == v.roundToDouble() ? '${v.toInt()}' : '$v') : '';
+    debit.text = t(x['debit']);
+    credit.text = t(x['credit']);
+  }
   String? account;
+
+  /// Kept from the entry being corrected (the form does not show them).
+  String? party;
+  String memo = '';
   final debit = TextEditingController();
   final credit = TextEditingController();
   num get dr => num.tryParse(debit.text.trim()) ?? 0;
@@ -168,19 +213,23 @@ class _Line {
 
 /// New manual journal: date, narration, ≥ 2 lines on active accounts; Save only when debits equal credits.
 /// Online (the books must agree with the server). Returns true when saved.
-Future<bool> showJournalForm(BuildContext context, WidgetRef ref) async {
+/// [old] corrects a journal: the server reverses it and enters this one instead.
+Future<bool> showJournalForm(BuildContext context, WidgetRef ref, {Json? old}) async {
   final l = AppLocalizations.of(context);
   List<Json> accounts;
   try {
-    accounts = (await ref.read(ledgerAccountsProvider.future)).where((a) => a['active'] == true).toList();
+    final used = {for (final x in rowsOf(old?['lines'])) x['account_id']};
+    accounts = (await ref.read(
+      ledgerAccountsProvider.future,
+    )).where((a) => a['active'] == true || used.contains(a['id'])).toList();
   } catch (e) {
     if (context.mounted) showBookError(context, e);
     return false;
   }
   if (!context.mounted) return false;
-  var date = ymd(DateTime.now());
-  final narration = TextEditingController();
-  final lines = [_Line(), _Line()];
+  var date = old?['date'] as String? ?? ymd(DateTime.now());
+  final narration = TextEditingController(text: old?['narration'] as String? ?? '');
+  final lines = old == null ? [_Line(), _Line()] : [for (final x in rowsOf(old['lines'])) _Line.of(x)];
   String? err;
   var saving = false;
   final amountFmt = [FilteringTextInputFormatter.allow(RegExp(r'[0-9.]'))];
@@ -203,7 +252,7 @@ Future<bool> showJournalForm(BuildContext context, WidgetRef ref) async {
                 tooltip: l.cancel,
                 onPressed: () => Navigator.pop(c, false),
               ),
-              title: Text(l.bk_newJournal),
+              title: Text(old == null ? l.bk_newJournal : l.bk_editJournal),
               actions: [
                 TextButton(
                   key: const Key('journal-save'),
@@ -212,14 +261,22 @@ Future<bool> showJournalForm(BuildContext context, WidgetRef ref) async {
                       : () async {
                           set(() => saving = true);
                           try {
-                            await ref.read(ledgerRepositoryProvider).createJournal({
+                            final repo = ref.read(ledgerRepositoryProvider);
+                            final body = {
                               'date': date,
                               'narration': narration.text.trim(),
                               'lines': [
                                 for (final x in lines)
-                                  {'account_id': x.account, if (x.dr > 0) 'debit': x.dr, if (x.cr > 0) 'credit': x.cr},
+                                  {
+                                    'account_id': x.account,
+                                    if (x.dr > 0) 'debit': x.dr,
+                                    if (x.cr > 0) 'credit': x.cr,
+                                    'party_id': ?x.party,
+                                    if (x.memo.isNotEmpty) 'memo': x.memo,
+                                  },
                               ],
-                            });
+                            };
+                            await (old == null ? repo.createJournal(body) : repo.updateJournal('${old['id']}', body));
                             if (c.mounted) Navigator.pop(c, true);
                           } catch (e) {
                             set(() {

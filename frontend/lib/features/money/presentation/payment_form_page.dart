@@ -2,8 +2,10 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:uuid/uuid.dart';
 
+import '../../../core/access/org_access.dart';
 import '../../../core/network/api_exception.dart';
 import '../../../l10n/gen/app_localizations.dart';
+import '../../../shared/widgets/confirm.dart';
 import '../../../shared/widgets/paged_list_view.dart' show ContentWidth, showSavedOffline;
 import '../data/money_repository.dart';
 import 'money_widgets.dart';
@@ -193,7 +195,26 @@ class _PaymentFormPageState extends ConsumerState<PaymentFormPage> {
     final l = AppLocalizations.of(context);
     final editing = widget.paymentId != null;
     return Scaffold(
-      appBar: AppBar(title: Text(editing ? l.editPayment : l.addPayment)),
+      appBar: AppBar(
+        title: Text(editing ? l.editPayment : l.addPayment),
+        actions: [
+          if (editing && ref.watch(canProvider('payments.delete')))
+            IconButton(
+              key: const Key('payment-delete'),
+              tooltip: l.delete,
+              icon: const Icon(Icons.delete_outline),
+              onPressed: () async {
+                if (!await confirmDelete(context, body: l.deleteMoneyEntryBody)) return;
+                try {
+                  await _repo.sendJson('DELETE', '/v1/payments/${widget.paymentId}');
+                  if (context.mounted) Navigator.of(context).pop(true);
+                } catch (e) {
+                  if (mounted) setState(() => _error = ApiException.from(e).message);
+                }
+              },
+            ),
+        ],
+      ),
       body: _busy
           ? const Center(child: CircularProgressIndicator())
           : ContentWidth(

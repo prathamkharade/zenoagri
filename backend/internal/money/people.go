@@ -17,7 +17,8 @@ import (
 	"app/internal/platform/perm"
 )
 
-// People: workers and family members without a login (name T1, phones T2; no photo,
+// People: workers and family members. A login is given to a worker by adding them as a member (orgs/org.go sets
+// user_id), never the other way round. (name T1, phones T2; no photo,
 // address, bank or ID numbers). `balance` = what the worker owes the farm (negative: the
 // farm owes the worker); shown only with worker_money.view and see_money.
 
@@ -41,7 +42,6 @@ type personIn struct {
 	JoinedOn             opt[string]      `json:"joined_on"`
 	LeftOn               opt[string]      `json:"left_on"`
 	Accommodation        opt[bool]        `json:"accommodation"`
-	UserID               opt[uuid.UUID]   `json:"user_id"`
 	PartyID              opt[uuid.UUID]   `json:"party_id"`
 	FarmID               opt[uuid.UUID]   `json:"farm_id"`
 	Active               opt[bool]        `json:"active"`
@@ -121,16 +121,6 @@ func (m *Module) checkPerson(c fiber.Ctx, in *personIn, creating bool) (map[stri
 	if in.Active.Set {
 		v["active"] = in.Active.V
 	}
-	if in.UserID.Set {
-		if !in.UserID.Null {
-			if ok, err := exists(c, q, `SELECT 1 FROM memberships WHERE user_id=$1 AND org_id=$2`, in.UserID.V, httpx.OrgID(c)); err != nil {
-				return nil, err
-			} else if !ok {
-				f["user_id"] = "invalid"
-			}
-		}
-		v["user_id"] = in.UserID.val()
-	}
 	if in.PartyID.Set {
 		if !in.PartyID.Null {
 			if ok, err := inOrg(c, q, "parties", in.PartyID.V); err != nil {
@@ -165,7 +155,8 @@ func (m *Module) checkPerson(c fiber.Ctx, in *personIn, creating bool) (map[stri
 
 const personSel = `to_jsonb(t) - 'search' - 'org_id' - 'phone_enc' - 'emergency_phone_enc' || jsonb_build_object(
 	'phone_enc', encode(t.phone_enc, 'base64'), 'emergency_phone_enc', encode(t.emergency_phone_enc, 'base64'),
-	'balance', coalesce(b.balance, 0), 'farm_name', (SELECT name FROM farms WHERE id=t.farm_id))`
+	'balance', coalesce(b.balance, 0), 'username', (SELECT u.username FROM users u JOIN memberships ms ON ms.user_id=u.id AND ms.org_id=t.org_id
+		WHERE u.id=t.user_id AND ms.deleted_at IS NULL), 'farm_name', (SELECT name FROM farms WHERE id=t.farm_id))`
 const personFrom = ` FROM people t LEFT JOIN worker_balance b ON b.person_id=t.id`
 
 func (m *Module) personPost(c fiber.Ctx) func(json.RawMessage) (json.RawMessage, error) {
@@ -269,22 +260,48 @@ func (m *Module) updatePerson(c fiber.Ctx) error {
 		if err := updateRow(c, tx, "people", id, in.Version, cur, v, func(q db.Querier, id uuid.UUID) (json.RawMessage, error) { return m.fetchPerson(c, q, id) }); err != nil {
 			return nil, err
 		}
+		if name, ok := v["name"]; ok { // the same person signs in under this name
+			if _, err := tx.Exec(c, `UPDATE users u SET name=left($2, 100) FROM people p WHERE p.id=$1 AND u.id=p.user_id`, id, name); err != nil {
+				return nil, err
+			}
+		}
 		return m.fetchPerson(c, tx, id)
 	}))
 }
 
-// deletePerson: a worker with money history is kept (set active=false instead).
+// deletePerson takes a worker off the lists. What they were paid stays in the books and on the days they worked;
+// ?records=true deletes their attendance and money entries too (pay that comes from tasks stays with the tasks).
+// A worker who can sign in is removed from Members first.
 func (m *Module) deletePerson(c fiber.Ctx) error {
+	records := c.Query("records") == "true"
+	if a := perm.FromCtx(c); records && (!a.SeeMoney || !a.Can("worker_money.delete") || !a.Can("attendance.delete")) {
+		return httpx.Err(403, "forbidden", "Your role cannot delete attendance and money records")
+	}
 	return m.softDelete(c, "people", func(tx pgx.Tx, id uuid.UUID) error {
 		if err := scoped404(c, tx, "people", id); err != nil {
 			return err
 		}
-		if used, err := exists(c, tx, `SELECT 1 FROM worker_ledger WHERE person_id=$1`, id); err != nil {
+		if ok, err := exists(c, tx, `SELECT 1 FROM people p JOIN memberships ms ON ms.user_id=p.user_id AND ms.org_id=p.org_id
+			WHERE p.id=$1 AND ms.deleted_at IS NULL`, id); err != nil {
 			return err
-		} else if used {
-			return httpx.Err(409, "in_use", "This worker has money entries; mark them inactive instead")
+		} else if ok {
+			return httpx.Err(409, "has_login", "This worker can sign in to the app. Delete them under Members first.")
 		}
-		return nil
+		if !records {
+			return nil
+		}
+		if _, err := tx.Exec(c, `UPDATE attendance SET deleted_at=now(), updated_by=$2, version=version+1 WHERE person_id=$1 AND deleted_at IS NULL`, id, httpx.UserID(c)); err != nil {
+			return err
+		}
+		rows, err := tx.Query(c, `SELECT id FROM worker_ledger WHERE person_id=$1 AND deleted_at IS NULL AND activity_id IS NULL FOR UPDATE`, id)
+		if err != nil {
+			return err
+		}
+		ids, err := pgx.CollectRows(rows, pgx.RowTo[uuid.UUID])
+		if err != nil {
+			return err
+		}
+		return deleteEntries(c, tx, ids)
 	})
 }
 
@@ -329,7 +346,7 @@ func (m *Module) computeWages(c fiber.Ctx) error {
 			return nil, httpx.Err(422, "no_daily_wage", "Set a daily wage for this worker first")
 		}
 		if clash, err := exists(c, tx, `SELECT 1 FROM worker_ledger WHERE person_id=$1 AND kind='wage_earned' AND status='posted'
-			AND reversed_by IS NULL AND period_from <= $3::date AND period_to >= $2::date`, id, in.From, in.To); err != nil {
+			AND reversed_by IS NULL AND deleted_at IS NULL AND period_from <= $3::date AND period_to >= $2::date`, id, in.From, in.To); err != nil {
 			return nil, err
 		} else if clash {
 			return nil, httpx.Err(409, "wages_overlap", "Wages for part of these days are already recorded")

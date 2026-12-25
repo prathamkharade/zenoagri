@@ -84,6 +84,27 @@ Future<void> booksLoansJourney(WidgetTester t) async {
       'manual journal posted');
   await pumpUntil(t, find.text('Owner money in $run'));
 
+  step('books UI: the journal corrected (2,500 → 2,400), the pair hidden (M16)');
+  Future<void> openEntry() async {
+    await settle(t);
+    await t.tap(find.text('Owner money in $run').first);
+    await settle(t);
+  }
+
+  await openEntry();
+  await tapKey(t, const Key('journal-edit'));
+  await pumpUntil(t, find.byKey(const Key('journal-debit-0')));
+  await settle(t);
+  await t.enterText(find.byKey(const Key('journal-debit-0')), '2400');
+  await t.enterText(find.byKey(const Key('journal-credit-1')), '2400');
+  await settle(t);
+  await t.tap(find.byKey(const Key('journal-save')));
+  await pollApi(t, a, '/v1/ledger/journals?live=1&filter[source_entity]=journal',
+      (o) => (o['items'] as List).where((j) => j['narration'] == 'Owner money in $run').map((j) => j['amount']).join() == '2400',
+      'corrected journal');
+  await settle(t);
+  await pumpUntil(t, find.text('Owner money in $run'));
+
   step('books UI: close the financial year; a back-dated expense is refused; reopen');
   await t.tap(find.byKey(const Key('books-tab-periods')));
   await pumpUntil(t, find.byKey(const Key('books-add-period')));
@@ -108,6 +129,14 @@ Future<void> booksLoansJourney(WidgetTester t) async {
   expect((locked['error'] as Map)['code'], 'period_locked');
   await t.tap(find.byKey(Key('period-lock-$fyName')));
   await pumpUntil(t, find.textContaining(' · Open'));
+  await settle(t);
+  await tapKey(t, Key('period-menu-$fyName')); // M16: the open year is renamed
+  await tapKey(t, const Key('menu-edit'));
+  await pumpUntil(t, find.byKey(const Key('period-save')));
+  await settle(t);
+  await t.enterText(find.byKey(const Key('period-name')), 'Year $run');
+  await t.tap(find.byKey(const Key('period-save')));
+  await pumpUntil(t, find.byKey(Key('period-Year $run')));
   final (stOpen, _) =
       await a.call('POST', '/v1/expenses', {'date': dayB, 'category': fuel, 'amount': 10, 'method': 'cash'});
   expect(stOpen, 201, reason: 'reopened');
@@ -172,6 +201,22 @@ Future<void> booksLoansJourney(WidgetTester t) async {
   expect(loanAcct['balance'], 80000, reason: 'principal off the loan account');
   expect((await a.call('GET', '/v1/ledger/reports/trial-balance')).$2['difference'], 0);
   await pumpUntil(t, find.byKey(const Key('loan-outstanding')));
+
+  step('loans UI: the prepayment corrected, 20,000 → 25,000 (M16)');
+  final pays = await o.get('/v1/payments?filter[direction]=out');
+  final prepaid = (pays['items'] as List).cast<Map<String, dynamic>>().firstWhere((x) => x['amount'] == 20000);
+  final payMenu = find.byKey(Key('loanpay-menu-${prepaid['id']}'));
+  await scrollTo(t, payMenu);
+  await t.tap(payMenu);
+  await settle(t);
+  await tapKey(t, const Key('menu-edit'));
+  await pumpUntil(t, find.byKey(const Key('loanpay-amount')));
+  await settle(t);
+  await t.enterText(find.byKey(const Key('loanpay-amount')), '25000');
+  await tapKey(t, const Key('loanpay-save'));
+  await pollApi(t, a, '/v1/loans/$loanId', (o) => o['outstanding'] == 75000, 'corrected prepayment');
+  expect((await a.call('GET', '/v1/ledger/reports/trial-balance')).$2['difference'], 0);
+  await settle(t);
   await t.pageBack();
   await settle(t);
 

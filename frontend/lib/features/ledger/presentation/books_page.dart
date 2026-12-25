@@ -9,6 +9,7 @@ import '../../../core/access/org_access.dart';
 import '../../../core/utils/save_file.dart';
 import '../../../l10n/gen/app_localizations.dart';
 import '../../../shared/widgets/adaptive_fab.dart';
+import '../../../shared/widgets/confirm.dart';
 import '../../../shared/widgets/paged_list_view.dart';
 import '../data/ledger_repository.dart';
 import 'books_widgets.dart';
@@ -583,10 +584,11 @@ class _Periods extends ConsumerWidget {
                                   child: Text(p['locked_at'] != null ? l.bk_unlock : l.bk_lock),
                                 ),
                               if (canEdit && p['locked_at'] == null)
-                                IconButton(
-                                  tooltip: l.delete,
-                                  icon: const Icon(Icons.delete_outline),
-                                  onPressed: () async {
+                                EditDeleteMenu(
+                                  key: Key('period-menu-${p['name']}'),
+                                  onEdit: () => _periodDialog(context, ref, p),
+                                  onDelete: () async {
+                                    if (!await confirmDelete(context, title: l.deletePlaceQ('${p['name']}'))) return;
                                     try {
                                       await ref.read(ledgerRepositoryProvider).deletePeriod(p['id'] as String);
                                       ref.invalidate(ledgerPeriodsProvider);
@@ -635,19 +637,19 @@ class _Periods extends ConsumerWidget {
   }
 }
 
-/// Add a period, prefilled with the current Indian financial year (April–March).
-Future<void> _periodDialog(BuildContext context, WidgetRef ref) async {
+/// Add a period, prefilled with the current Indian financial year (April–March), or correct [old].
+Future<void> _periodDialog(BuildContext context, WidgetRef ref, [Json? old]) async {
   final l = AppLocalizations.of(context);
   final start = fyStart(DateTime.now());
-  final name = TextEditingController(text: 'FY ${start.year}-${(start.year + 1) % 100}');
-  var from = ymd(start);
-  var to = ymd(DateTime(start.year + 1, 3, 31));
+  final name = TextEditingController(text: old?['name'] as String? ?? 'FY ${start.year}-${(start.year + 1) % 100}');
+  var from = old?['from_on'] as String? ?? ymd(start);
+  var to = old?['to_on'] as String? ?? ymd(DateTime(start.year + 1, 3, 31));
   String? err;
   final ok = await showDialog<bool>(
     context: context,
     builder: (c) => StatefulBuilder(
       builder: (c, set) => AlertDialog(
-        title: Text(l.bk_addPeriod),
+        title: Text(old == null ? l.bk_addPeriod : l.bk_editPeriod),
         scrollable: true,
         content: Column(
           mainAxisSize: MainAxisSize.min,
@@ -675,11 +677,11 @@ Future<void> _periodDialog(BuildContext context, WidgetRef ref) async {
             key: const Key('period-save'),
             onPressed: () async {
               try {
-                await ref.read(ledgerRepositoryProvider).createPeriod({
-                  'name': name.text.trim(),
-                  'from_on': from,
-                  'to_on': to,
-                });
+                final repo = ref.read(ledgerRepositoryProvider);
+                final body = {'name': name.text.trim(), 'from_on': from, 'to_on': to};
+                await (old == null
+                    ? repo.createPeriod(body)
+                    : repo.updatePeriod('${old['id']}', {...body, 'version': old['version']}));
                 if (c.mounted) Navigator.pop(c, true);
               } catch (e) {
                 set(() => err = bookError(l, e));

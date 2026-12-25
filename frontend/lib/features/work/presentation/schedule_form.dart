@@ -113,7 +113,18 @@ class _ScheduleFormState extends ConsumerState<ScheduleForm> {
     return Scaffold(
       appBar: AppBar(
         title: Text(widget.row == null ? l.newSchedule : l.editSchedule),
-        actions: [TextButton(key: const Key('schedule-save'), onPressed: _saving ? null : _save, child: Text(l.save))],
+        actions: [
+          TextButton(key: const Key('schedule-save'), onPressed: _saving ? null : _save, child: Text(l.save)),
+          if (widget.row != null && !widget.row!.pending && ref.watch(canProvider('activities.delete')))
+            IconButton(
+              key: const Key('schedule-delete'),
+              tooltip: l.delete,
+              icon: const Icon(Icons.delete_outline),
+              onPressed: () async {
+                if (await deleteWorkRow(context, ref, 'schedules', widget.row!.id) && context.mounted) Navigator.pop(context, true);
+              },
+            ),
+        ],
       ),
       body: ContentWidth(
         child: ListView(

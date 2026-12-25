@@ -40,6 +40,7 @@ func Register(group func(prefix string) fiber.Router, d *kit.Deps) {
 	r := group("/weather")
 	r.Get("/", perm.Require("weather.view"), m.get)
 	r.Post("/", perm.Require("weather.create"), m.putManual)
+	r.Patch("/:id", perm.Require("weather.edit"), m.updateManual)
 	r.Delete("/:id", perm.Require("weather.delete"), m.deleteManual)
 	group("/incident-suggestions").Get("/", perm.Require("risks.create"), m.suggestions)
 }
@@ -271,20 +272,8 @@ type manualIn struct {
 	DeviceTime *time.Time `json:"device_time"`
 }
 
-// putManual records (or replaces) the farm's manual weather for a date.
-func (m *Module) putManual(c fiber.Ctx) error {
-	var in manualIn
-	if err := c.Bind().Body(&in); err != nil {
-		return httpx.Err(400, "bad_request", "Malformed request body")
-	}
-	org, by := httpx.OrgID(c), httpx.UserID(c)
-	f := map[string]string{}
-	if in.Date == "" {
-		in.Date = time.Now().Format("2006-01-02")
-	}
-	if !validDate(in.Date) || in.Date > time.Now().AddDate(0, 0, 1).Format("2006-01-02") {
-		f["date"] = "invalid"
-	}
+// check validates the measured values (at least one is needed) and the notes.
+func (in *manualIn) check(f map[string]string) {
 	rng := func(key string, v *float64, lo, hi float64) {
 		if v != nil && (*v < lo || *v > hi || math.IsNaN(*v)) {
 			f[key] = "invalid"
@@ -304,6 +293,78 @@ func (m *Module) putManual(c fiber.Ctx) error {
 	if len([]rune(in.Notes)) > 1000 {
 		f["notes"] = "too_long"
 	}
+}
+
+// updateManual: PATCH /v1/weather/:id corrects a typed day: all its values as sent (null clears one), and its date.
+func (m *Module) updateManual(c fiber.Ctx) error {
+	id, err := uuid.Parse(c.Params("id"))
+	if err != nil {
+		return httpx.ErrNotFound
+	}
+	var in manualIn
+	if err := c.Bind().Body(&in); err != nil {
+		return httpx.Err(400, "bad_request", "Malformed request body")
+	}
+	org, by := httpx.OrgID(c), httpx.UserID(c)
+	f := map[string]string{}
+	if in.Date != "" && (!validDate(in.Date) || in.Date > time.Now().AddDate(0, 0, 1).Format("2006-01-02")) {
+		f["date"] = "invalid"
+	}
+	in.check(f)
+	if len(f) > 0 {
+		return validation(f)
+	}
+	tx, err := m.d.DB.Begin(c)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback(c)
+	var was json.RawMessage
+	var taken bool
+	err = tx.QueryRow(c, `SELECT jsonb_build_object('date', t.date, 'tmin', t.tmin, 'tmax', t.tmax, 'rain_mm', t.rain_mm, 'rh', t.rh, 'wind', t.wind),
+			EXISTS(SELECT 1 FROM weather_daily o WHERE o.farm_id=t.farm_id AND o.date=nullif($3, '')::date AND o.source='manual' AND o.deleted_at IS NULL AND o.id<>t.id)
+		FROM weather_daily t WHERE t.id=$1 AND t.org_id=$2 AND t.source='manual' AND t.deleted_at IS NULL FOR UPDATE`, id, org, in.Date).Scan(&was, &taken)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return httpx.ErrNotFound
+	}
+	if err != nil {
+		return err
+	}
+	if taken {
+		return httpx.Err(409, "day_taken", "Weather for that day was already typed. Correct or delete that entry.")
+	}
+	var j json.RawMessage
+	if err := tx.QueryRow(c, `UPDATE weather_daily SET date=coalesce(nullif($2, '')::date, date), tmin=$3, tmax=$4, rain_mm=$5, rh=$6, wind=$7, notes=$8,
+			updated_by=$9, version=version+1 WHERE id=$1 RETURNING to_jsonb(weather_daily) - 'org_id' - 'weather_point_id'`,
+		id, in.Date, in.TMin, in.TMax, in.RainMM, in.RH, in.Wind, strings.TrimSpace(in.Notes), by).Scan(&j); err != nil {
+		return err
+	}
+	if err := history.Record(c, tx, history.Entry{OrgID: org, Entity: "weather_daily", EntityID: id, Op: "update", By: by,
+		Diff: map[string]any{"date": in.Date, "tmin": in.TMin, "tmax": in.TMax, "rain_mm": in.RainMM, "rh": in.RH, "wind": in.Wind, "was": was}}); err != nil {
+		return err
+	}
+	if err := tx.Commit(c); err != nil {
+		return err
+	}
+	c.Set(fiber.HeaderContentType, fiber.MIMEApplicationJSON)
+	return c.Send(j)
+}
+
+// putManual records (or replaces) the farm's manual weather for a date.
+func (m *Module) putManual(c fiber.Ctx) error {
+	var in manualIn
+	if err := c.Bind().Body(&in); err != nil {
+		return httpx.Err(400, "bad_request", "Malformed request body")
+	}
+	org, by := httpx.OrgID(c), httpx.UserID(c)
+	f := map[string]string{}
+	if in.Date == "" {
+		in.Date = time.Now().Format("2006-01-02")
+	}
+	if !validDate(in.Date) || in.Date > time.Now().AddDate(0, 0, 1).Format("2006-01-02") {
+		f["date"] = "invalid"
+	}
+	in.check(f)
 	var ok bool
 	if err := m.d.DB.QueryRow(c, `SELECT EXISTS(SELECT 1 FROM farms WHERE id=$1 AND org_id=$2 AND deleted_at IS NULL)`, in.FarmID, org).Scan(&ok); err != nil {
 		return err

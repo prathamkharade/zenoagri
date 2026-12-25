@@ -3,6 +3,7 @@ package orgs
 import (
 	"regexp"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/gofiber/fiber/v3"
@@ -88,6 +89,7 @@ func (m *orgModule) orgInfo(c fiber.Ctx) error {
 // "overrides" replaces the stored object; send {} to fall back to country defaults.
 func (m *orgModule) updateSettings(c fiber.Ctx) error {
 	var in struct {
+		Name            *string    `json:"name" validate:"omitempty,min=2,max=120"` // owner only; the code stays
 		Language        *string    `json:"language" validate:"omitempty,oneof=en hi"`
 		ApprovalEnabled *bool      `json:"approval_enabled"`
 		Overrides       *Overrides `json:"overrides"`
@@ -96,6 +98,14 @@ func (m *orgModule) updateSettings(c fiber.Ctx) error {
 	}
 	if err := httpx.Bind(c, &in); err != nil {
 		return err
+	}
+	if in.Name != nil {
+		if a := perm.FromCtx(c); !a.IsOwner {
+			return httpx.Err(403, "owner_only", "Only an owner can rename the farm account")
+		}
+		if *in.Name = strings.TrimSpace(*in.Name); len([]rune(*in.Name)) < 2 {
+			return &httpx.APIError{Status: 422, Code: "validation_failed", Message: "Name: at least 2 letters", Fields: map[string]string{"name": "invalid"}}
+		}
 	}
 	if in.Overrides != nil {
 		if err := httpx.Validate(in.Overrides); err != nil {
@@ -130,9 +140,9 @@ func (m *orgModule) updateSettings(c fiber.Ctx) error {
 	}
 	org, by := httpx.OrgID(c), httpx.UserID(c)
 	tag, err := m.d.DB.Exec(c, `UPDATE orgs SET language=coalesce($3,language), approval_enabled=coalesce($4,approval_enabled),
-		overrides=coalesce($5::jsonb,overrides), modules_on=coalesce($7::text[],modules_on), version=version+1, updated_by=$6
+		overrides=coalesce($5::jsonb,overrides), modules_on=coalesce($7::text[],modules_on), name=coalesce($8,name), version=version+1, updated_by=$6
 		WHERE id=$1 AND version=$2`,
-		org, in.Version, in.Language, in.ApprovalEnabled, in.Overrides, by, modules)
+		org, in.Version, in.Language, in.ApprovalEnabled, in.Overrides, by, modules, in.Name)
 	if err != nil {
 		return err
 	}
@@ -140,7 +150,7 @@ func (m *orgModule) updateSettings(c fiber.Ctx) error {
 		return httpx.ErrConflict
 	}
 	_ = history.Record(c, m.d.DB, history.Entry{OrgID: org, Entity: "orgs", EntityID: org, Op: "update", By: by,
-		Diff: map[string]any{"language": in.Language, "approval_enabled": in.ApprovalEnabled, "overrides": in.Overrides, "modules_on": in.ModulesOn}})
+		Diff: map[string]any{"name": in.Name, "language": in.Language, "approval_enabled": in.ApprovalEnabled, "overrides": in.Overrides, "modules_on": in.ModulesOn}})
 	audit.Log(c, m.d.DB, m.d.Log, by, audit.OrgSettingsChanged, m.d.IPHash(c), map[string]any{"org_id": org})
 	return m.orgInfo(c)
 }

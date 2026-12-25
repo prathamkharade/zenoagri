@@ -410,6 +410,9 @@ func decode(ctx context.Context, q db.Querier, org uuid.UUID, c col, raw json.Ra
 		if json.Unmarshal(raw, &m) != nil || m == nil || len(raw) > c.max {
 			return nil, "invalid", nil
 		}
+		if c.name == "chem" {
+			m = cleanChem(m)
+		}
 		if c.name == "rrule" {
 			if _, err := parseRule(m); err != nil {
 				return nil, "invalid", nil
@@ -435,7 +438,7 @@ func decode(ctx context.Context, q db.Querier, org uuid.UUID, c col, raw json.Ra
 		err = q.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM lookup_values WHERE id=$1 AND list_key=$2 AND active AND merged_into IS NULL)`, id, c.list).Scan(&ok)
 	case tCatalog: // same visibility as GET /v1/catalog: approved, or this org's private/pending items
 		err = q.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM catalog_items WHERE id=$1 AND kind = ANY($3) AND merged_into IS NULL
-			AND reg_status <> 'banned' AND (status='approved' OR (origin_org_id=$2 AND status = 'private')))`, id, org, c.opts).Scan(&ok)
+			AND (status='approved' OR (origin_org_id=$2 AND status = 'private')))`, id, org, c.opts).Scan(&ok)
 	case tUser:
 		err = q.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM memberships WHERE user_id=$1 AND org_id=$2 AND active AND deleted_at IS NULL)`, id, org).Scan(&ok)
 	case tBatch:

@@ -10,6 +10,7 @@ import '../../../shared/data/entity_api.dart';
 import '../../../shared/widgets/adaptive_fab.dart';
 import '../../../shared/widgets/paged_list_view.dart';
 import '../../../shared/widgets/place_picker.dart';
+import '../../../shared/widgets/record_form.dart';
 import '../application/records_controllers.dart';
 import '../data/records_repository.dart';
 import 'damage_labels.dart' show eventFromReasons, eventLabel, weatherEvents;
@@ -177,6 +178,7 @@ class _RecordsPageState extends ConsumerState<RecordsPage> with TickerProviderSt
                   child: ListTile(
                     key: Key('absence-${r.s('user_name')}'),
                     leading: const Icon(Icons.event_busy_outlined),
+                    onTap: ref.watch(canProvider('cover.edit')) ? () => _editAway(r) : null,
                     title: Text(r.s('user_name'), overflow: TextOverflow.ellipsis),
                     subtitle: Text(
                       [
@@ -286,6 +288,7 @@ class _RecordsPageState extends ConsumerState<RecordsPage> with TickerProviderSt
                 item: (c, r) => Card(
                   child: ListTile(
                     key: Key('waste-${r.id}'),
+                    onTap: r.pending || !ref.watch(canProvider('waste.edit')) ? null : () => _editWaste(r),
                     leading: Icon(r.json['flagged'] == true ? Icons.local_fire_department_outlined : Icons.recycling),
                     title: Text('${r.json['qty'] ?? ''} ${r.s('unit')}'),
                     subtitle: Text(
@@ -474,6 +477,50 @@ class _RecordsPageState extends ConsumerState<RecordsPage> with TickerProviderSt
       if (mounted) _snack(context, ApiException.from(e).message);
     }
     await _refresh('/v1/absences');
+  }
+
+  Future<void> _editWaste(RecordRow r) async {
+    final l = AppLocalizations.of(context);
+    final lang = Localizations.localeOf(context).languageCode;
+    final api = ref.read(entityApiProvider);
+    final unit = r.s('unit');
+    final ok = await editEntity(
+      context,
+      ref,
+      base: '/v1/waste-records',
+      title: l.waste,
+      keyPrefix: 'waste-form',
+      row: ApiRow(r.json),
+      canDelete: ref.read(canProvider('waste.delete')),
+      fields: [
+        FieldSpec('stream', l.wasteType, FieldKind.ref, required: true, load: () => api.lookups('waste_stream', lang)),
+        FieldSpec('qty', '${l.quantity} ($unit)', FieldKind.number, required: true, min: 0),
+        FieldSpec('method', l.handledBy, FieldKind.ref, required: true, load: () => api.lookups('waste_method', lang)),
+        FieldSpec('date', l.date, FieldKind.date, required: true),
+        FieldSpec('place', l.placeLabel, FieldKind.place),
+        FieldSpec('notes', l.notesNoNames, FieldKind.multiline),
+      ],
+    );
+    if (ok) await _refresh('/v1/waste-records');
+  }
+
+  /// Changes the dates of an absence, or deletes it: the tasks that moved to the cover come back.
+  Future<void> _editAway(RecordRow r) async {
+    final l = AppLocalizations.of(context);
+    final ok = await editEntity(
+      context,
+      ref,
+      base: '/v1/absences',
+      title: '${l.editAbsence}: ${r.s('user_name')}',
+      keyPrefix: 'absence',
+      row: ApiRow(r.json),
+      canDelete: ref.read(canProvider('cover.delete')),
+      fields: [
+        FieldSpec('from_date', l.awayFrom, FieldKind.date, required: true),
+        FieldSpec('to_date', l.awayTo, FieldKind.date, required: true),
+      ],
+    );
+    if (ok) await _refresh('/v1/absences');
   }
 
   Future<void> _addSop() async {

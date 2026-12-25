@@ -71,6 +71,9 @@ func TestMediaStorageB11(t *testing.T) {
 	require.Len(t, req(a, "GET", "/v1/media", nil, 200)["items"], 1)
 	// another user never sees it
 	req(b, "GET", "/v1/media/"+id, nil, 404)
+	req(b, "PATCH", "/v1/media/"+id, map[string]any{"name": "mine.csv"}, 404)
+	require.Equal(t, "harvest 2026.csv", req(a, "PATCH", "/v1/media/"+id, map[string]any{"name": " harvest 2026.csv "}, 200)["original_name"])
+	req(a, "PATCH", "/v1/media/"+id, map[string]any{"name": ""}, 422)
 	req(b, "DELETE", "/v1/media/"+id, nil, 404)
 	require.Empty(t, req(b, "GET", "/v1/media", nil, 200)["items"])
 	// a file too large is refused up front and after the PUT
@@ -181,7 +184,7 @@ func TestScopeRefundB11(t *testing.T) {
 	m := signInFirstTime(t, app, "bscope.sunil", mem["temporary_password"].(string))
 
 	require.Equal(t, []string{"Ravi"}, names(req(m, "GET", "/v1/people", nil, 200), "name"), "farm B and org-wide people are hidden")
-	require.Len(t, req(a, "GET", "/v1/people", nil, 200)["items"], 3, "the owner sees everyone")
+	require.Len(t, req(a, "GET", "/v1/people", nil, 200)["items"], 4, "the owner sees everyone, Sunil included")
 	req(m, "GET", "/v1/people/"+sita["id"].(string), nil, 404)
 	req(m, "PATCH", "/v1/people/"+sita["id"].(string), map[string]any{"name": "Mine", "version": 1}, 404)
 	req(m, "DELETE", "/v1/people/"+sita["id"].(string), nil, 404)
@@ -292,20 +295,6 @@ func TestRulesB11(t *testing.T) {
 		require.NoError(t, err)
 		low = id
 	}
-	// a fertiliser whose label says at most 10 kg/acre, spread at 50 kg on a one-acre field (no peers needed)
-	var fert, cat, act string
-	require.NoError(t, d.DB.QueryRow(ctx, `INSERT INTO catalog_items(kind, name, status, attrs) VALUES ('fertilizer', 'Label NPK', 'approved',
-		'{"dose_max": 10, "dose_unit": "kg/acre"}') RETURNING id::text`).Scan(&cat))
-	require.NoError(t, d.DB.QueryRow(ctx, `INSERT INTO items(org_id, name, category, catalog_id, unit)
-		SELECT $1, 'Label NPK', id, $2, 'kg' FROM lookup_values WHERE list_key='item_category' AND code='fertilizer' RETURNING id::text`, org, cat).Scan(&fert))
-	_, err := d.DB.Exec(ctx, `UPDATE fields SET area_m2=4046.8564224 WHERE id=$1`, field["id"])
-	require.NoError(t, err)
-	require.NoError(t, d.DB.QueryRow(ctx, `INSERT INTO activities(org_id, farm_id, block_id, field_id, type, status, done_at, crop_batch_id)
-		SELECT f.org_id, f.farm_id, f.block_id, f.id, lv.id, 'done', now() - interval '1 day', $2 FROM fields f, lookup_values lv
-		WHERE f.id=$1 AND lv.list_key='activity_type' AND lv.code='weeding' RETURNING id::text`, field["id"], low).Scan(&act))
-	_, err = d.DB.Exec(ctx, `INSERT INTO activity_inputs(org_id, activity_id, item_id, qty) VALUES ($1,$2,$3,50)`, org, act, fert)
-	require.NoError(t, err)
-
 	require.NoError(t, insights.RunAlerts(ctx, d.DB, uuid.MustParse(org)))
 	byRule := map[string][]map[string]any{}
 	for _, x := range req("GET", "/v1/alerts", nil, 200)["items"].([]any) {
@@ -317,7 +306,4 @@ func TestRulesB11(t *testing.T) {
 	require.Contains(t, byRule["repeat_disease"][0]["title"], "3 seasons")
 	require.Len(t, byRule["yield_below_peers"], 1, byRule)
 	require.Equal(t, low, byRule["yield_below_peers"][0]["entity_id"])
-	require.Len(t, byRule["input_overuse"], 1, byRule)
-	require.Equal(t, act, byRule["input_overuse"][0]["entity_id"])
-	require.Contains(t, byRule["input_overuse"][0]["title"], "above the label's 10")
 }

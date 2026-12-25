@@ -24,3 +24,9 @@ final harvestListProvider = NotifierProvider.autoDispose.family<HarvestListContr
 final traceProvider = FutureProvider.autoDispose.family<Map<String, dynamic>, String>(
   (ref, lotId) => ref.read(harvestRepositoryProvider).trace(lotId),
 );
+
+/// What was done to a lot (split, moved, spoiled, processed, merged, sold), oldest first.
+final lotMovesProvider = FutureProvider.autoDispose.family<List<Map<String, dynamic>>, String>((ref, id) async {
+  final d = await ref.read(harvestRepositoryProvider).getJson('/v1/lots/$id/moves');
+  return ((d['items'] as List?) ?? const []).cast<Map<String, dynamic>>();
+});

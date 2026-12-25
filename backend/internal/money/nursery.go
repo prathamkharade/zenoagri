@@ -363,7 +363,7 @@ func (m *Module) deleteNursery(c fiber.Ctx) error {
 			return err
 		}
 		for _, l := range ids { // the seed and inputs go back to stock
-			if err := undoNurseryLog(c, tx, httpx.OrgID(c), l); err != nil {
+			if err := undoNurseryLog(c, tx, httpx.OrgID(c), l, ""); err != nil {
 				return err
 			}
 		}
@@ -584,8 +584,8 @@ func (m *Module) addNurseryLog(c fiber.Ctx, tx pgx.Tx, batch uuid.UUID, in nurse
 		Diff: map[string]any{"log_added": id, "kind": in.Kind, "qty": v["qty"]}})
 }
 
-// undoNurseryLog soft-deletes a log and undoes its side effects (stock back, seedling lot removed).
-func undoNurseryLog(c fiber.Ctx, tx pgx.Tx, org, id uuid.UUID) error {
+// undoNurseryLog soft-deletes a log and undoes its side effects (stock back on date, today when empty; seedling lot removed).
+func undoNurseryLog(c fiber.Ctx, tx pgx.Tx, org, id uuid.UUID, date string) error {
 	var kind string
 	var item, lot, cropBatch *uuid.UUID
 	var itemQty, amount *float64
@@ -604,18 +604,12 @@ func undoNurseryLog(c fiber.Ctx, tx pgx.Tx, org, id uuid.UUID) error {
 			u := *amount / *itemQty
 			unit = &u
 		}
-		if _, err := stock.Post(c, tx, org, by, stock.Move{ItemID: *item, Kind: "return", Qty: *itemQty, UnitCost: unit, RefEntity: "nursery_logs", RefID: &id}); err != nil {
+		if _, err := stock.Post(c, tx, org, by, stock.Move{ItemID: *item, Kind: "return", Qty: *itemQty, UnitCost: unit, RefEntity: "nursery_logs", RefID: &id, Date: date}); err != nil {
 			return err
 		}
 	case kind == "sold" && lot != nil:
-		var untouched bool
-		if err := tx.QueryRow(c, `SELECT qty_left = qty AND NOT EXISTS (SELECT 1 FROM sale_lines sl JOIN sales s ON s.id=sl.sale_id
-				WHERE sl.lot_id=l.id AND s.deleted_at IS NULL AND s.status NOT IN ('cancelled','rejected'))
-			FROM lots l WHERE l.id=$1`, *lot).Scan(&untouched); err != nil {
+		if err := seedlingsUnsold(c, tx, *lot); err != nil {
 			return err
-		}
-		if !untouched {
-			return httpx.Err(409, "lot_used", "The seedling lot was already sold or split; cancel that first")
 		}
 		if _, err := tx.Exec(c, `UPDATE lots SET deleted_at=now(), version=version+1, updated_by=$2 WHERE id=$1`, *lot, by); err != nil {
 			return err
@@ -625,6 +619,157 @@ func undoNurseryLog(c fiber.Ctx, tx pgx.Tx, org, id uuid.UUID) error {
 		return cropBatchPlanting(c, tx, org, *cropBatch)
 	}
 	return nil
+}
+
+// seedlingsUnsold refuses to change a seedling lot that was already sold, split or moved.
+func seedlingsUnsold(c fiber.Ctx, tx pgx.Tx, lot uuid.UUID) error {
+	err := lotUntouched(c, tx, lot)
+	var ae *httpx.APIError
+	if errors.As(err, &ae) {
+		return httpx.Err(409, "lot_used", "The seedling lot was already sold or split; cancel that first")
+	}
+	return err
+}
+
+// updateNurseryLog: PATCH /v1/nursery-batches/:id/logs/:lid with the entry as POST takes it (the kind stays; what is not
+// sent stays). The old entry is taken back and the new one written in its place: stock, crop batch, counts and cost
+// follow. Plants moved or sold keep the cost per plant they left with; a seedling lot keeps its code.
+func (m *Module) updateNurseryLog(c fiber.Ctx) error {
+	id, err := idParam(c, "id")
+	if err != nil {
+		return err
+	}
+	lid, err := idParam(c, "lid")
+	if err != nil {
+		return err
+	}
+	var in nurseryLogIn
+	if err := c.Bind().Body(&in); err != nil {
+		return bad()
+	}
+	var sent map[string]json.RawMessage
+	_ = json.Unmarshal(c.Body(), &sent)
+	if _, err := m.fetchNursery(c, m.d.DB, id); err != nil {
+		return err
+	}
+	org, by := httpx.OrgID(c), httpx.UserID(c)
+	return m.tx(c, 200, func(tx pgx.Tx) (json.RawMessage, error) {
+		if _, err := tx.Exec(c, `SELECT 1 FROM nursery_batches WHERE id=$1 FOR UPDATE`, id); err != nil {
+			return nil, err
+		}
+		var old struct {
+			nurseryLogIn
+			LotID    *uuid.UUID `json:"lot_id"`
+			UnitCost *float64   `json:"unit_cost"`
+		}
+		var raw json.RawMessage
+		err := tx.QueryRow(c, `SELECT to_jsonb(l) FROM nursery_logs l WHERE id=$1 AND batch_id=$2 AND org_id=$3 AND deleted_at IS NULL FOR UPDATE`, lid, id, org).Scan(&raw)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return nil, httpx.ErrNotFound
+		}
+		if err != nil {
+			return nil, err
+		}
+		if err := json.Unmarshal(raw, &old); err != nil {
+			return nil, err
+		}
+		if _, ok := sent["kind"]; ok && in.Kind != old.Kind {
+			return nil, validation(map[string]string{"kind": "not_allowed"})
+		}
+		in.ID, in.Kind = nil, old.Kind
+		had := func(k string) bool { _, ok := sent[k]; return ok }
+		if in.Date == "" {
+			in.Date = old.Date
+		}
+		if !had("qty") {
+			in.Qty = old.Qty
+		}
+		if !had("item_id") {
+			in.ItemID = old.ItemID
+		}
+		if !had("item_qty") {
+			in.ItemQty, in.Unit = old.ItemQty, ""
+		}
+		if !had("amount") {
+			in.Amount = old.Amount
+		}
+		if !had("crop_batch_id") {
+			in.CropBatchID = old.CropBatchID
+		}
+		if !had("stage") {
+			in.Stage = old.Stage
+		}
+		if !had("notes") {
+			in.Notes = old.Notes
+		}
+		switch {
+		case old.Kind == "sold" && old.LotID != nil: // the lot stays, with the new count and date
+			if in.Qty == nil || *in.Qty <= 0 || *in.Qty > 100000000 {
+				return nil, validation(map[string]string{"qty": "invalid"})
+			}
+			if len([]rune(in.Notes)) > 1000 {
+				return nil, validation(map[string]string{"notes": "too_long"})
+			}
+			var early bool
+			if !validDate(in.Date) {
+				return nil, validation(map[string]string{"date": "invalid"})
+			}
+			if err := tx.QueryRow(c, `SELECT $2::date < sown_on FROM nursery_batches WHERE id=$1`, id, in.Date).Scan(&early); err != nil {
+				return nil, err
+			}
+			if early {
+				return nil, validation(map[string]string{"date": "before_sowing"})
+			}
+			if *in.Qty != *old.Qty || in.Date != old.Date {
+				if err := seedlingsUnsold(c, tx, *old.LotID); err != nil {
+					return nil, err
+				}
+				if _, err := tx.Exec(c, `UPDATE lots SET qty=$2::numeric, qty_left=$2::numeric, count=$2::int, date=$3::date, version=version+1, updated_by=$4 WHERE id=$1`,
+					*old.LotID, *in.Qty, in.Date, by); err != nil {
+					return nil, err
+				}
+				if _, err := tx.Exec(c, `UPDATE lot_sources SET qty=$2::numeric, count=$2::int WHERE lot_id=$1`, *old.LotID, *in.Qty); err != nil {
+					return nil, err
+				}
+			}
+			if _, err := tx.Exec(c, `UPDATE nursery_logs SET qty=$2, date=$3::date, stage=$4, notes=$5 WHERE id=$1`, lid, *in.Qty, in.Date,
+				strings.TrimSpace(in.Stage), strings.TrimSpace(in.Notes)); err != nil {
+				return nil, err
+			}
+		default:
+			if err := undoNurseryLog(c, tx, org, lid, old.Date); err != nil {
+				return nil, err
+			}
+			if err := nurseryRebuild(c, tx, org, id); err != nil {
+				return nil, err
+			}
+			nid := uuid.Must(uuid.NewV7())
+			in.ID = &nid
+			if err := m.addNurseryLog(c, tx, id, in, ""); err != nil {
+				return nil, err
+			}
+			if _, err := tx.Exec(c, `UPDATE nursery_logs n SET created_at=o.created_at, created_by=o.created_by, unit_cost=coalesce(o.unit_cost, n.unit_cost)
+				FROM nursery_logs o WHERE n.id=$1 AND o.id=$2`, nid, lid); err != nil {
+				return nil, err
+			}
+			if in.Kind == "transplanted" && in.CropBatchID != nil {
+				if err := cropBatchPlanting(c, tx, org, *in.CropBatchID); err != nil {
+					return nil, err
+				}
+			}
+		}
+		if err := nurseryRebuild(c, tx, org, id); err != nil {
+			return nil, err
+		}
+		if err := nurseryCheckCounts(c, tx, id); err != nil {
+			return nil, err
+		}
+		if err := history.Record(c, tx, history.Entry{OrgID: org, Entity: "nursery_batches", EntityID: id, Op: "update", By: by,
+			Diff: map[string]any{"log_edited": lid, "kind": old.Kind, "was": map[string]any{"qty": old.Qty, "item_qty": old.ItemQty, "date": old.Date, "amount": old.Amount}}}); err != nil {
+			return nil, err
+		}
+		return m.fetchNursery(c, tx, id)
+	})
 }
 
 func (m *Module) addNurseryLogHandler(c fiber.Ctx) error {
@@ -684,7 +829,7 @@ func (m *Module) deleteNurseryLog(c fiber.Ctx) error {
 		} else if !ok {
 			return nil, httpx.ErrNotFound
 		}
-		if err := undoNurseryLog(c, tx, org, lid); err != nil {
+		if err := undoNurseryLog(c, tx, org, lid, ""); err != nil {
 			return nil, err
 		}
 		if err := nurseryRebuild(c, tx, org, id); err != nil {

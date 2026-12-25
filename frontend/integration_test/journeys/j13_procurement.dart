@@ -96,6 +96,38 @@ Future<void> procurementJourney(WidgetTester t) async {
   final (_, supC) = await a.call('GET', '/v1/parties/${lowest['party_id']}');
   expect((supC['score'] as Map)['on_time'], 3.5, reason: 'on time (5) then 7 days late (2)');
   expect((await a.call('GET', '/v1/ledger/reports/trial-balance')).$2['difference'], 0);
+
+  step('procurement UI: a goods receipt corrected (6 → 5), then deleted: open again (M16)');
+  await popAll(t);
+  await goMore(t, 'more-rfqs');
+  await tapKey(t, Key('rfq-${rfq['id']}'));
+  await pumpUntil(t, find.byKey(const Key('rfq-delete')));
+  await settle(t);
+  await t.tap(find.byKey(const Key('rfq-delete')));
+  await tapKey(t, const Key('confirm-ok'));
+  await pumpUntil(t, find.textContaining('A purchase order was made'));
+  await noSnackBar(t);
+  final poTile = find.byKey(Key('rfq-po-${po['id']}'));
+  await scrollTo(t, poTile);
+  await t.tap(poTile);
+  await pumpUntil(t, find.byKey(const Key('po-page')));
+  await settle(t);
+  final first = ((poDone['receipts'] as List).first as Map)['no'];
+  await tapKey(t, Key('receipt-menu-$first'));
+  await tapKey(t, const Key('menu-edit'));
+  await pumpUntil(t, find.byKey(const Key('grn-recv-0')));
+  await settle(t);
+  await typeInto(t, find.byKey(const Key('grn-recv-0')), '5');
+  await tapKey(t, const Key('grn-save'));
+  await pollApi(t, a, '/v1/purchases/${po['id']}', (o) => o['status'] == 'ordered', 'one short: open again');
+  expect((await o.get('/v1/items/$itemId'))['balance'], 9);
+  await settle(t);
+  await tapKey(t, Key('receipt-menu-$first'));
+  await tapKey(t, const Key('menu-delete'));
+  await tapKey(t, const Key('confirm-ok'));
+  await pollApi(t, a, '/v1/purchases/${po['id']}', (o) => (o['receipts'] as List).length == 1, 'receipt deleted');
+  expect((await o.get('/v1/items/$itemId'))['balance'], 4);
+  expect((await a.call('GET', '/v1/ledger/reports/trial-balance')).$2['difference'], 0);
   await t.pageBack(); // PO page → RFQ page
   await settle(t);
   await t.pageBack(); // → Stock

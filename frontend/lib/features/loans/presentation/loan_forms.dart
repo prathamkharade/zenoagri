@@ -364,16 +364,22 @@ Future<Json?> showLoanForm(BuildContext context, WidgetRef ref, Json? loan) asyn
 
 /// Money received from the lender (in) or a repayment (out); a repayment can be a prepayment that
 /// re-schedules the rest (fewer months, or a smaller installment).
-Future<bool> showLoanPaymentForm(BuildContext context, WidgetRef ref, Json loan, String direction) async {
+/// [old] corrects a payment (amount, date, method, prepayment).
+Future<bool> showLoanPaymentForm(BuildContext context, WidgetRef ref, Json loan, String direction, {Json? old}) async {
   final l = AppLocalizations.of(context);
   final suggested = direction == 'in'
       ? (loan['principal'] as num? ?? 0) - (loan['disbursed'] as num? ?? 0)
       : ((loan['overdue_amount'] as num? ?? 0) > 0 ? loan['overdue_amount'] : loan['next_due_amount']) as num? ?? 0;
-  final amount = TextEditingController(text: suggested > 0 ? suggested.toStringAsFixed(2) : '');
-  var date = ymd(DateTime.now());
-  var method = 'bank';
-  var prepay = false;
-  var reschedule = 'tenure';
+  final was = ((old?['allocations'] as List?) ?? const [])
+      .cast<Map<dynamic, dynamic>>()
+      .where((x) => x['loan_id'] == loan['id'])
+      .firstOrNull;
+  final first = (old?['amount'] as num?) ?? suggested;
+  final amount = TextEditingController(text: first > 0 ? first.toStringAsFixed(2) : '');
+  var date = old?['date'] as String? ?? ymd(DateTime.now());
+  var method = old?['method'] as String? ?? 'bank';
+  var prepay = was?['prepay'] == true;
+  var reschedule = was?['reschedule'] == 'emi' ? 'emi' : 'tenure';
   String? err;
   final ok = await showDialog<bool>(
     context: context,
@@ -469,6 +475,7 @@ Future<bool> showLoanPaymentForm(BuildContext context, WidgetRef ref, Json loan,
                       method: method,
                       prepay: prepay,
                       reschedule: reschedule,
+                      old: old,
                     );
                 if (c.mounted) Navigator.pop(c, true);
               } catch (e) {

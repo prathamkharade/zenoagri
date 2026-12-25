@@ -16,6 +16,8 @@ class AdminOrg {
   String? get planId => json['plan_id'] as String?;
   int get members => json['members'] as int? ?? 0;
   int get version => json['version'] as int;
+  /// Everything of this farm is erased then, unless the deletion is cancelled.
+  DateTime? get purgeAt => DateTime.tryParse(json['deletion_purge_at'] as String? ?? '');
   DateTime? get planExpiresAt => DateTime.tryParse(json['plan_expires_at'] as String? ?? '');
 }
 
@@ -42,7 +44,6 @@ class CatalogItem {
   String get name => json['name'] as String;
   String get brand => json['brand'] as String? ?? '';
   String get status => json['status'] as String;
-  String get regStatus => json['reg_status'] as String? ?? 'unknown';
   Map<String, dynamic> get attrs => (json['attrs'] as Map?)?.cast<String, dynamic>() ?? const {};
   int get version => json['version'] as int;
 }
@@ -56,6 +57,9 @@ class LookupValue {
   String label(String lang) => labels[lang] ?? labels['en'] ?? code;
   bool get active => json['active'] as bool? ?? true;
   String? get mergedInto => json['merged_into'] as String?;
+
+  /// Read by the app's own code: renamed, never deleted.
+  bool get builtIn => json['built_in'] == true;
 }
 
 class AdminRepository {
@@ -66,6 +70,7 @@ class AdminRepository {
       (await _dio.get<Map<String, dynamic>>(path, queryParameters: q)).data!;
   Future<Map<String, dynamic>> _post(String path, [Object? body]) async =>
       (await _dio.post<Map<String, dynamic>>(path, data: body)).data!;
+  Future<void> _delete(String path) => _dio.delete<void>(path);
   Future<Map<String, dynamic>> _patch(String path, Object body) async =>
       (await _dio.patch<Map<String, dynamic>>(path, data: body)).data!;
 
@@ -87,6 +92,8 @@ class AdminRepository {
   Future<Map<String, dynamic>> enrol(Map<String, dynamic> body) => _post('/v1/admin/orgs', body);
   Future<AdminOrg> updateOrg(AdminOrg o, Map<String, dynamic> changes) async =>
       AdminOrg(await _patch('/v1/admin/orgs/${o.id}', {...changes, 'version': o.version}));
+  Future<void> requestDeletion(String orgId, String code) => _post('/v1/admin/orgs/$orgId/deletion', {'confirm': code});
+  Future<void> cancelDeletion(String orgId) => _delete('/v1/admin/orgs/$orgId/deletion');
   Future<List<Map<String, dynamic>>> owners(String orgId) async =>
       ((await _get('/v1/admin/orgs/$orgId/owners'))['items'] as List).cast<Map<String, dynamic>>();
   Future<String> resetOwnerPassword(String orgId, String userId) async =>
@@ -100,7 +107,11 @@ class AdminRepository {
       ? await _post('/v1/admin/plans', body)
       : await _patch('/v1/admin/plans/${p.id}', {...body, 'version': p.version}));
 
+  Future<void> deletePlan(String id) => _delete('/v1/admin/plans/$id');
+
   // catalogue
+  Future<CatalogItem> createItem(Map<String, dynamic> body) async => CatalogItem(await _post('/v1/admin/catalog', body));
+  Future<void> deleteItem(String id) => _delete('/v1/admin/catalog/$id');
   Future<PageData<CatalogItem>> catalog(ListQuery q, String? cursor) async =>
       PageData.fromJson(await _get('/v1/admin/catalog', q.toParams(cursor)), CatalogItem.new);
   Future<CatalogItem> merge(String id, String into) async => CatalogItem(await _post('/v1/admin/catalog/$id/merge', {'into': into}));
@@ -110,6 +121,10 @@ class AdminRepository {
   // lookups
   Future<List<Map<String, dynamic>>> lookupLists() async =>
       ((await _get('/v1/ref/lookups'))['items'] as List).cast<Map<String, dynamic>>();
+  Future<void> saveList(String? key, Map<String, dynamic> body) =>
+      key == null ? _post('/v1/admin/lookups', body) : _patch('/v1/admin/lookups/$key', body);
+  Future<void> deleteList(String key) => _delete('/v1/admin/lookups/$key');
+  Future<void> deleteLookupValue(String id) => _delete('/v1/admin/lookup-values/$id');
   Future<List<LookupValue>> lookupValues(String key) async =>
       ((await _get('/v1/ref/lookups/$key'))['items'] as List).map((e) => LookupValue((e as Map).cast())).toList();
   Future<void> addLookupValue(String key, String code, Map<String, String> labels) =>

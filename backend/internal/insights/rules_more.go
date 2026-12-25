@@ -83,20 +83,18 @@ func plantYieldRule(ctx context.Context, q db.Querier, org uuid.UUID, th Thresho
 }
 
 // inputOveruseRule: an input used per acre above InputOverPct of the median use of the same item on the same crop
-// (done activities, last two years; needs ≥ 3 other uses), or above its catalogue label's maximum dose when the
-// label gives it per area (dose_unit "kg/acre", "ml/ha"…; M10c-B11), for activities done in the last 60 days.
+// (done activities, last two years; needs ≥ 3 other uses), for activities done in the last 60 days.
 func inputOveruseRule(ctx context.Context, q db.Querier, org uuid.UUID, th Thresholds) ([]found, error) {
 	rows, err := q.Query(ctx, `WITH use AS (
 			SELECT a.id AS activity_id, ai.item_id, i.name, i.unit, b.crop_id,
-				(SELECT CASE WHEN jsonb_typeof(ci.attrs->'dose_max')='number' THEN (ci.attrs->>'dose_max')::float8 END FROM catalog_items ci WHERE ci.id=i.catalog_id) AS dose_max,
-				(SELECT coalesce(ci.attrs->>'dose_unit', '') FROM catalog_items ci WHERE ci.id=i.catalog_id) AS dose_unit, a.done_at > now() - interval '60 days' AS recent, sum(ai.qty) AS qty,
+				a.done_at > now() - interval '60 days' AS recent, sum(ai.qty) AS qty,
 				(SELECT sum(coalesce(p.area_m2, CASE WHEN ap.plot_id IS NULL THEN f.area_m2 END)) FROM activity_places ap
 					LEFT JOIN plots p ON p.id=ap.plot_id LEFT JOIN fields f ON f.id=ap.field_id
 					WHERE ap.activity_id=a.id AND ap.field_id IS NOT NULL AND ap.plant_id IS NULL) AS m2
 			FROM activity_inputs ai JOIN activities a ON a.id=ai.activity_id JOIN crop_batches b ON b.id=a.crop_batch_id JOIN items i ON i.id=ai.item_id
 			WHERE ai.org_id=$1 AND ai.deleted_at IS NULL AND a.deleted_at IS NULL AND a.status='done' AND a.done_at > now() - interval '2 years'
-			GROUP BY a.id, ai.item_id, i.name, i.unit, i.catalog_id, b.crop_id)
-		SELECT activity_id, item_id, name, unit, crop_id, recent, qty / (m2 / 4046.8564224), coalesce(dose_max, 0), coalesce(dose_unit, '')
+			GROUP BY a.id, ai.item_id, i.name, i.unit, b.crop_id)
+		SELECT activity_id, item_id, name, unit, crop_id, recent, qty / (m2 / 4046.8564224)
 		FROM use WHERE m2 > 0`, org)
 	if err != nil {
 		return nil, err
@@ -106,17 +104,11 @@ func inputOveruseRule(ctx context.Context, q db.Querier, org uuid.UUID, th Thres
 		name, unit      string
 		recent          bool
 		perAcre         float64
-		doseMax         float64
-		doseUnit        string
 	}
 	list, err := pgx.CollectRows(rows, func(r pgx.CollectableRow) (u, error) {
 		var x u
-		return x, r.Scan(&x.act, &x.item, &x.name, &x.unit, &x.crop, &x.recent, &x.perAcre, &x.doseMax, &x.doseUnit)
+		return x, r.Scan(&x.act, &x.item, &x.name, &x.unit, &x.crop, &x.recent, &x.perAcre)
 	})
-	if err != nil {
-		return nil, err
-	}
-	units, err := loadUnits(ctx, q)
 	if err != nil {
 		return nil, err
 	}
@@ -136,65 +128,16 @@ func inputOveruseRule(ctx context.Context, q db.Querier, org uuid.UUID, th Thres
 				others = append(others, p.perAcre)
 			}
 		}
-		label := LabelMaxPerAcre(x.doseMax, x.doseUnit, x.unit, units)
-		if !InputOveruse(x.perAcre, others, label, th.InputOverPct) {
+		if !InputOveruse(x.perAcre, others, th.InputOverPct) {
 			continue
 		}
 		act := x.act
 		params := map[string]any{"per_acre": round(x.perAcre), "median": round(Median(others)), "unit": x.unit, "item_id": x.item}
 		title := fmt.Sprintf("%s: %s %s per acre, above usual", x.name, num(round(x.perAcre)), x.unit)
-		if label > 0 && x.perAcre > label {
-			params["label_max_per_acre"] = round(label)
-			title = fmt.Sprintf("%s: %s %s per acre, above the label's %s", x.name, num(round(x.perAcre)), x.unit, num(round(label)))
-		}
 		out = append(out, found{Rule: "input_overuse", Key: x.act.String() + ":" + x.item.String(), Severity: "medium", Entity: "activities",
 			EntityID: &act, Module: "activities", Title: title, Params: params})
 	}
 	return out, nil
-}
-
-// chemRules: an open harvest task due inside a done spray's PHI on a shared place; a re-entry interval running now.
-func chemRules(ctx context.Context, q db.Querier, org uuid.UUID, _ Thresholds) ([]found, error) {
-	out, err := collect(ctx, q, `SELECT DISTINCT ON (h.id) h.id, coalesce(nullif(h.title,''), 'Harvest'), coalesce(ci.name, 'a chemical'),
-			((s.done_at AT TIME ZONE co.timezone)::date + (s.chem->>'phi_days')::numeric::int)
-		FROM activities h JOIN lookup_values lv ON lv.id=h.type JOIN orgs o ON o.id=h.org_id JOIN countries co ON co.code=o.country_code
-		JOIN activities s ON s.org_id=h.org_id AND s.id<>h.id
-		LEFT JOIN catalog_items ci ON ci.id = (s.chem->>'product_id')::uuid
-		WHERE h.org_id=$1 AND h.deleted_at IS NULL AND lv.code='harvest' AND h.status IN ('todo','in_progress','blocked') AND h.due_at IS NOT NULL
-		  AND s.deleted_at IS NULL AND s.status='done' AND s.done_at IS NOT NULL AND s.chem ? 'product_id' AND jsonb_typeof(s.chem->'phi_days')='number'
-		  AND (s.done_at AT TIME ZONE co.timezone)::date <= (h.due_at AT TIME ZONE co.timezone)::date
-		  AND (h.due_at AT TIME ZONE co.timezone)::date < (s.done_at AT TIME ZONE co.timezone)::date + (s.chem->>'phi_days')::numeric::int
-		  AND `+sprayOverlap+`
-		ORDER BY h.id, 4 DESC LIMIT 500`, []any{org}, func(r pgx.Rows) (found, error) {
-		var id uuid.UUID
-		var title, product string
-		var safe time.Time
-		if err := r.Scan(&id, &title, &product, &safe); err != nil {
-			return found{}, err
-		}
-		return found{Rule: "phi_window", Key: id.String(), Severity: "high", Entity: "activities", EntityID: &id, Module: "activities",
-			Title:  title + ": planned inside the waiting period of " + product,
-			Params: map[string]any{"product": product, "safe_from": safe.Format("2006-01-02")}}, nil
-	})
-	if err != nil {
-		return nil, err
-	}
-	rei, err := collect(ctx, q, `SELECT s.id, coalesce(ci.name, 'a chemical'), s.done_at + make_interval(hours => (s.chem->>'rei_hours')::numeric::int)
-		FROM activities s LEFT JOIN catalog_items ci ON ci.id = (s.chem->>'product_id')::uuid
-		WHERE s.org_id=$1 AND s.deleted_at IS NULL AND s.status='done' AND s.done_at IS NOT NULL AND s.chem ? 'product_id'
-		  AND jsonb_typeof(s.chem->'rei_hours')='number' AND (s.chem->>'rei_hours')::numeric > 0
-		  AND now() < s.done_at + make_interval(hours => (s.chem->>'rei_hours')::numeric::int) LIMIT 500`, []any{org}, func(r pgx.Rows) (found, error) {
-		var id uuid.UUID
-		var product string
-		var until time.Time
-		if err := r.Scan(&id, &product, &until); err != nil {
-			return found{}, err
-		}
-		return found{Rule: "rei_active", Key: id.String(), Severity: "medium", Entity: "activities", EntityID: &id, Module: "activities",
-			Title:  product + " sprayed: keep out until " + until.Format("2006-01-02 15:04") + " UTC",
-			Params: map[string]any{"product": product, "until": until}}, nil
-	})
-	return append(out, rei...), err
 }
 
 // attendanceRule: no attendance recorded for the org's day (today once AttendanceHour has passed, else yesterday)
@@ -242,7 +185,7 @@ func ledgerRule(ctx context.Context, q db.Querier, org uuid.UUID, _ Thresholds) 
 // workerBalanceRule: the farm owes an active worker more than WorkerOwedDays days' wage.
 func workerBalanceRule(ctx context.Context, q db.Querier, org uuid.UUID, th Thresholds) ([]found, error) {
 	return collect(ctx, q, `SELECT p.id, p.name, coalesce(p.wage_type,''), p.wage_rate, b.bal FROM people p
-		JOIN LATERAL (SELECT coalesce(sum(effect),0) AS bal FROM worker_ledger w WHERE w.person_id=p.id AND w.status='posted') b ON true
+		JOIN LATERAL (SELECT coalesce(sum(effect),0) AS bal FROM worker_ledger w WHERE w.person_id=p.id AND w.status='posted' AND w.deleted_at IS NULL) b ON true
 		WHERE p.org_id=$1 AND p.deleted_at IS NULL AND p.active AND b.bal < 0 LIMIT 1000`, []any{org}, func(r pgx.Rows) (found, error) {
 		var id uuid.UUID
 		var name, wt string
@@ -329,26 +272,6 @@ func solarRule(ctx context.Context, q db.Querier, org uuid.UUID, th Thresholds) 
 // expiryTitle trims a subject name for "<name>: <what> <date>".
 func expiryTitle(name, what string, on time.Time) string {
 	return strings.TrimSpace(trim(name, 140) + ": " + what + " " + on.Format("2006-01-02"))
-}
-
-// loadUnits reads every unit's kind and factor (LabelMaxPerAcre).
-func loadUnits(ctx context.Context, q db.Querier) (map[string]Unit, error) {
-	rows, err := q.Query(ctx, `SELECT code, kind, to_base::float8 FROM units`)
-	if err != nil {
-		return nil, err
-	}
-	out := map[string]Unit{}
-	for rows.Next() {
-		var code string
-		var u Unit
-		if err := rows.Scan(&code, &u.Kind, &u.ToBase); err != nil {
-			rows.Close()
-			return nil, err
-		}
-		out[code] = u
-	}
-	rows.Close()
-	return out, rows.Err()
 }
 
 // repeatDiseaseRule (M10c-B11): disease observed on the same plant in ≥ 3 different years of the last five, the

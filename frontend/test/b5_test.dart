@@ -444,6 +444,7 @@ void main() {
         appBar: AppBar(
           actions: [
             LotActionsButton(
+              onDeleted: () {},
               lot: const {
                 'id': 'l1',
                 'farm_id': 'f1',
@@ -486,6 +487,7 @@ void main() {
         appBar: AppBar(
           actions: [
             LotActionsButton(
+              onDeleted: () {},
               lot: const {'id': 'l9', 'code': 'L261207-004', 'qty': 0, 'qty_left': 0, 'unit': 'kg', 'status': 'sold'},
               onDone: () {},
             ),

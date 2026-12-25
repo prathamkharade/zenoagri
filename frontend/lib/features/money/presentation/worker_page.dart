@@ -1,4 +1,5 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:go_router/go_router.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../../app/theme/app_theme.dart';
@@ -8,11 +9,9 @@ import '../../../shared/widgets/paged_list_view.dart';
 import '../application/money_controllers.dart';
 import '../data/money_repository.dart';
 import 'money_widgets.dart';
-import 'worker_form.dart';
 
 /// One worker's money: balance, one-tap Give (advance) / Received (repayment) / Pay wages,
-/// and the full ledger. Nothing is ever deleted: "Undo entry" appends a correction, and
-/// settled or reversed entries stay visible with a label.
+/// and the full ledger. The worker and their entries are edited and deleted in More → People & access (pencil).
 class WorkerPage extends ConsumerWidget {
   const WorkerPage({super.key, required this.personId, this.name});
   final String personId;
@@ -25,8 +24,7 @@ class WorkerPage extends ConsumerWidget {
     final person = ref.watch(personProvider(personId));
     final canMoney = ref.watch(canProvider('worker_money.view'));
     final canRecord = ref.watch(canProvider('worker_money.create')) && ref.watch(seeMoneyProvider);
-    final canEdit = ref.watch(canProvider('people.edit'));
-    final canUndo = ref.watch(canProvider('worker_money.edit'));
+    final canManage = ref.watch(canProvider('people.edit')) || ref.watch(canProvider('worker_money.edit'));
     final state = ref.watch(moneyListProvider(key));
     final ctrl = ref.read(moneyListProvider(key).notifier);
 
@@ -41,27 +39,6 @@ class WorkerPage extends ConsumerWidget {
         } else if (row.status == 'pending') {
           ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(l.pendingApproval)));
         }
-      } catch (e) {
-        if (context.mounted) showMoneyError(context, e);
-      }
-      ref.invalidate(personProvider(personId));
-      await ctrl.refresh();
-    }
-
-    Future<void> undo(MoneyRow r) async {
-      final ok = await showDialog<bool>(
-        context: context,
-        builder: (dc) => AlertDialog(
-          content: Text(l.reverseConfirm),
-          actions: [
-            TextButton(onPressed: () => Navigator.of(dc).pop(false), child: Text(l.cancel)),
-            FilledButton(onPressed: () => Navigator.of(dc).pop(true), child: Text(l.reverse)),
-          ],
-        ),
-      );
-      if (ok != true || !context.mounted) return;
-      try {
-        await ref.read(moneyRepositoryProvider).reverse(r.id);
       } catch (e) {
         if (context.mounted) showMoneyError(context, e);
       }
@@ -105,16 +82,15 @@ class WorkerPage extends ConsumerWidget {
       appBar: AppBar(
         title: Text(title),
         actions: [
-          if (canEdit && person.value != null)
+          if (canManage)
             IconButton(
-              key: const Key('worker-edit'),
-              tooltip: l.editWorker,
+              key: const Key('worker-manage'),
+              tooltip: l.manageWorker,
               icon: const Icon(Icons.edit_outlined),
               onPressed: () async {
-                final row = await showWorkerForm(context, ref, person: person.value);
-                if (row == null) return;
+                await context.push('/more/team/worker/$personId?name=${Uri.encodeComponent(title)}');
                 ref.invalidate(personProvider(personId));
-                ref.invalidate(moneyListProvider((path: '/v1/people', person: null)));
+                await ctrl.refresh();
               },
             ),
         ],
@@ -165,57 +141,19 @@ class WorkerPage extends ConsumerWidget {
                 onLoadMore: ctrl.loadMore,
                 tools: ListTools(ctrl, search: false, filters: [
                   ListFilter('kind', l.typeLabel, options: optionsOf(
-                    const ['advance', 'loan', 'wage_earned', 'bonus', 'deduction', 'repayment', 'wage_paid', 'adjustment'],
+                    ledgerKinds,
                     (k) => ledgerKindLabel(l, k),
                   )),
                   ListFilter.date('date', l.date),
                 ]),
                 empty: EmptyState(icon: Icons.receipt_long_outlined, title: l.noLedger),
-                itemBuilder: (c, r) {
-                  final reversed = r.json['reversed_by'] != null;
-                  final isReversal = r.json['reverses'] != null;
-                  final settled = r.json['settled_by'] != null;
-                  final tags = [
-                    if (r.status == 'pending') l.pendingApproval,
-                    if (r.status == 'rejected') l.rejected,
-                    if (reversed) l.reversed,
-                    if (settled) l.settled,
-                  ];
-                  final effect = r.json['effect'] as num?;
-                  return Card(
-                    child: ListTile(
-                      leading: Icon(
-                        (effect ?? 0) >= 0 ? Icons.call_made : Icons.call_received,
-                        semanticLabel: ledgerKindLabel(l, r.kind),
-                      ),
-                      title: Text.rich(
-                        TextSpan(
-                          text: ledgerKindLabel(l, r.kind),
-                          children: [
-                            if (r.amount != null) ...[
-                              const TextSpan(text: ' · '),
-                              TextSpan(
-                                text: moneyText(ref, c, r.amount!.abs()),
-                                style: reversed || r.status == 'rejected'
-                                    ? const TextStyle(decoration: TextDecoration.lineThrough)
-                                    : null,
-                              ),
-                            ],
-                          ],
-                        ),
-                      ),
-                      subtitle: Text([r.json['date'] ?? '', ...tags].join(' · ')),
-                      trailing: canUndo && r.status == 'posted' && !reversed && !isReversal
-                          ? IconButton(
-                              key: Key('undo-${r.id}'),
-                              tooltip: l.reverse,
-                              icon: const Icon(Icons.undo),
-                              onPressed: () => undo(r),
-                            )
-                          : null,
-                    ),
-                  );
-                },
+                itemBuilder: (c, r) => WorkerEntryTile(
+                  r,
+                  onChanged: () {
+                    ref.invalidate(personProvider(personId));
+                    ctrl.refresh();
+                  },
+                ),
               ),
             ),
           ],

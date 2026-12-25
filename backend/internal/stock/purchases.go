@@ -642,12 +642,12 @@ func (m *Module) payPurchase(c fiber.Ctx) error {
 func (m *Module) cancelPurchase(c fiber.Ctx) error {
 	return m.transition(c, "cancel", func(tx pgx.Tx, id uuid.UUID, status string) (map[string]any, error) {
 		if status == "received" || status == "paid" || status == "cancelled" {
-			return nil, httpx.Err(409, "already_received", "A received purchase cannot be cancelled; post a stock adjustment instead")
+			return nil, httpx.Err(409, "already_received", "A received purchase cannot be cancelled. Take back the receiving first.")
 		}
 		if parts, err := exists(c, tx, `SELECT 1 FROM purchase_receipts WHERE purchase_id=$1`, id); err != nil {
 			return nil, err
 		} else if parts {
-			return nil, httpx.Err(409, "partly_received", "Goods were already received; close the order instead")
+			return nil, httpx.Err(409, "partly_received", "Goods were already received. Delete the goods receipts first, or close the order.")
 		}
 		if err := approvals.Cancel(c, tx, "purchases", id); err != nil {
 			return nil, err

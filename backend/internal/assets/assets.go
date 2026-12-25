@@ -69,11 +69,13 @@ func Register(group func(prefix string) fiber.Router, d *kit.Deps) {
 
 	r = group("/readings")
 	r.Post("/", m.createReading)
+	r.Patch("/:id", m.updateReading)
 	r.Delete("/:id", m.deleteReading)
 
 	r = group("/irrigation")
 	r.Get("/", perm.Require("water.view"), m.listIrrigation)
 	r.Post("/", perm.Require("water.create"), perm.Require("activities.create"), m.createIrrigation)
+	r.Patch("/:id", perm.Require("water.edit"), perm.Require("activities.edit"), m.updateIrrigation)
 
 	r = group("/water-sources")
 	r.Get("/", perm.Require("water.view"), m.waterSources)

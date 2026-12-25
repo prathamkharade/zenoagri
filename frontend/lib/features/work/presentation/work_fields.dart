@@ -1,8 +1,11 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../../../core/network/api_exception.dart';
 import '../../../l10n/gen/app_localizations.dart';
+import '../../../shared/widgets/confirm.dart';
 import '../../farm/data/farm_repository.dart';
+import '../application/work_controllers.dart';
 import '../data/work_repository.dart';
 
 /// Small form pieces shared by the task, batch, stage-log and schedule forms.
@@ -135,5 +138,22 @@ class DateTile extends StatelessWidget {
         if (d != null) onPick(d);
       },
     );
+  }
+}
+
+/// Asks, then deletes one work row (through the Outbox, so it works offline) and reloads its list. True when done.
+Future<bool> deleteWorkRow(BuildContext context, WidgetRef ref, String table, String id) async {
+  final l = AppLocalizations.of(context);
+  if (!await confirmDelete(context) || !context.mounted) return false;
+  try {
+    final sent = await ref.read(workRepositoryProvider).delete(table, id);
+    ref.invalidate(workListProvider(table));
+    if (!sent && context.mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(l.savedOffline)));
+    }
+    return true;
+  } catch (e) {
+    if (context.mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(ApiException.from(e).message)));
+    return false;
   }
 }

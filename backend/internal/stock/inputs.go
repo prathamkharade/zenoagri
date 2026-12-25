@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"math"
 
 	"github.com/gofiber/fiber/v3"
 	"github.com/google/uuid"
@@ -140,7 +141,7 @@ func (m *Module) deleteInput(c fiber.Ctx) error {
 		return err
 	}
 	if issued {
-		if err := returnInput(c, tx, org, by, id, item, qty, cost); err != nil {
+		if err := returnInput(c, tx, org, by, id, item, qty, cost, ""); err != nil {
 			return err
 		}
 	}
@@ -154,39 +155,129 @@ func (m *Module) deleteInput(c fiber.Ctx) error {
 	return c.SendStatus(204)
 }
 
+// updateInput: PATCH /v1/activity-inputs/:id/:input {item_id?, qty, unit?}. On a done task the old quantity goes back to
+// the store at its cost, on the day it was taken, and the new one is taken at today's FIFO cost.
+func (m *Module) updateInput(c fiber.Ctx) error {
+	id, err := idParam(c, "id")
+	if err != nil {
+		return err
+	}
+	iid, err := idParam(c, "input")
+	if err != nil {
+		return err
+	}
+	var in struct {
+		ItemID *uuid.UUID `json:"item_id"`
+		Qty    float64    `json:"qty"`
+		Unit   string     `json:"unit"`
+	}
+	if err := c.Bind().Body(&in); err != nil {
+		return bad()
+	}
+	org, by := httpx.OrgID(c), httpx.UserID(c)
+	tx, err := m.d.DB.Begin(c)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback(c)
+	if err := activityVisible(c, tx, id); err != nil {
+		return err
+	}
+	var issued bool
+	var item uuid.UUID
+	var was float64
+	var cost *float64
+	var day *string
+	err = tx.QueryRow(c, `SELECT t.issued, t.item_id, t.qty, t.cost, (a.done_at AT TIME ZONE org_tz(a.org_id))::date::text
+		FROM activity_inputs t JOIN activities a ON a.id=t.activity_id
+		WHERE t.id=$1 AND t.activity_id=$2 AND t.org_id=$3 AND t.deleted_at IS NULL FOR UPDATE OF t`, iid, id, org).Scan(&issued, &item, &was, &cost, &day)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return httpx.ErrNotFound
+	}
+	if err != nil {
+		return err
+	}
+	to := item
+	if in.ItemID != nil {
+		to = *in.ItemID
+	}
+	qty, f, err := inputQty(c, tx, org, to, in.Qty, in.Unit, to == item)
+	if err != nil {
+		return err
+	}
+	if f != "" {
+		return validation(map[string]string{f: "invalid"})
+	}
+	if to != item || math.Abs(qty-was) > 1e-9 {
+		if issued {
+			if err := returnInput(c, tx, org, by, id, item, was, cost, deref(day)); err != nil {
+				return err
+			}
+		}
+		if _, err := tx.Exec(c, `UPDATE activity_inputs SET item_id=$2, qty=$3, issued=false, cost=NULL WHERE id=$1`, iid, to, qty); err != nil {
+			return err
+		}
+		if err := SyncActivity(c, tx, org, id, by); err != nil {
+			return err
+		}
+		if err := history.Record(c, tx, history.Entry{OrgID: org, Entity: "activities", EntityID: id, Op: "update", By: by,
+			Diff: map[string]any{"input_edited": to, "qty": qty, "was": map[string]any{"item_id": item, "qty": was}}}); err != nil {
+			return err
+		}
+	}
+	j, err := m.inputsJSON(c, tx, id)
+	if err != nil {
+		return err
+	}
+	if err := tx.Commit(c); err != nil {
+		return err
+	}
+	return sendJSON(c, 200, json.RawMessage(`{"items":`+string(j)+`}`))
+}
+
 // InsertInput adds one input line to an activity (the caller checked the activity and runs SyncActivity).
 // Returns the invalid field ("qty", "item_id", "unit") instead of an error when the input is not acceptable.
 // unit (optional) is converted to the item's unit.
 func InsertInput(ctx context.Context, tx db.Querier, org, by, activity, item uuid.UUID, qty float64, unit string) (string, error) {
-	if qty <= 0 || qty > 1e12 {
-		return "qty", nil
-	}
-	if ok, err := exists(ctx, tx, `SELECT 1 FROM items WHERE id=$1 AND org_id=$2 AND deleted_at IS NULL`, item, org); err != nil {
-		return "", err
-	} else if !ok {
-		return "item_id", nil
-	}
-	qty, err := Convert(ctx, tx, org, item, qty, unit)
-	if errors.Is(err, ErrUnitMismatch) {
-		return "unit", nil
-	} else if err != nil {
-		return "", err
-	}
-	if qty <= 0 {
-		return "qty", nil
+	qty, f, err := inputQty(ctx, tx, org, item, qty, unit, false)
+	if err != nil || f != "" {
+		return f, err
 	}
 	_, err = tx.Exec(ctx, `INSERT INTO activity_inputs(org_id, activity_id, item_id, qty, created_by) VALUES ($1,$2,$3,$4,$5)`,
 		org, activity, item, qty, by)
 	return "", err
 }
 
-func returnInput(ctx context.Context, tx db.Querier, org, by, activity, item uuid.UUID, qty float64, cost *float64) error {
+// inputQty checks an input's item and quantity and returns the quantity in the item's unit, or the invalid field.
+// had = the line already uses this item (it may have been deleted from the store list since).
+func inputQty(ctx context.Context, tx db.Querier, org, item uuid.UUID, qty float64, unit string, had bool) (float64, string, error) {
+	if !(qty > 0) || qty > 1e12 {
+		return 0, "qty", nil
+	}
+	if ok, err := exists(ctx, tx, `SELECT 1 FROM items WHERE id=$1 AND org_id=$2 AND (deleted_at IS NULL OR $3)`, item, org, had); err != nil {
+		return 0, "", err
+	} else if !ok {
+		return 0, "item_id", nil
+	}
+	qty, err := Convert(ctx, tx, org, item, qty, unit)
+	if errors.Is(err, ErrUnitMismatch) {
+		return 0, "unit", nil
+	} else if err != nil {
+		return 0, "", err
+	}
+	if qty <= 0 {
+		return 0, "qty", nil
+	}
+	return qty, "", nil
+}
+
+func returnInput(ctx context.Context, tx db.Querier, org, by, activity, item uuid.UUID, qty float64, cost *float64, date string) error {
 	var unit *float64
 	if cost != nil {
 		u := *cost / qty
 		unit = &u
 	}
-	_, err := Post(ctx, tx, org, by, Move{ItemID: item, Kind: "return", Qty: qty, UnitCost: unit, RefEntity: "activities", RefID: &activity})
+	_, err := Post(ctx, tx, org, by, Move{ItemID: item, Kind: "return", Qty: qty, UnitCost: unit, RefEntity: "activities", RefID: &activity, Date: date})
 	return err
 }
 
@@ -241,7 +332,7 @@ func SyncActivity(ctx context.Context, tx db.Querier, org, activity, by uuid.UUI
 				return err
 			}
 		} else {
-			if err := returnInput(ctx, tx, org, by, activity, x.item, x.qty, x.cost); err != nil {
+			if err := returnInput(ctx, tx, org, by, activity, x.item, x.qty, x.cost, ""); err != nil {
 				return err
 			}
 			if _, err := tx.Exec(ctx, `UPDATE activity_inputs SET issued=false, cost=NULL WHERE id=$1`, x.id); err != nil {
@@ -273,7 +364,7 @@ func ReturnInputs(ctx context.Context, tx db.Querier, org, activity, by uuid.UUI
 		return err
 	}
 	for _, x := range list {
-		if err := returnInput(ctx, tx, org, by, activity, x.item, x.qty, x.cost); err != nil {
+		if err := returnInput(ctx, tx, org, by, activity, x.item, x.qty, x.cost, ""); err != nil {
 			return err
 		}
 	}

@@ -318,6 +318,15 @@ class WorkRepository {
     }
   }
 
+  /// Corrects a line (the whole line is sent, as [addLine] does). Returns false when queued.
+  Future<bool> updateLine(String activityId, String kind, String lineId, Map<String, dynamic> line) async {
+    try {
+      return await _outbox.send('PATCH', '${_linePath(activityId, kind)}/$lineId', line) != null;
+    } catch (e) {
+      throw ApiException.from(e);
+    }
+  }
+
   /// Returns false when queued.
   Future<bool> deleteLine(String activityId, String kind, String lineId) async {
     try {

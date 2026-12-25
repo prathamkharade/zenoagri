@@ -4,9 +4,13 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../../app/theme/app_theme.dart';
 import '../../../core/access/org_access.dart';
+import '../../../core/network/api_exception.dart';
 import '../../../l10n/gen/app_localizations.dart';
-import '../../../shared/widgets/paged_list_view.dart' show ContentWidth;
+import '../../../shared/data/entity_api.dart';
+import '../../../shared/widgets/confirm.dart';
+import '../../../shared/widgets/paged_list_view.dart' show ContentWidth, EmptyState;
 import '../../../shared/widgets/photo_strip.dart';
+import '../../../shared/widgets/record_form.dart';
 import '../../ledger/presentation/books_widgets.dart' show rowsOf;
 import '../data/trips_repository.dart';
 import 'stock_forms.dart' show parseNum, showStockError;
@@ -133,6 +137,67 @@ class _TripPageState extends ConsumerState<TripPage> {
     final v = parseNum(cs['v']!);
     if (v == null) return;
     await _run(() => _repo.addReading(widget.tripId, v));
+  }
+
+  /// Every reading of the trip; typed ones can be corrected or deleted, and the cold chain is judged again.
+  Future<void> _allReadings(bool canEdit) async {
+    final l = AppLocalizations.of(context);
+    await showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      showDragHandle: true,
+      builder: (sc) => StatefulBuilder(
+        builder: (sc, set) => SafeArea(
+          child: ConstrainedBox(
+            constraints: BoxConstraints(maxHeight: MediaQuery.sizeOf(sc).height * 0.8),
+            child: FutureBuilder<List<Map<String, dynamic>>>(
+              future: _repo.readings(widget.tripId),
+              builder: (sc, s) {
+                if (s.hasError) return EmptyState(icon: Icons.cloud_off_outlined, title: ApiException.from(s.error!).message);
+                if (!s.hasData) return const Center(child: CircularProgressIndicator());
+                return ListView(
+                  key: const Key('trip-readings-list'),
+                  shrinkWrap: true,
+                  children: [
+                    for (final r in s.data!.reversed)
+                      ListTile(
+                        title: Text('${_n(r['value'])} °C'),
+                        subtitle: Text(
+                          [tripTime(r['ts']), if (r['source'] != 'manual') l.trip_logger].join(' · '),
+                        ),
+                        trailing: r['source'] == 'manual' && canEdit
+                            ? EditDeleteMenu(
+                                key: Key('trip-reading-menu-${r['id']}'),
+                                onEdit: () async {
+                                  final ok = await patchRow(
+                                    sc,
+                                    ref,
+                                    path: '/v1/trips/${widget.tripId}/readings/${r['id']}',
+                                    title: l.editReading,
+                                    keyPrefix: 'reading',
+                                    row: r,
+                                    fields: [
+                                      FieldSpec('value', l.trip_tempC, FieldKind.number, required: true, min: -60, max: 60),
+                                      FieldSpec('ts', l.dateAndTime, FieldKind.dateTime, required: true),
+                                    ],
+                                  );
+                                  if (ok) set(() {});
+                                },
+                                onDelete: () async {
+                                  if (await deleteRow(sc, ref, '/v1/trips/${widget.tripId}/readings/${r['id']}')) set(() {});
+                                },
+                              )
+                            : null,
+                      ),
+                  ],
+                );
+              },
+            ),
+          ),
+        ),
+      ),
+    );
+    if (mounted) await _run(() => _repo.get(widget.tripId));
   }
 
   /// Places a logger device on this trip (its cargo meters follow; a trip it leaves keeps its readings).
@@ -375,6 +440,16 @@ class _TripPageState extends ConsumerState<TripPage> {
                   ].join('\n'),
                 ),
               ),
+              if ((rd['count'] as num? ?? 0) > 0 && t['_offline'] != true)
+                Align(
+                  alignment: AlignmentDirectional.centerStart,
+                  child: TextButton.icon(
+                    key: const Key('trip-readings'),
+                    icon: const Icon(Icons.list),
+                    label: Text(l.trip_allReadings),
+                    onPressed: () => _allReadings(canEdit && status != 'cancelled'),
+                  ),
+                ),
               // Excursions and gaps: icon + words, never colour alone (RULES §14).
               for (final e in ex)
                 ListTile(
